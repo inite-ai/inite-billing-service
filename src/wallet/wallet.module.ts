@@ -53,6 +53,6 @@ import { KeySealBackfill } from './key-seal-backfill';
     TreasuryService,
     KeySealBackfill,
   ],
-  exports: [WalletMerchantsService],
+  exports: [TreasuryService, WalletMerchantsService],
 })
 export class WalletModule {}
