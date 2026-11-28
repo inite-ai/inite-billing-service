@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { priceRefusal, productRefusal, refuse } from './service-catalog-rules';
 import { PrismaService } from '../common/services/prisma.service';
 import {
   ProductResponseDto,
@@ -182,6 +183,16 @@ export class CatalogService {
     });
   }
 
+  /** The calling service's code: its entitlements' namespace (service-catalog-rules.ts). */
+  private async serviceCode(serviceId: string): Promise<string> {
+    const service = await this.prisma.service.findUnique({
+      where: { id: serviceId },
+      select: { code: true },
+    });
+    if (!service) throw new NotFoundException('Service not found');
+    return service.code;
+  }
+
   async createServiceProduct(
     serviceId: string,
     data: {
@@ -192,6 +203,7 @@ export class CatalogService {
       metadata?: any;
     },
   ) {
+    refuse(productRefusal(await this.serviceCode(serviceId), data));
     const existing = await this.prisma.product.findFirst({
       where: { code: data.code, serviceId },
     });
@@ -216,6 +228,15 @@ export class CatalogService {
       where: { id: productId, serviceId },
     });
     if (!product) throw new NotFoundException('Product not found');
+    if (data.metadata !== undefined) {
+      refuse(
+        productRefusal(
+          await this.serviceCode(serviceId),
+          { metadata: data.metadata },
+          product.metadata,
+        ),
+      );
+    }
     return this.prisma.product.update({ where: { id: productId }, data });
   }
 
@@ -254,6 +275,7 @@ export class CatalogService {
     if (!product) {
       throw new BadRequestException('Product not found or does not belong to this service');
     }
+    refuse(priceRefusal(data));
     return this.prisma.price.create({
       data: {
         code: data.code,
@@ -278,6 +300,7 @@ export class CatalogService {
       where: { id: priceId, product: { serviceId } },
     });
     if (!price) throw new NotFoundException('Price not found');
+    refuse(priceRefusal({ metadata: data.metadata }));
     return this.prisma.price.update({ where: { id: priceId }, data });
   }
 
