@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
-import { priceRefusal, productRefusal, refuse } from './service-catalog-rules';
+import { heldPrefixes, priceRefusal, productRefusal, refuse } from './service-catalog-rules';
 import { PrismaService } from '../common/services/prisma.service';
 import {
   ProductResponseDto,
@@ -193,6 +193,15 @@ export class CatalogService {
     return service.code;
   }
 
+  /** The namespaces the service's products grant today: one read of their metadata. */
+  private async servicePrefixes(serviceId: string): Promise<Set<string>> {
+    const rows = await this.prisma.product.findMany({
+      where: { serviceId },
+      select: { metadata: true },
+    });
+    return heldPrefixes(rows.map((r) => r.metadata));
+  }
+
   async createServiceProduct(
     serviceId: string,
     data: {
@@ -203,7 +212,14 @@ export class CatalogService {
       metadata?: any;
     },
   ) {
-    refuse(productRefusal(await this.serviceCode(serviceId), data));
+    refuse(
+      productRefusal(
+        await this.serviceCode(serviceId),
+        data,
+        undefined,
+        await this.servicePrefixes(serviceId),
+      ),
+    );
     const existing = await this.prisma.product.findFirst({
       where: { code: data.code, serviceId },
     });
@@ -234,6 +250,7 @@ export class CatalogService {
           await this.serviceCode(serviceId),
           { metadata: data.metadata },
           product.metadata,
+          await this.servicePrefixes(serviceId),
         ),
       );
     }

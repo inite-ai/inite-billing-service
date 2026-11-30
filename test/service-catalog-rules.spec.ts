@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { CatalogService } from '../src/catalog/catalog.service';
-import { priceRefusal, productRefusal } from '../src/catalog/service-catalog-rules';
+import { heldPrefixes, priceRefusal, productRefusal } from '../src/catalog/service-catalog-rules';
 
 /**
  * What a service may write into its own catalogue (/v1/service/catalog): the
@@ -79,11 +79,75 @@ describe('service catalogue rules', () => {
   });
 });
 
+/**
+ * Every caller of /v1/service/catalog in inite-ai on 30.11.2026 (gh search
+ * code "v1/service/catalog"), with the shapes it writes. These must keep
+ * passing: a rule that refuses one of them breaks a live product.
+ */
+describe('the live callers of the service catalogue', () => {
+  const ok = (code: string, metadata: unknown, held: unknown[] = [], type = 'one_time') =>
+    productRefusal(code, { type, metadata }, undefined, heldPrefixes(held));
+
+  it('mikefluff-landing: chapters and donations per item, in USD, BRL, RUB and ARS', () => {
+    expect(
+      ok('mikefluff', {
+        entitlementTemplate: 'mikefluff:chapter:{book}:{chapter}',
+        itemParams: { book: '^[a-z0-9-]+$', chapter: '^[A-Za-z0-9_-]+$' },
+      }),
+    ).toBeNull();
+    expect(
+      ok('mikefluff', {
+        entitlementTemplate: 'mikefluff:supporter:{book}',
+        itemParams: { book: '^[a-z0-9-]+$' },
+      }),
+    ).toBeNull();
+    for (const currency of ['USD', 'BRL', 'RUB', 'ARS'])
+      expect(priceRefusal({ currency, metadata: {} })).toBeNull();
+  });
+
+  it('neuralcosmology: a book per product (entitlementKey), prices in USD, RUB, BRL, ARS', () => {
+    expect(
+      ok('neuralcosmology', { entitlementKey: 'neuralcosmology:book:bugs-academy' }),
+    ).toBeNull();
+    for (const currency of ['USD', 'RUB', 'BRL', 'ARS'])
+      expect(priceRefusal({ currency, metadata: {} })).toBeNull();
+  });
+
+  it("inite-brain-service: a domain pack once its key is in brain's namespace, or under the prefix brain already grants", () => {
+    expect(ok('brain', { entitlements: ['brain:domain_pack:p1'] })).toBeNull();
+    expect(
+      ok('brain', { entitlements: ['domain_pack:p2'] }, [{ entitlements: ['domain_pack:p1'] }]),
+    ).toBeNull();
+    // Its very first pack under the old bare key is what moves to `brain:` (inite-brain-service PR).
+    expect(ok('brain', { entitlements: ['domain_pack:p1'] })).toMatch(/domain_pack:p1/);
+  });
+
+  it('education: programmes and centre licences in its own namespace; old course keys kept when unlisted', () => {
+    expect(ok('education', { entitlements: ['education:programme:ai-at-work'] })).toBeNull();
+    expect(
+      ok(
+        'education',
+        { entitlements: ['education:centre-programme:ai-at-work'] },
+        [],
+        'subscription',
+      ),
+    ).toBeNull();
+    expect(
+      productRefusal(
+        'education',
+        { metadata: { entitlementKey: 'course:ai-at-work', unlisted: true } },
+        { entitlementKey: 'course:ai-at-work' },
+      ),
+    ).toBeNull();
+  });
+});
+
 describe('CatalogService on the service path', () => {
   const make = (product: unknown = null) => {
     const prisma = {
       service: { findUnique: jest.fn().mockResolvedValue({ code: 'education' }) },
       product: {
+        findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest.fn().mockResolvedValue(product),
         create: jest.fn().mockImplementation(({ data }) => data),
         update: jest.fn().mockImplementation(({ data }) => data),

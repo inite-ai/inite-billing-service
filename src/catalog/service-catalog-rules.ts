@@ -8,8 +8,12 @@ import { BadRequestException } from '@nestjs/common';
  *
  *  - entitlements only in the service's own namespace: every key a product
  *    grants (`metadata.entitlements`, `entitlementKey`, `entitlementTemplate`)
- *    starts with `<service code>:`. A key the product already holds may stay
- *    (education's old `course:<id>` from before namespaces); a new one may not.
+ *    starts with `<service code>:` or with a prefix the service's own
+ *    products already grant (rent's `rent:` under the code `inite-rent`,
+ *    content's `gen_text:`, education's old `course:`). The namespace is read
+ *    from the service's rows, never listed in code; a prefix no product of
+ *    the service grants yet is refused, so a service cannot start minting
+ *    another's keys (`rent:` from education).
  *  - no priced seats: people are a plan limit (`metadata.limits.users`), never
  *    a quantity or a per-seat price (docs/catalog/family-subscriptions-2026-10.json).
  *  - prices only in the family's currencies (the ones @inite/billing/currency
@@ -25,6 +29,17 @@ const SERVICE_PRODUCT_TYPES = new Set(['subscription', 'one_time']);
 
 /** Metadata that would price a seat. */
 const SEAT_FIELDS = ['perSeat', 'pricePerSeat', 'seats', 'seatPrice', 'quantity'];
+
+/** A key's namespace: everything up to and including its first colon, or the whole key. */
+export function prefixOf(key: string): string {
+  const i = key.indexOf(':');
+  return i < 0 ? key : key.slice(0, i + 1);
+}
+
+/** The namespaces a service's products grant today (its rows' metadata). */
+export function heldPrefixes(metadatas: readonly unknown[]): Set<string> {
+  return new Set(metadatas.flatMap((m) => grantedKeys(m).map(prefixOf)));
+}
 
 /** Every entitlement key (or template) a product's metadata grants. */
 export function grantedKeys(metadata: unknown): string[] {
@@ -43,13 +58,16 @@ function seatField(metadata: unknown): string | null {
 }
 
 /**
- * Why a service may not write this product, or null. `before` is the
- * product's metadata as it stands (an update), so keys it already grants stay.
+ * Why a service may not write this product, or null. `held` is the
+ * namespaces the service's products already grant (heldPrefixes); `before`
+ * is the product's metadata as it stands (an update), so keys it already
+ * grants stay.
  */
 export function productRefusal(
   serviceCode: string,
   product: { type?: string; metadata?: unknown },
   before?: unknown,
+  held: ReadonlySet<string> = new Set(),
 ): string | null {
   if (product.type !== undefined && !SERVICE_PRODUCT_TYPES.has(product.type)) {
     return `a service creates subscription or one_time products only, not ${product.type}`;
@@ -57,12 +75,14 @@ export function productRefusal(
   const seat = seatField(product.metadata);
   if (seat)
     return `metadata.${seat}: people are a plan limit (metadata.limits.users), never a priced seat`;
-  const held = new Set(grantedKeys(before));
+  const kept = new Set(grantedKeys(before));
   const prefix = `${serviceCode}:`;
   const foreign = grantedKeys(product.metadata).filter(
-    (k) => !k.startsWith(prefix) && !held.has(k),
+    (k) => !k.startsWith(prefix) && !kept.has(k) && !held.has(prefixOf(k)),
   );
-  if (foreign.length) return `entitlements must start with "${prefix}": ${foreign.join(', ')}`;
+  if (foreign.length) {
+    return `entitlements must start with "${prefix}" or a prefix this service already grants: ${foreign.join(', ')}`;
+  }
   return null;
 }
 
