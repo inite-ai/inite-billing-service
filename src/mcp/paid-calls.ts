@@ -108,11 +108,14 @@ export function invalidPayment(id: unknown, why: string): string {
 export function refusal(
   id: unknown,
   reason: RefusalReason,
-  terms: { cost: number; balance?: number; topUpUrl?: string | null },
+  terms: { cost: number; balance?: number; topUpUrl?: string | null; x402Url?: string | null },
 ): string {
   const prepaid: Record<string, unknown> = { method: 'prepaid' };
   if (terms.balance !== undefined) prepaid.balance = credits(terms.balance);
   if (terms.topUpUrl) prepaid.topUpUrl = terms.topUpUrl;
+  // The same top-up, payable by a wallet without a person: an x402 URL that
+  // answers 402 with terms in USDC and takes the payment on the retry.
+  if (terms.x402Url) prepaid.x402Url = terms.x402Url;
   return error(id, PAYMENT_REQUIRED, 'Payment required', {
     reason,
     price: credits(terms.cost),
