@@ -19,6 +19,8 @@ class PayDto {
   @IsOptional() @IsString() @MaxLength(10) method?: string;
   @IsOptional() @IsObject() headers?: Record<string, string>;
   @IsOptional() @IsString() @MaxLength(65_536) body?: string;
+  /** The same key with the same request is not paid twice. */
+  @IsOptional() @IsString() @MaxLength(128) idempotencyKey?: string;
 }
 
 class StampDto {

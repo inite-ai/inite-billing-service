@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Wallet, WalletAgent } from '@prisma/client';
 import { formatUnits, parseUnits } from 'viem';
@@ -15,6 +14,7 @@ import { AgentLimits, usdc } from './agent-limits';
 import { AgentContext, WalletAgentsService, dayAgo, startOfMonth } from './wallet-agents.service';
 import { TurnkeyWallets } from './turnkey-wallets';
 import { joinSignature } from './wallet.service';
+import { boundNonce, randomNonce, validKey } from './payment-binding';
 import {
   PaymentTerms,
   X402ClientError,
@@ -36,6 +36,8 @@ export interface PayInput {
   body?: string;
   /** The most the agent agrees to pay, in USDC. */
   maxAmount: string;
+  /** Repeating the call with the same key and the same request does not pay again. */
+  idempotencyKey?: string;
 }
 
 /** Thrown with an answer for the agent: why nothing was paid. */
@@ -130,6 +132,12 @@ export class AgentPaymentsService {
     } catch {
       throw new PaymentRefused('invalid_max_amount', 'maxAmount is a USDC amount, e.g. "2.50"');
     }
+    if (input.idempotencyKey !== undefined && !validKey(input.idempotencyKey)) {
+      throw new PaymentRefused(
+        'invalid_idempotency_key',
+        'idempotencyKey is 16 to 128 characters, no spaces',
+      );
+    }
     const url = await checkSellerUrl(input.url).catch((e: Error) => {
       throw new PaymentRefused('invalid_url', e.message);
     });
@@ -160,6 +168,15 @@ export class AgentPaymentsService {
       throw e;
     }
     const amount = formatUnits(terms.amount, 6);
+    // The origin says who asked; payTo says who is paid. A site on the list
+    // that names another address is refused when the person listed addresses.
+    if (limits.payees?.length && !limits.payees.includes(terms.payTo.toLowerCase())) {
+      throw new PaymentRefused(
+        'payee_not_allowed',
+        `${url.origin} asks to pay ${terms.payTo}, which is not among the addresses this agent may pay`,
+        { amount, payTo: terms.payTo },
+      );
+    }
     if (terms.amount > max) {
       throw new PaymentRefused(
         'over_max_amount',
@@ -189,16 +206,34 @@ export class AgentPaymentsService {
       value: terms.amount,
       validAfter: BigInt(now - 60),
       validBefore: BigInt(now + terms.maxTimeoutSeconds),
-      nonce: `0x${randomBytes(32).toString('hex')}`,
+      nonce: input.idempotencyKey
+        ? boundNonce({
+            payer: agent.id,
+            from: wallet.address,
+            method: request.method,
+            url: url.toString(),
+            body: request.body,
+            asset: usdcAddress(),
+            payTo: terms.payTo,
+            value: terms.amount,
+            key: input.idempotencyKey,
+          })
+        : randomNonce(),
     };
     await this.reconcile(wallet, agent);
-    const payment = await this.reserve(agent, limits, { url, terms, authorization });
+    const { payment, replayed } = await this.reserve(agent, limits, {
+      url,
+      terms,
+      authorization,
+    });
 
     let signature: `0x${string}`;
     try {
       signature = await this.sign(wallet, agent, authorization);
     } catch (error: any) {
-      await this.mark(payment.id, { status: 'failed', error: String(error?.message ?? error) });
+      if (!replayed) {
+        await this.mark(payment.id, { status: 'failed', error: String(error?.message ?? error) });
+      }
       this.logger.warn(`Agent ${agent.agentDid} could not sign: ${error?.message}`);
       throw new PaymentRefused('signing_failed', 'The wallet refused to sign this payment');
     }
@@ -209,19 +244,35 @@ export class AgentPaymentsService {
     }).catch((e: Error) => ({ status: 0, headers: {}, body: e.message, truncated: false }));
     const ok = second.status >= 200 && second.status < 300;
     const transaction = settledTransaction(second);
-    await this.mark(payment.id, {
-      status: ok ? 'paid' : 'refused',
-      httpStatus: second.status,
-      txHash: transaction,
-    });
+    // A payment already made stays made, whatever the seller says to its repeat.
+    if (!replayed) {
+      await this.mark(payment.id, {
+        status: ok ? 'paid' : 'refused',
+        httpStatus: second.status,
+        txHash: transaction,
+      });
+    }
     await this.prisma.walletAgent.update({
       where: { id: agent.id },
       data: { lastUsedAt: new Date() },
     });
     this.logger.log(
-      `Agent ${agent.agentDid} paid ${amount} USDC to ${url.origin}: ${second.status}`,
+      `Agent ${agent.agentDid} ${replayed ? 'repeated a payment of' : 'paid'} ${amount} USDC to ${url.origin}: ${second.status}`,
     );
 
+    if (replayed) {
+      return {
+        paid: {
+          amount,
+          currency: 'USDC',
+          payTo: terms.payTo,
+          transaction: payment.txHash ?? transaction,
+          replayed: true,
+        },
+        note: 'This request was already paid for under this idempotencyKey. The same authorization was sent again; it can be settled only once, and nothing more was counted against the limits.',
+        response: answer(second),
+      };
+    }
     return {
       paid: ok ? { amount, currency: 'USDC', payTo: terms.payTo, transaction } : null,
       ...(ok
@@ -236,6 +287,10 @@ export class AgentPaymentsService {
   /**
    * Record the payment before it is signed, under a per-agent lock, so two
    * payments at once cannot both fit the same room in the day and month limits.
+   *
+   * A payment under an idempotency key has a nonce derived from the request,
+   * so its repeat finds the first one's row. That row is used again instead
+   * of a second one: counted once, and `replayed` if it was already paid.
    */
   private async reserve(
     agent: WalletAgent,
@@ -243,8 +298,26 @@ export class AgentPaymentsService {
     input: { url: URL; terms: PaymentTerms; authorization: Authorization },
   ) {
     const amount = input.terms.amount;
+    const validBefore = new Date(Number(input.authorization.validBefore) * 1000);
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${agent.id}))`;
+      const earlier = await tx.walletAgentPayment.findFirst({
+        where: { agentId: agent.id, nonce: input.authorization.nonce },
+      });
+      // Still counted against the limits: paid, being signed, or refused but usable.
+      const counted =
+        earlier &&
+        (earlier.status === 'paid' ||
+          earlier.status === 'signing' ||
+          (earlier.status === 'refused' && earlier.validBefore > new Date()));
+      if (earlier && counted) {
+        if (earlier.status === 'paid') return { payment: earlier, replayed: true };
+        const payment = await tx.walletAgentPayment.update({
+          where: { id: earlier.id },
+          data: { status: 'signing', validBefore },
+        });
+        return { payment, replayed: false };
+      }
       const [today, month] = await Promise.all([
         this.agents.spentSince(agent.id, dayAgo()),
         this.agents.spentSince(agent.id, startOfMonth()),
@@ -261,7 +334,15 @@ export class AgentPaymentsService {
           `This would pass the agent's limit of ${limits.monthly} a month (${formatUnits(month, 6)} spent)`,
         );
       }
-      return tx.walletAgentPayment.create({
+      // Expired or failed under the same key: no longer counted, so it takes its room again.
+      if (earlier) {
+        const payment = await tx.walletAgentPayment.update({
+          where: { id: earlier.id },
+          data: { status: 'signing', validBefore, error: null, createdAt: new Date() },
+        });
+        return { payment, replayed: false };
+      }
+      const payment = await tx.walletAgentPayment.create({
         data: {
           agentId: agent.id,
           url: input.url.toString().slice(0, 2000),
@@ -269,10 +350,11 @@ export class AgentPaymentsService {
           payTo: input.terms.payTo,
           valueRaw: amount.toString(),
           nonce: input.authorization.nonce,
-          validBefore: new Date(Number(input.authorization.validBefore) * 1000),
+          validBefore,
           description: input.terms.description?.slice(0, 500),
         },
       });
+      return { payment, replayed: false };
     });
   }
 
