@@ -11,6 +11,15 @@ import { base } from 'viem/chains';
 import { CHAINS } from '../chains';
 import { DecodedPayment, X402Error, typedData, usdcAddress } from './protocol';
 import { RelayerSigner } from './signer';
+import {
+  ERC20_ALLOWANCE_ABI,
+  PERMIT2_ABI,
+  PERMIT2_ADDRESS,
+  UPTO_PROXY_ABI,
+  UPTO_PROXY_ADDRESS,
+  UptoPayment,
+  uptoTypedData,
+} from './upto';
 
 export const USDC_ABI = [
   {
@@ -47,7 +56,7 @@ export const USDC_ABI = [
   },
 ] as const;
 
-/** The only call the relayer ever makes — what the Turnkey policy allows by selector. */
+/** The relayer's call for EIP-3009 authorizations — what the Turnkey policy allows by selector. */
 export const TRANSFER_WITH_AUTHORIZATION_SELECTOR = '0xcf092995';
 
 export interface RelayerLimits {
@@ -149,8 +158,92 @@ export class Relayer {
       functionName: 'transferWithAuthorization',
       args: [a.from, a.to, a.value, a.validAfter, a.validBefore, a.nonce, payment.signature],
     });
-    const to = usdcAddress();
+    return this.broadcast(usdcAddress(), data, spentToday);
+  }
 
+  /**
+   * The same for an `upto` payment: signature, an unused Permit2 nonce, the
+   * payer's leave for Permit2 to spend, and the balance for the whole maximum.
+   */
+  async verifyUpto(payment: UptoPayment): Promise<void> {
+    const valid = await this.client
+      .verifyTypedData({
+        address: payment.from,
+        signature: payment.signature,
+        blockTag: 'latest',
+        ...uptoTypedData(payment),
+      } as any)
+      .catch(() => false);
+    if (!valid)
+      throw new X402Error('invalid_signature', 'The signature does not match the authorization');
+
+    const word = await this.client.readContract({
+      address: PERMIT2_ADDRESS,
+      abi: PERMIT2_ABI,
+      functionName: 'nonceBitmap',
+      args: [payment.from, payment.nonce >> 8n],
+    });
+    if ((word >> (payment.nonce & 0xffn)) & 1n) {
+      throw new X402Error('authorization_used', 'This authorization was already used');
+    }
+    const allowance = await this.client.readContract({
+      address: usdcAddress(),
+      abi: ERC20_ALLOWANCE_ABI,
+      functionName: 'allowance',
+      args: [payment.from, PERMIT2_ADDRESS],
+    });
+    if (allowance < payment.max) {
+      throw new X402Error(
+        'permit2_allowance_required',
+        'The payer has not approved Permit2 to spend this much USDC',
+      );
+    }
+    const balance = await this.client.readContract({
+      address: usdcAddress(),
+      abi: USDC_ABI,
+      functionName: 'balanceOf',
+      args: [payment.from],
+    });
+    if (balance < payment.max)
+      throw new X402Error('insufficient_funds', 'The payer does not hold enough USDC');
+  }
+
+  /** Settle an `upto` payment for `amount`, which the proxy refuses above the signed maximum. */
+  async sendUpto(
+    payment: UptoPayment,
+    amount: bigint,
+    spentToday: bigint,
+  ): Promise<{ hash: Hex; maxCostWei: bigint }> {
+    if (amount > payment.max) {
+      throw new X402Error(
+        'invalid_upto_evm_payload_settlement_exceeds_amount',
+        'The settlement is for more than was authorized',
+      );
+    }
+    const data = encodeFunctionData({
+      abi: UPTO_PROXY_ABI,
+      functionName: 'settle',
+      args: [
+        {
+          permitted: { token: payment.token, amount: payment.max },
+          nonce: payment.nonce,
+          deadline: payment.deadline,
+        },
+        amount,
+        payment.from,
+        { to: payment.to, facilitator: payment.facilitator, validAfter: payment.validAfter },
+        payment.signature,
+      ],
+    });
+    return this.broadcast(UPTO_PROXY_ADDRESS, data, spentToday);
+  }
+
+  /** Simulate, price, sign and broadcast one call. */
+  private async broadcast(
+    to: `0x${string}`,
+    data: Hex,
+    spentToday: bigint,
+  ): Promise<{ hash: Hex; maxCostWei: bigint }> {
     let gas: bigint;
     try {
       gas = await this.client.estimateGas({ account: this.signer.address, to, data });

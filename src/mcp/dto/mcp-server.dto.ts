@@ -71,6 +71,14 @@ export class RegisterMcpServerDto {
   x402CreditPrice?: string;
 
   @ApiPropertyOptional({
+    description:
+      'The prices are ceilings: your server says in each result what the call used (`_meta["ai.inite/paid-calls"].usage`, whole credits) and that is charged, never more than the price.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  usagePriced?: boolean;
+
+  @ApiPropertyOptional({
     description: 'Charge through an existing metered feature instead, bringing its quotas along.',
   })
   @IsOptional()
@@ -151,6 +159,11 @@ export class UpdateMcpServerDto {
   @IsOptional()
   @IsString()
   x402CreditPrice?: string | null;
+
+  @ApiPropertyOptional({ description: 'Prices are ceilings, see above.' })
+  @IsOptional()
+  @IsBoolean()
+  usagePriced?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()

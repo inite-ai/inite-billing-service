@@ -53,21 +53,38 @@ export class Settlements {
 
   async claim(payment: DecodedPayment, purpose: SettlementPurpose): Promise<Claim> {
     const a = payment.authorization;
-    const payer = a.from.toLowerCase();
+    return this.claimAuthorization(
+      { payer: a.from, nonce: a.nonce, valueRaw: a.value.toString(), validBefore: a.validBefore },
+      purpose,
+    );
+  }
+
+  /**
+   * Claim an authorization of any scheme by what makes it single-use: its
+   * payer and nonce. `valueRaw` is what it authorizes, the most it can move.
+   */
+  async claimAuthorization(
+    a: { payer: string; nonce: string; valueRaw: string; validBefore: bigint },
+    purpose: SettlementPurpose,
+  ): Promise<Claim> {
+    const payer = a.payer.toLowerCase();
     try {
       const row = await this.prisma.x402Payment.create({
         data: {
           ...purpose,
           payer,
           nonce: a.nonce,
-          valueRaw: a.value.toString(),
+          valueRaw: a.valueRaw,
           validBefore: new Date(Number(a.validBefore) * 1000),
         },
       });
       return { claimed: true, row };
     } catch (error: any) {
       if (error?.code !== 'P2002') throw error;
-      return { claimed: false, existing: await this.find(payment) };
+      const existing = await this.prisma.x402Payment.findUnique({
+        where: { payer_nonce: { payer, nonce: a.nonce } },
+      });
+      return { claimed: false, existing };
     }
   }
 
@@ -80,6 +97,17 @@ export class Settlements {
           nonce: payment.authorization.nonce,
         },
       },
+    });
+  }
+
+  /**
+   * A claim whose payment turned out to owe nothing: an `upto` call that used
+   * nothing. No transaction; the authorization expires unused.
+   */
+  async settleNothing(claimId: string): Promise<void> {
+    await this.prisma.x402Payment.update({
+      where: { id: claimId },
+      data: { status: 'zero', settledRaw: '0' },
     });
   }
 
@@ -103,15 +131,34 @@ export class Settlements {
    * and the claim is released; any other error leaves the claim `failed`.
    */
   async submit(relayer: Relayer, payment: DecodedPayment, claimId: string): Promise<`0x${string}`> {
+    return this.submitWith(claimId, payment.authorization.value, (spent) =>
+      relayer.send(payment, spent),
+    );
+  }
+
+  /**
+   * The same for any scheme: `send` puts the claimed authorization on chain
+   * for `amount`, given what the relayer has spent on fees today.
+   */
+  async submitWith(
+    claimId: string,
+    amount: bigint,
+    send: (spentToday: bigint) => Promise<{ hash: `0x${string}`; maxCostWei: bigint }>,
+  ): Promise<`0x${string}`> {
     try {
       return await this.prisma.$transaction(
         async (tx) => {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(${RELAYER_LOCK})`;
           const spent = await this.spentSince(new Date(Date.now() - DAY_MS));
-          const sent = await relayer.send(payment, spent);
+          const sent = await send(spent);
           await tx.x402Payment.update({
             where: { id: claimId },
-            data: { status: 'submitted', txHash: sent.hash, feeWei: sent.maxCostWei.toString() },
+            data: {
+              status: 'submitted',
+              txHash: sent.hash,
+              feeWei: sent.maxCostWei.toString(),
+              settledRaw: amount.toString(),
+            },
           });
           return sent.hash;
         },

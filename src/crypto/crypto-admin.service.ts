@@ -34,7 +34,7 @@ import { formatUnits } from '../adapters/crypto/amount.util';
 import { CryptoWatcherScheduler } from '../workers/crypto-watcher.scheduler';
 import { RelayerKeys } from '../adapters/crypto/x402/relayer-key';
 import { relayerSigner } from '../adapters/crypto/x402/signer';
-import { turnkeyPolicy, walletsPolicy } from '../adapters/crypto/x402/policy';
+import { turnkeyPolicy, turnkeyUptoPolicy, walletsPolicy } from '../adapters/crypto/x402/policy';
 import { baseClient } from '../adapters/crypto/x402/relayer';
 
 const SECRET_KEYS = [
@@ -203,6 +203,10 @@ export class CryptoAdminService {
       relayerBalanceWei,
       policy: relayerAddress
         ? JSON.stringify(turnkeyPolicy({ turnkeyUserId, relayerAddress }), null, 2)
+        : null,
+      // Only for x402's `upto` scheme (MCP_X402_UPTO_ENABLED): one more policy.
+      uptoPolicy: relayerAddress
+        ? JSON.stringify(turnkeyUptoPolicy({ turnkeyUserId, relayerAddress }), null, 2)
         : null,
       // The same API user opens people's INITE wallets: one Turnkey user, two policies.
       walletsPolicy: JSON.stringify(walletsPolicy({ turnkeyUserId }), null, 2),

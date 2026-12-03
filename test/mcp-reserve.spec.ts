@@ -61,9 +61,13 @@ describe('MCP gateway: reserve before the call, a price per tool', () => {
         if (d.idempotencyKey) holds.set(d.idempotencyKey, { amount, settled: !d.hold });
         return { success: true, remainingBalance: balance, creditsCharged: amount };
       }),
-      settleHold: jest.fn(async ({ idempotencyKey }: any) => {
+      settleHold: jest.fn(async ({ idempotencyKey, amount }: any) => {
         const hold = holds.get(idempotencyKey);
         if (!hold || hold.settled) return false;
+        if (amount !== undefined) {
+          balance += hold.amount - amount;
+          hold.amount = amount;
+        }
         hold.settled = true;
         return true;
       }),
@@ -431,6 +435,77 @@ describe('MCP gateway: reserve before the call, a price per tool', () => {
       await expect(
         service.register('svc-a', input({ report: 20 }, { featureCode: 'ai.tokens' })),
       ).rejects.toThrow(/featureCode/);
+    });
+  });
+  describe('a price that is a ceiling', () => {
+    const says = (credits: string) =>
+      forward.mockImplementation(async () => ({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 7,
+          result: {
+            content: [],
+            _meta: { [PAID_CALLS]: { usage: { amount: credits, unit: CREDIT_UNIT } } },
+          },
+        }),
+      }));
+    const metered = () => server({ creditsPerCall: 5, usagePriced: true });
+
+    it('holds the price and charges what the server said the call used', async () => {
+      const { service, prisma, credits } = build({ row: metered() });
+      says('2');
+
+      await service.handle('weather', caller, call(), '{}');
+
+      expect(credits.balance).toBe(8);
+      expect(outcomes(prisma).at(-1)).toMatchObject({ outcome: 'ok', creditsCharged: 2 });
+    });
+
+    it('charges the price when the server says nothing, or more than the price', async () => {
+      for (const claim of [null, '6', '-1', '1.5']) {
+        const { service, credits } = build({ row: metered() });
+        if (claim === null) forward.mockImplementation(async () => ok());
+        else says(claim);
+        await service.handle('weather', caller, call(), '{}');
+        expect(credits.balance).toBe(5);
+      }
+    });
+
+    it('charges the use without a hold too, and nothing for a call that used nothing', async () => {
+      const { service, credits } = build({ row: metered(), reserve: false });
+      says('2');
+      await service.handle('weather', caller, call(), '{}');
+      expect(credits.balance).toBe(8);
+
+      says('0');
+      await service.handle('weather', caller, call(), '{}');
+      expect(credits.balance).toBe(8);
+    });
+
+    it('states the use in the charge statement of a client that speaks paid-calls', async () => {
+      const { service, credits } = build({ row: metered(), paid: true });
+      says('2');
+
+      const res = await service.handle(
+        'weather',
+        caller,
+        call('forecast', paidMeta('5', 'key-usage-1')),
+        '{}',
+      );
+
+      expect(JSON.parse(res.body).result._meta[PAID_CALLS]).toMatchObject({
+        charged: { amount: '2', unit: CREDIT_UNIT },
+      });
+      expect(credits.balance).toBe(8);
+    });
+
+    it('ignores what the server says on a server whose prices are exact', async () => {
+      const { service, credits } = build({ row: server({ creditsPerCall: 5 }) });
+      says('0');
+      await service.handle('weather', caller, call(), '{}');
+      expect(credits.balance).toBe(5);
     });
   });
 });

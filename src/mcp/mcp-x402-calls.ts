@@ -16,6 +16,13 @@ import {
   usdcAddress,
 } from '../adapters/crypto/x402/protocol';
 import { Relayer } from '../adapters/crypto/x402/relayer';
+import {
+  UptoPayment,
+  checkUpto,
+  isUpto,
+  parseUptoPayment,
+  uptoNonce,
+} from '../adapters/crypto/x402/upto';
 import { Settlements } from '../adapters/crypto/x402/settlements';
 import { gatewayResource } from './mcp-gateway-resource';
 
@@ -60,6 +67,42 @@ export interface Offer {
   /** USDC smallest units for one credit. */
   perCredit: bigint;
   relayer: Relayer;
+  /**
+   * `exact` for a server whose prices are exact. `upto` for one whose prices
+   * are ceilings: the payer signs the ceiling and what the call used is settled.
+   */
+  scheme: 'exact' | 'upto';
+}
+
+/** A checked payment of either scheme. */
+export type Paid =
+  { scheme: 'exact'; payment: DecodedPayment } | { scheme: 'upto'; payment: UptoPayment };
+
+/** What makes an authorization single-use, whatever its scheme. */
+interface Identity {
+  payer: string;
+  nonce: string;
+  valueRaw: string;
+  validBefore: bigint;
+}
+
+function identity(paid: Paid): Identity {
+  if (paid.scheme === 'upto') {
+    const p = paid.payment;
+    return {
+      payer: p.from.toLowerCase(),
+      nonce: uptoNonce(p),
+      valueRaw: p.max.toString(),
+      validBefore: p.deadline,
+    };
+  }
+  const a = paid.payment.authorization;
+  return {
+    payer: a.from.toLowerCase(),
+    nonce: a.nonce,
+    valueRaw: a.value.toString(),
+    validBefore: a.validBefore,
+  };
 }
 
 export type Begun =
@@ -69,7 +112,7 @@ export type Begun =
   | { kind: 'invalid'; detail: string }
   /** This key already paid for this very call, and its payment is still valid. */
   | { kind: 'replay'; row: X402Payment }
-  | { kind: 'claimed'; payment: DecodedPayment; row: X402Payment };
+  | { kind: 'claimed'; paid: Paid; payer: string; row: X402Payment };
 
 export type Settled =
   | { ok: true; transaction: string; confirmed: boolean }
@@ -135,27 +178,41 @@ export class McpX402Calls {
   async offer(server: {
     x402CreditPrice?: string | null;
     featureCode?: string | null;
+    usagePriced?: boolean | null;
   }): Promise<Offer | null> {
     if (this.config.get('MCP_X402_CALLS_ENABLED') !== 'true') return null;
     const price = server.x402CreditPrice;
     if (!price || !/^[1-9]\d{0,19}$/.test(price) || server.featureCode) return null;
+    // A ceiling can only be paid with a scheme that settles less than was
+    // signed. That one needs its own relayer policy, so its own switch.
+    const scheme = server.usagePriced ? 'upto' : 'exact';
+    if (scheme === 'upto' && this.config.get('MCP_X402_UPTO_ENABLED') !== 'true') return null;
     const settings = await loadCryptoSettings(this.prisma);
     if (!settings?.isActive || !settings.x402.callsAddress) return null;
     const relayer = await this.settlements.relayer();
     if (!relayer) return null;
-    return { payTo: getAddress(settings.x402.callsAddress), perCredit: BigInt(price), relayer };
+    return {
+      payTo: getAddress(settings.x402.callsAddress),
+      perCredit: BigInt(price),
+      relayer,
+      scheme,
+    };
   }
 
   /** The one way this gateway is paid by x402: this much USDC on Base, to this address. */
   accepts(offer: Offer, amount: bigint) {
     return {
-      scheme: 'exact',
+      scheme: offer.scheme,
       network: X402_NETWORK,
       amount: amount.toString(),
       asset: usdcAddress(),
       payTo: offer.payTo,
       maxTimeoutSeconds: CALL_TIMEOUT_SECONDS,
-      extra: { ...USDC_DOMAIN },
+      extra:
+        offer.scheme === 'upto'
+          ? // The one address that may settle, which the payer signs into the witness.
+            { ...USDC_DOMAIN, facilitatorAddress: offer.relayer.address }
+          : { ...USDC_DOMAIN },
     };
   }
 
@@ -204,28 +261,50 @@ export class McpX402Calls {
     now?: Date;
   }): Promise<Begun> {
     const now = input.now ?? new Date();
-    let payment: DecodedPayment;
+    let paid: Paid;
     try {
-      payment = parsePayment(input.raw);
-      if (payment.version !== 2) {
-        throw new X402Error('invalid_x402_version', 'A tool call is paid with x402 version 2');
+      if (isUpto(input.raw) !== (input.offer.scheme === 'upto')) {
+        throw new X402Error(
+          'unsupported_scheme',
+          `This call is paid with the "${input.offer.scheme}" scheme`,
+        );
       }
-      checkAuthorization(
-        payment,
-        {
-          amountRaw: input.amount.toString(),
-          receiverAddress: input.offer.payTo,
-          // The terms do not expire; the payment's own window is checked.
-          expiresAt: new Date(now.getTime() + CALL_TIMEOUT_SECONDS * 1000),
-        },
-        now,
-      );
+      if (input.offer.scheme === 'upto') {
+        const payment = parseUptoPayment(input.raw);
+        checkUpto(
+          payment,
+          {
+            payTo: input.offer.payTo,
+            facilitator: input.offer.relayer.address,
+            max: input.amount,
+          },
+          now,
+        );
+        paid = { scheme: 'upto', payment };
+      } else {
+        const payment = parsePayment(input.raw);
+        if (payment.version !== 2) {
+          throw new X402Error('invalid_x402_version', 'A tool call is paid with x402 version 2');
+        }
+        checkAuthorization(
+          payment,
+          {
+            amountRaw: input.amount.toString(),
+            receiverAddress: input.offer.payTo,
+            // The terms do not expire; the payment's own window is checked.
+            expiresAt: new Date(now.getTime() + CALL_TIMEOUT_SECONDS * 1000),
+          },
+          now,
+        );
+        paid = { scheme: 'exact', payment };
+      }
     } catch (error) {
       if (error instanceof X402Error) {
         return { kind: 'required', error: error.message, reason: error.reason };
       }
       throw error;
     }
+    const who = identity(paid);
 
     // One key, not two: x402's own identifier, when the payment carries it,
     // is the call's idempotency key.
@@ -247,10 +326,11 @@ export class McpX402Calls {
     const callKey = `${input.userId}:${input.key}`;
 
     const earlier = await this.settlements.findCall(input.server.id, callKey);
-    if (earlier) return this.again(earlier, payment, fingerprint, now);
+    if (earlier) return this.again(earlier, who, fingerprint, now);
 
     try {
-      await input.offer.relayer.verify(payment);
+      if (paid.scheme === 'upto') await input.offer.relayer.verifyUpto(paid.payment);
+      else await input.offer.relayer.verify(paid.payment);
     } catch (error) {
       if (error instanceof X402Error) {
         return { kind: 'required', error: error.message, reason: error.reason };
@@ -260,7 +340,7 @@ export class McpX402Calls {
 
     let claim;
     try {
-      claim = await this.settlements.claim(payment, {
+      claim = await this.settlements.claimAuthorization(who, {
         mcpServerId: input.server.id,
         callKey,
         fingerprint,
@@ -275,24 +355,18 @@ export class McpX402Calls {
       // Lost a race with the same key, or the authorization is already taken
       // for something else: an order, another call.
       const same = await this.settlements.findCall(input.server.id, callKey);
-      if (same) return this.again(same, payment, fingerprint, now);
+      if (same) return this.again(same, who, fingerprint, now);
       return { kind: 'invalid', detail: 'this payment is already taken for something else' };
     }
-    return { kind: 'claimed', payment, row: claim.row };
+    return { kind: 'claimed', paid, payer: getAddress(who.payer), row: claim.row };
   }
 
   /** The key was seen before: the same call again, or a misuse of the key. */
-  private again(
-    earlier: X402Payment,
-    payment: DecodedPayment,
-    fingerprint: string,
-    now: Date,
-  ): Begun {
+  private again(earlier: X402Payment, who: Identity, fingerprint: string, now: Date): Begun {
     if (earlier.fingerprint !== fingerprint) {
       return { kind: 'invalid', detail: 'this idempotencyKey was used for another call' };
     }
-    const a = payment.authorization;
-    if (earlier.payer !== a.from.toLowerCase() || earlier.nonce !== a.nonce) {
+    if (earlier.payer !== who.payer || earlier.nonce !== who.nonce) {
       return { kind: 'invalid', detail: 'this idempotencyKey was used with another payment' };
     }
     if (earlier.status === 'claimed') {
@@ -317,11 +391,26 @@ export class McpX402Calls {
     return this.settlements.release(row.id);
   }
 
-  /** The call happened: put its payment on chain. */
-  async settle(offer: Offer, payment: DecodedPayment, row: X402Payment): Promise<Settled> {
+  /**
+   * The call happened: put its payment on chain, for `amount`. An `exact`
+   * payment moves what was signed whatever `amount` says; an `upto` one moves
+   * `amount`, and nothing at all when the call used nothing.
+   */
+  async settle(offer: Offer, paid: Paid, row: X402Payment, amount: bigint): Promise<Settled> {
     let hash: `0x${string}`;
     try {
-      hash = await this.settlements.submit(offer.relayer, payment, row.id);
+      if (paid.scheme === 'upto') {
+        if (amount === 0n) {
+          await this.settlements.settleNothing(row.id);
+          return { ok: true, transaction: '', confirmed: true };
+        }
+        const payment = paid.payment;
+        hash = await this.settlements.submitWith(row.id, amount, (spent) =>
+          offer.relayer.sendUpto(payment, amount, spent),
+        );
+      } else {
+        hash = await this.settlements.submit(offer.relayer, paid.payment, row.id);
+      }
     } catch (error: any) {
       if (error instanceof X402Error) return { ok: false, reason: error.reason };
       this.logger.error(`x402 settlement of call ${row.callKey} failed: ${error?.message}`);

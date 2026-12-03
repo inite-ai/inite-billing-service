@@ -15,6 +15,8 @@ export interface RegisterMcpServerInput {
   toolPrices?: Record<string, number> | null;
   /** USDC smallest units for one credit when a call is paid by x402. `null`: not paid by x402. */
   x402CreditPrice?: string | null;
+  /** Prices are ceilings: the server's own result says what a call used. */
+  usagePriced?: boolean;
   featureCode?: string;
   requiredEntitlement?: string;
   priceCode?: string;
@@ -108,6 +110,7 @@ export class McpServersService {
         creditsPerCall: input.creditsPerCall,
         ...(input.toolPrices ? { toolPrices: input.toolPrices } : {}),
         ...(input.x402CreditPrice ? { x402CreditPrice: input.x402CreditPrice } : {}),
+        ...(input.usagePriced !== undefined ? { usagePriced: input.usagePriced } : {}),
         featureCode: input.featureCode,
         requiredEntitlement: input.requiredEntitlement,
         priceCode: input.priceCode,
@@ -148,6 +151,7 @@ export class McpServersService {
           ? { toolPrices: input.toolPrices === null ? Prisma.DbNull : input.toolPrices }
           : {}),
         ...(input.x402CreditPrice !== undefined ? { x402CreditPrice: input.x402CreditPrice } : {}),
+        ...(input.usagePriced !== undefined ? { usagePriced: input.usagePriced } : {}),
         ...(input.featureCode !== undefined ? { featureCode: input.featureCode } : {}),
         ...(input.requiredEntitlement !== undefined
           ? { requiredEntitlement: input.requiredEntitlement }
@@ -316,6 +320,15 @@ export class McpServersService {
           'toolPrices cannot be combined with featureCode: the feature sets the rate',
         );
       }
+    }
+
+    if (input.usagePriced !== undefined && typeof input.usagePriced !== 'boolean') {
+      throw new BadRequestException('usagePriced is true or false');
+    }
+    if (input.usagePriced && (pricingMode !== 'per_call' || input.featureCode)) {
+      throw new BadRequestException(
+        'usagePriced needs per_call pricing in credits: a feature sets its own rate',
+      );
     }
 
     if (input.x402CreditPrice != null) {
