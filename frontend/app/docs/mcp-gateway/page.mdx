@@ -200,7 +200,11 @@ and authorises each call in the request's `_meta`:
 
 - The call is never charged more than `max`. A price above it is refused before your server is
   called.
-- The same `idempotencyKey` sent again is not charged again; the answer says `replayed: true`.
+- The same `idempotencyKey` sent again with the same call is not charged again; the answer says
+  `replayed: true`. A key stands for one call: the same key with another tool or other arguments is
+  refused (`invalid_payment`), and so is a repeat after the key's lifetime, which the gateway states
+  in its capability as `keyLifetime` in seconds (a day unless the operator of the gateway set
+  another). A new call takes a new key.
 - The result carries what was charged:
   `"_meta": { "ai.inite/paid-calls": { "charged": { "amount": "2", "unit": "ai.inite/credit" }, "chargeId": "…", "method": "prepaid", "replayed": false } }`.
   `chargeId` is the id of the call in the call log.

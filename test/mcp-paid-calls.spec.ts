@@ -6,7 +6,13 @@ jest.mock('../src/workers/pinned-post', () => ({
 }));
 
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
-import { PAID_CALLS, CREDIT_UNIT, authorization, declared } from '../src/mcp/paid-calls';
+import {
+  PAID_CALLS,
+  CREDIT_UNIT,
+  authorization,
+  callDigest,
+  declared,
+} from '../src/mcp/paid-calls';
 import { postToPinnedAddress } from '../src/workers/pinned-post';
 
 const forward = postToPinnedAddress as jest.Mock;
@@ -39,7 +45,9 @@ describe('MCP gateway: paid calls', () => {
     ...overrides,
   });
 
-  const build = (opts: { row?: any; enabled?: boolean; credits?: any } = {}) => {
+  const build = (
+    opts: { row?: any; enabled?: boolean; credits?: any; env?: Record<string, string> } = {},
+  ) => {
     const prisma: any = {
       mcpServer: { findFirst: jest.fn().mockResolvedValue(opts.row ?? server()) },
       mcpCall: { create: jest.fn().mockResolvedValue({ id: 'call-1' }) },
@@ -47,6 +55,7 @@ describe('MCP gateway: paid calls', () => {
     };
     const credits = {
       getBalance: jest.fn().mockResolvedValue({ balance: 10 }),
+      chargeByKey: jest.fn().mockResolvedValue(null),
       consume: jest.fn().mockResolvedValue({ success: true, remainingBalance: 8 }),
       ...opts.credits,
     };
@@ -55,7 +64,7 @@ describe('MCP gateway: paid calls', () => {
     };
     const config = {
       get: (k: string) =>
-        k === 'MCP_PAID_CALLS_ENABLED' ? String(opts.enabled ?? true) : undefined,
+        k === 'MCP_PAID_CALLS_ENABLED' ? String(opts.enabled ?? true) : opts.env?.[k],
     };
     const service = new McpProxyService(
       prisma,
@@ -147,7 +156,9 @@ describe('MCP gateway: paid calls', () => {
 
       expect(JSON.parse(res.body).result.capabilities).toEqual({
         tools: {},
-        extensions: { [PAID_CALLS]: { units: [CREDIT_UNIT], methods: ['prepaid'] } },
+        extensions: {
+          [PAID_CALLS]: { units: [CREDIT_UNIT], methods: ['prepaid'], keyLifetime: 86400 },
+        },
       });
     });
 
@@ -270,6 +281,124 @@ describe('MCP gateway: paid calls', () => {
 
       expect(JSON.parse(res.body).result._meta[PAID_CALLS].charged.amount).toBe('0');
       expect(outcome(prisma).outcome).toBe('unpaid');
+    });
+  });
+
+  /**
+   * A key stands for one call, for a day. Before this a charged key was a
+   * free pass: any call to the server went through under it, for as long as
+   * the ledger kept the row.
+   */
+  describe('a key that was already charged', () => {
+    const digest = callDigest({ server: 'srv-1', tool: 'forecast', arguments: undefined });
+    const charged = (metadata: any, ageSeconds = 60) => ({
+      metadata,
+      createdAt: new Date(Date.now() - ageSeconds * 1000),
+    });
+    const refused = async (earlier: any, env?: Record<string, string>) => {
+      const built = build({
+        env,
+        credits: { chargeByKey: jest.fn().mockResolvedValue(earlier) },
+      });
+      const res = await built.service.handle('weather', caller, call(), '{}');
+      expect(forward).not.toHaveBeenCalled();
+      expect(built.credits.consume).not.toHaveBeenCalled();
+      expect(errorOf(res).data.reason).toBe('invalid_payment');
+      return errorOf(res).data.detail as string;
+    };
+
+    it('records what the call was with the charge', async () => {
+      const { service, credits } = build();
+      await service.handle('weather', caller, call(), '{}');
+      expect(credits.consume.mock.calls[0][0].metadata.callDigest).toBe(digest);
+      expect(credits.chargeByKey).toHaveBeenCalledWith('user-1', 'mcp:srv-1:key-1');
+    });
+
+    it('answers the same call again without charging', async () => {
+      const { service } = build({
+        credits: {
+          chargeByKey: jest.fn().mockResolvedValue(charged({ callDigest: digest })),
+          consume: jest.fn().mockResolvedValue({
+            success: true,
+            remainingBalance: 8,
+            replayed: true,
+            earlier: charged({ callDigest: digest }),
+          }),
+        },
+      });
+      const res = await service.handle('weather', caller, call(), '{}');
+      expect(JSON.parse(res.body).result._meta[PAID_CALLS].replayed).toBe(true);
+    });
+
+    it('does not run another tool, or other arguments, under it', async () => {
+      expect(
+        await refused(
+          charged({
+            callDigest: callDigest({ server: 'srv-1', tool: 'dear-tool', arguments: undefined }),
+          }),
+        ),
+      ).toMatch(/another call/);
+      expect(
+        await refused(
+          charged({
+            callDigest: callDigest({ server: 'srv-1', tool: 'forecast', arguments: { a: 1 } }),
+          }),
+        ),
+      ).toMatch(/another call/);
+    });
+
+    it('does not run the same call after a key’s lifetime, a day unless set', async () => {
+      expect(await refused(charged({ callDigest: digest }, 25 * 3600))).toMatch(/too old/);
+      expect(
+        await refused(charged({ callDigest: digest }, 600), { MCP_KEY_LIFETIME_SECONDS: '300' }),
+      ).toMatch(/too old/);
+      // A charge from before digests were recorded lives as long, and no longer.
+      expect(await refused(charged({}, 25 * 3600))).toMatch(/too old/);
+    });
+
+    it('still honours a charge made before digests were recorded, while it is fresh', async () => {
+      const { service } = build({
+        credits: {
+          chargeByKey: jest.fn().mockResolvedValue(charged({})),
+          consume: jest
+            .fn()
+            .mockResolvedValue({ success: true, remainingBalance: 8, replayed: true }),
+        },
+      });
+      const res = await service.handle('weather', caller, call(), '{}');
+      expect(JSON.parse(res.body).result._meta[PAID_CALLS].replayed).toBe(true);
+    });
+
+    it('withholds the answer of a second, different call sent at the same moment', async () => {
+      // Both passed the look before the work; the ledger charged the other one.
+      const { service, prisma } = build({
+        credits: {
+          consume: jest.fn().mockResolvedValue({
+            success: true,
+            remainingBalance: 8,
+            replayed: true,
+            earlier: charged({
+              callDigest: callDigest({ server: 'srv-1', tool: 'other', arguments: undefined }),
+            }),
+          }),
+        },
+      });
+      const res = await service.handle('weather', caller, call(), '{}');
+      expect(JSON.parse(res.body).result).toBeUndefined();
+      expect(errorOf(res).data.reason).toBe('invalid_payment');
+      expect(outcome(prisma)).toMatchObject({ outcome: 'unpaid', creditsCharged: 0 });
+    });
+
+    it('is the same digest whatever order the arguments came in', () => {
+      expect(
+        callDigest({ server: 's', tool: 't', arguments: { a: 1, b: [1, { d: 2, c: 3 }] } }),
+      ).toBe(callDigest({ server: 's', tool: 't', arguments: { b: [1, { c: 3, d: 2 }], a: 1 } }));
+      expect(callDigest({ server: 's', tool: 't', arguments: {} })).toBe(
+        callDigest({ server: 's', tool: 't', arguments: undefined }),
+      );
+      expect(callDigest({ server: 's', tool: 't', arguments: { a: 1 } })).not.toBe(
+        callDigest({ server: 's', tool: 't', arguments: { a: 2 } }),
+      );
     });
   });
 
