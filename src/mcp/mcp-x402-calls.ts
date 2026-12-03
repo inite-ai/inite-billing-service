@@ -17,10 +17,12 @@ import {
 } from '../adapters/crypto/x402/protocol';
 import { Relayer } from '../adapters/crypto/x402/relayer';
 import {
+  EIP2612_GAS_SPONSORING,
   UptoPayment,
   checkUpto,
   isUpto,
   parseUptoPayment,
+  sponsoringOffer,
   uptoNonce,
 } from '../adapters/crypto/x402/upto';
 import { Settlements } from '../adapters/crypto/x402/settlements';
@@ -211,7 +213,13 @@ export class McpX402Calls {
       extra:
         offer.scheme === 'upto'
           ? // The one address that may settle, which the payer signs into the witness.
-            { ...USDC_DOMAIN, facilitatorAddress: offer.relayer.address }
+            {
+              ...USDC_DOMAIN,
+              facilitatorAddress: offer.relayer.address,
+              // Said here too, for a client that reads the terms out of a
+              // paid-calls refusal, which carries no x402 extensions.
+              gasSponsoring: [EIP2612_GAS_SPONSORING],
+            }
           : { ...USDC_DOMAIN },
     };
   }
@@ -228,6 +236,9 @@ export class McpX402Calls {
       },
       accepts: [this.accepts(offer, amount)],
       extensions: {
+        // A payer without Permit2's leave on chain, and without ETH to give
+        // it, sends the leave signed; the relayer carries both.
+        ...(offer.scheme === 'upto' ? { [EIP2612_GAS_SPONSORING]: sponsoringOffer() } : {}),
         [PAYMENT_IDENTIFIER]: {
           info: { required: true },
           schema: {

@@ -9,11 +9,20 @@ import {
   type PublicClient,
 } from 'viem';
 import {
+  EIP2612_GAS_SPONSORING,
+  PERMIT2_ADDRESS,
+  SponsoredPermit,
   UPTO_PROXY_ABI,
   UPTO_PROXY_ADDRESS,
   UptoPayment,
+  permitTypedData,
   uptoTypedData,
 } from '../src/adapters/crypto/x402/upto';
+import {
+  UPTO_SETTLE_SELECTOR,
+  UPTO_SETTLE_WITH_PERMIT_SELECTOR,
+  turnkeyUptoPolicy,
+} from '../src/adapters/crypto/x402/policy';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
 import { McpX402Calls, callFingerprint, canonical, usdcUnit } from '../src/mcp/mcp-x402-calls';
@@ -52,6 +61,8 @@ describe('MCP gateway: a tool call paid by x402', () => {
     balance: 10_000_000n,
     /** What the payer let Permit2 spend. */
     allowance: 10_000_000n,
+    /** The payer's next EIP-2612 nonce in the token. */
+    permitNonce: 0n,
   };
   let receipt: 'success' | 'reverted' = 'success';
   const client = {
@@ -63,7 +74,9 @@ describe('MCP gateway: a tool call paid by x402', () => {
           ? 0n
           : functionName === 'allowance'
             ? chain.allowance
-            : chain.balance,
+            : functionName === 'nonces'
+              ? chain.permitNonce
+              : chain.balance,
     estimateGas: async () => 80_000n,
     estimateFeesPerGas: async () => ({ maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1n }),
     getTransactionCount: async () => chain.sent.length,
@@ -274,6 +287,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
     chain.used.clear();
     chain.balance = 10_000_000n;
     chain.allowance = 10_000_000n;
+    chain.permitNonce = 0n;
     receipt = 'success';
   });
 
@@ -752,6 +766,135 @@ describe('MCP gateway: a tool call paid by x402', () => {
 
       expect(forward).not.toHaveBeenCalled();
       expect(chain.sent).toHaveLength(0);
+    });
+
+    /**
+     * A payer that never approved Permit2 and holds no ETH to do it (an
+     * agent's wallet holds USDC and nothing else) signs the approval too, and
+     * the relayer carries it with the payment. What must hold: only the
+     * payer's own leave, for Permit2, for this payment's maximum, is carried;
+     * and a leave the payer already gave on chain is never overwritten.
+     */
+    describe('for a payer who has not approved Permit2', () => {
+      const withPermit = async (
+        overrides: Partial<SponsoredPermit> & { asset?: string; by?: typeof payer } = {},
+      ) => {
+        const payment: any = await signUpto();
+        const { asset, by, ...fields } = overrides;
+        const permit = {
+          owner: payer.address,
+          spender: PERMIT2_ADDRESS,
+          value: 20_000n,
+          nonce: 0n,
+          deadline: BigInt(Math.floor(Date.now() / 1000)) + 110n,
+          ...fields,
+        };
+        const signature =
+          fields.signature ?? (await (by ?? payer).signTypedData(permitTypedData(permit) as any));
+        payment.extensions = {
+          [EIP2612_GAS_SPONSORING]: {
+            info: {
+              from: permit.owner,
+              asset: asset ?? usdcAddress(),
+              spender: permit.spender,
+              amount: permit.value.toString(),
+              nonce: permit.nonce.toString(),
+              deadline: permit.deadline.toString(),
+              signature,
+              version: '1',
+            },
+          },
+        };
+        return payment;
+      };
+      const sentCall = () => {
+        const tx = parseTransaction(chain.sent[0] as any);
+        return decodeFunctionData({ abi: UPTO_PROXY_ABI, data: tx.data! });
+      };
+
+      it('says in its terms that it carries the approval', async () => {
+        const { service } = build({ row: metered(), upto: true });
+        const required = parse(await service.handle('weather', caller, call(), '{}')).result
+          .structuredContent;
+        expect(required.extensions[EIP2612_GAS_SPONSORING].info.version).toBe('1');
+        expect(required.accepts[0].extra.gasSponsoring).toEqual([EIP2612_GAS_SPONSORING]);
+
+        // An exact price needs no Permit2, so nothing is said there.
+        const exact = build({ upto: true });
+        const plain = parse(await exact.service.handle('weather', caller, call(), '{}')).result
+          .structuredContent;
+        expect(plain.extensions[EIP2612_GAS_SPONSORING]).toBeUndefined();
+      });
+
+      it('puts the signed approval on chain with the payment, for what the call used', async () => {
+        chain.allowance = 0n;
+        const { service } = build({ row: metered(), upto: true });
+        used('1');
+        const payment = await withPermit();
+
+        const result = parse(
+          await service.handle('weather', caller, call({ payment }), '{}'),
+        ).result;
+
+        expect(result.content[0].text).toBe('sunny');
+        const sent = sentCall();
+        expect(sent.functionName).toBe('settleWithPermit');
+        const [permit, , amount, owner] = sent.args as unknown as any[];
+        expect(permit.value).toBe(20_000n);
+        expect(amount).toBe(10_000n);
+        expect(owner).toBe(payer.address);
+        const signature = payment.extensions[EIP2612_GAS_SPONSORING].info.signature as string;
+        expect(permit.r).toBe(signature.slice(0, 66));
+        expect(permit.s).toBe(`0x${signature.slice(66, 130)}`);
+        expect(permit.v).toBe(parseInt(signature.slice(130), 16));
+      });
+
+      it('leaves an approval the payer already gave alone', async () => {
+        // The payer let Permit2 spend more than this payment; a permit for
+        // this payment's maximum would cut that down.
+        const { service } = build({ row: metered(), upto: true });
+        used('1');
+        await service.handle('weather', caller, call({ payment: await withPermit() }), '{}');
+        expect(sentCall().functionName).toBe('settle');
+      });
+
+      it('does not call the server for an approval that is not the payer’s for this payment', async () => {
+        chain.allowance = 0n;
+        const { service } = build({ row: metered(), upto: true });
+        const stranger = privateKeyToAccount(generatePrivateKey());
+        const wrong = [
+          // Leave for somebody else to spend.
+          await withPermit({ spender: WALLET }),
+          // More than the payment: "typically MaxUint" in x402's example, refused by its proxy.
+          await withPermit({ value: 2n ** 256n - 1n }),
+          await withPermit({ value: 19_999n }),
+          await withPermit({ owner: stranger.address, by: stranger }),
+          await withPermit({ by: stranger }),
+          await withPermit({ deadline: BigInt(Math.floor(Date.now() / 1000)) + 5n }),
+          await withPermit({ asset: WALLET }),
+          await withPermit({ signature: '0x1234' }),
+          // Signed over a nonce the token has moved past.
+          await withPermit({ nonce: 7n }),
+        ];
+        for (const payment of wrong) {
+          const result = parse(
+            await service.handle('weather', caller, call({ payment }), '{}'),
+          ).result;
+          expect(result.isError).toBe(true);
+          expect(result.structuredContent.error).toMatch(/EIP-2612 permit/);
+        }
+        expect(forward).not.toHaveBeenCalled();
+        expect(chain.sent).toHaveLength(0);
+      });
+
+      it('lets the relayer’s key sign that call and no other on the proxy', () => {
+        const policy = turnkeyUptoPolicy({ relayerAddress: RELAYER });
+        expect(policy.condition).toContain(`eth.tx.to == '${UPTO_PROXY_ADDRESS.toLowerCase()}'`);
+        expect(policy.condition).toContain(
+          `(eth.tx.data[0..10] == '${UPTO_SETTLE_SELECTOR}' || eth.tx.data[0..10] == '${UPTO_SETTLE_WITH_PERMIT_SELECTOR}')`,
+        );
+        expect(UPTO_SETTLE_WITH_PERMIT_SELECTOR).not.toBe(UPTO_SETTLE_SELECTOR);
+      });
     });
 
     it('settles a repeat once, and reports what the first call used', async () => {

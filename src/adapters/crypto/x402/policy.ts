@@ -8,6 +8,10 @@ import { UPTO_PROXY_ABI, UPTO_PROXY_ADDRESS } from './upto';
 export const UPTO_SETTLE_SELECTOR = toFunctionSelector(
   getAbiItem({ abi: UPTO_PROXY_ABI, name: 'settle' }),
 );
+/** `settleWithPermit`: the same, with the payer's signed leave for Permit2 put on chain first. */
+export const UPTO_SETTLE_WITH_PERMIT_SELECTOR = toFunctionSelector(
+  getAbiItem({ abi: UPTO_PROXY_ABI, name: 'settleWithPermit' }),
+);
 
 const USER_PLACEHOLDER = '<billing user id>';
 
@@ -52,6 +56,11 @@ export function turnkeyPolicy(input: { turnkeyUserId?: string; relayerAddress: s
  * amount up to that maximum, which is the point of the scheme: a stolen key
  * could settle a live authorization for its full maximum, to the recipient
  * the payer signed for, and nothing more.
+ *
+ * `settleWithPermit` is allowed beside `settle`: it first puts on chain the
+ * payer's own signed leave for Permit2, for exactly the payment's maximum.
+ * That leave is the payer's signature too, and gives this key nothing a live
+ * authorization did not already give it.
  */
 export function turnkeyUptoPolicy(input: { turnkeyUserId?: string; relayerAddress: string }) {
   const condition = [
@@ -61,7 +70,7 @@ export function turnkeyUptoPolicy(input: { turnkeyUserId?: string; relayerAddres
     `eth.tx.to == '${UPTO_PROXY_ADDRESS.toLowerCase()}'`,
     'eth.tx.value == 0',
     `eth.tx.max_fee_per_gas <= ${DEFAULT_LIMITS.maxFeePerGasWei}`,
-    `eth.tx.data[0..10] == '${UPTO_SETTLE_SELECTOR}'`,
+    `(eth.tx.data[0..10] == '${UPTO_SETTLE_SELECTOR}' || eth.tx.data[0..10] == '${UPTO_SETTLE_WITH_PERMIT_SELECTOR}')`,
   ].join(' && ');
   return {
     policyName: 'billing: settle x402 upto payments on Base',

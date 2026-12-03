@@ -2,6 +2,7 @@ import {
   createPublicClient,
   encodeFunctionData,
   http,
+  parseSignature,
   serializeTransaction,
   type Hex,
   type PublicClient,
@@ -15,9 +16,11 @@ import {
   ERC20_ALLOWANCE_ABI,
   PERMIT2_ABI,
   PERMIT2_ADDRESS,
+  SponsoredPermit,
   UPTO_PROXY_ABI,
   UPTO_PROXY_ADDRESS,
   UptoPayment,
+  permitTypedData,
   uptoTypedData,
 } from './upto';
 
@@ -193,10 +196,13 @@ export class Relayer {
       args: [payment.from, PERMIT2_ADDRESS],
     });
     if (allowance < payment.max) {
-      throw new X402Error(
-        'permit2_allowance_required',
-        'The payer has not approved Permit2 to spend this much USDC',
-      );
+      if (!payment.permit) {
+        throw new X402Error(
+          'permit2_allowance_required',
+          'The payer has not approved Permit2 to spend this much USDC, and sent no EIP-2612 permit for it',
+        );
+      }
+      await this.verifyPermit(payment.permit);
     }
     const balance = await this.client.readContract({
       address: usdcAddress(),
@@ -208,7 +214,47 @@ export class Relayer {
       throw new X402Error('insufficient_funds', 'The payer does not hold enough USDC');
   }
 
-  /** Settle an `upto` payment for `amount`, which the proxy refuses above the signed maximum. */
+  /**
+   * A signed leave for Permit2 that the chain does not have yet: it must be
+   * the owner's signature, over the nonce the token expects next. A stale
+   * nonce is the usual way such a leave is dead: the owner signed another
+   * permit since.
+   */
+  private async verifyPermit(permit: SponsoredPermit): Promise<void> {
+    const valid = await this.client
+      .verifyTypedData({
+        address: permit.owner,
+        signature: permit.signature,
+        blockTag: 'latest',
+        ...permitTypedData(permit),
+      } as any)
+      .catch(() => false);
+    if (!valid) {
+      throw new X402Error(
+        'invalid_eip2612_permit',
+        'The EIP-2612 permit is not signed by the payer',
+      );
+    }
+    const next = await this.client.readContract({
+      address: usdcAddress(),
+      abi: ERC20_ALLOWANCE_ABI,
+      functionName: 'nonces',
+      args: [permit.owner],
+    });
+    if (next !== permit.nonce) {
+      throw new X402Error(
+        'invalid_eip2612_permit',
+        `The EIP-2612 permit is signed over nonce ${permit.nonce}, the token expects ${next}`,
+      );
+    }
+  }
+
+  /**
+   * Settle an `upto` payment for `amount`, which the proxy refuses above the
+   * signed maximum. The payer's signed leave for Permit2 goes with it only
+   * when the chain has none that covers the payment: a leave already there is
+   * the payer's own and may be larger, and a permit would overwrite it.
+   */
   async sendUpto(
     payment: UptoPayment,
     amount: bigint,
@@ -220,21 +266,46 @@ export class Relayer {
         'The settlement is for more than was authorized',
       );
     }
-    const data = encodeFunctionData({
-      abi: UPTO_PROXY_ABI,
-      functionName: 'settle',
-      args: [
-        {
-          permitted: { token: payment.token, amount: payment.max },
-          nonce: payment.nonce,
-          deadline: payment.deadline,
-        },
-        amount,
-        payment.from,
-        { to: payment.to, facilitator: payment.facilitator, validAfter: payment.validAfter },
-        payment.signature,
-      ],
-    });
+    const settle = [
+      {
+        permitted: { token: payment.token, amount: payment.max },
+        nonce: payment.nonce,
+        deadline: payment.deadline,
+      },
+      amount,
+      payment.from,
+      { to: payment.to, facilitator: payment.facilitator, validAfter: payment.validAfter },
+      payment.signature,
+    ] as const;
+    const permit = payment.permit;
+    const sponsor =
+      permit !== undefined &&
+      (await this.client.readContract({
+        address: usdcAddress(),
+        abi: ERC20_ALLOWANCE_ABI,
+        functionName: 'allowance',
+        args: [payment.from, PERMIT2_ADDRESS],
+      })) < payment.max;
+    let data: Hex;
+    if (sponsor && permit) {
+      const { r, s, v, yParity } = parseSignature(permit.signature);
+      data = encodeFunctionData({
+        abi: UPTO_PROXY_ABI,
+        functionName: 'settleWithPermit',
+        args: [
+          {
+            value: permit.value,
+            deadline: permit.deadline,
+            r,
+            s,
+            v: Number(v ?? BigInt(27 + yParity)),
+          },
+          ...settle,
+        ],
+      });
+    } else {
+      data = encodeFunctionData({ abi: UPTO_PROXY_ABI, functionName: 'settle', args: settle });
+    }
     return this.broadcast(UPTO_PROXY_ADDRESS, data, spentToday);
   }
 

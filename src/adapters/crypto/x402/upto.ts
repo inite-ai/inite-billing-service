@@ -1,7 +1,13 @@
 import { getAddress, isAddress, isHex, toHex } from 'viem';
 import { z } from 'zod';
 import { CHAINS } from '../chains';
-import { MIN_VALIDITY_SECONDS, X402Error, X402_NETWORK, usdcAddress } from './protocol';
+import {
+  MIN_VALIDITY_SECONDS,
+  USDC_DOMAIN,
+  X402Error,
+  X402_NETWORK,
+  usdcAddress,
+} from './protocol';
 
 /**
  * x402's `upto` scheme on EVM: the payer signs the most a request may cost,
@@ -14,8 +20,10 @@ import { MIN_VALIDITY_SECONDS, X402Error, X402_NETWORK, usdcAddress } from './pr
  * The relayer calls x402's proxy contract, which checks both and moves the
  * amount it is given, never more than was signed.
  *
- * The payer must have let Permit2 spend their USDC (a one-time approval of
- * their own). Billing does not sponsor that approval.
+ * The payer must have let Permit2 spend their USDC. A payer that has not, and
+ * holds no ETH to send an approval, signs that leave too (an EIP-2612 permit,
+ * x402's `eip2612GasSponsoring` extension) and the relayer carries it to the
+ * chain in the same transaction as the payment, on billing's fees.
  */
 
 /** Uniswap's Permit2, the same address on every EVM chain. */
@@ -79,6 +87,53 @@ export const UPTO_PROXY_ABI = [
     ],
     outputs: [],
   },
+  {
+    type: 'function',
+    name: 'settleWithPermit',
+    stateMutability: 'nonpayable',
+    inputs: [
+      {
+        name: 'permit2612',
+        type: 'tuple',
+        components: [
+          { name: 'value', type: 'uint256' },
+          { name: 'deadline', type: 'uint256' },
+          { name: 'r', type: 'bytes32' },
+          { name: 's', type: 'bytes32' },
+          { name: 'v', type: 'uint8' },
+        ],
+      },
+      {
+        name: 'permit',
+        type: 'tuple',
+        components: [
+          {
+            name: 'permitted',
+            type: 'tuple',
+            components: [
+              { name: 'token', type: 'address' },
+              { name: 'amount', type: 'uint256' },
+            ],
+          },
+          { name: 'nonce', type: 'uint256' },
+          { name: 'deadline', type: 'uint256' },
+        ],
+      },
+      { name: 'amount', type: 'uint256' },
+      { name: 'owner', type: 'address' },
+      {
+        name: 'witness',
+        type: 'tuple',
+        components: [
+          { name: 'to', type: 'address' },
+          { name: 'facilitator', type: 'address' },
+          { name: 'validAfter', type: 'uint256' },
+        ],
+      },
+      { name: 'signature', type: 'bytes' },
+    ],
+    outputs: [],
+  },
 ] as const;
 
 export const PERMIT2_ABI = [
@@ -105,7 +160,85 @@ export const ERC20_ALLOWANCE_ABI = [
     ],
     outputs: [{ type: 'uint256' }],
   },
+  {
+    type: 'function',
+    name: 'nonces',
+    stateMutability: 'view',
+    inputs: [{ name: 'owner', type: 'address' }],
+    outputs: [{ type: 'uint256' }],
+  },
 ] as const;
+
+/** x402's extension by which a payer hands over a signed leave for Permit2. */
+export const EIP2612_GAS_SPONSORING = 'eip2612GasSponsoring';
+
+/**
+ * The payer's leave for Permit2 to spend their USDC, signed and not yet on
+ * chain (EIP-2612). For exactly the payment's maximum: x402's proxy refuses
+ * any other value, so a sponsored leave never outlives its payment by more
+ * than what the payment did not use.
+ */
+export interface SponsoredPermit {
+  owner: `0x${string}`;
+  spender: `0x${string}`;
+  value: bigint;
+  /** The owner's permit nonce in the token when they signed. */
+  nonce: bigint;
+  deadline: bigint;
+  signature: `0x${string}`;
+}
+
+export const PERMIT_TYPES = {
+  Permit: [
+    { name: 'owner', type: 'address' },
+    { name: 'spender', type: 'address' },
+    { name: 'value', type: 'uint256' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'deadline', type: 'uint256' },
+  ],
+} as const;
+
+/** The typed data of an EIP-2612 permit of USDC on Base. */
+export function permitTypedData(p: Omit<SponsoredPermit, 'signature'>) {
+  return {
+    domain: { ...USDC_DOMAIN, chainId: CHAINS.BASE.evm!.chainId, verifyingContract: usdcAddress() },
+    types: PERMIT_TYPES,
+    primaryType: 'Permit' as const,
+    message: {
+      owner: p.owner,
+      spender: p.spender,
+      value: p.value,
+      nonce: p.nonce,
+      deadline: p.deadline,
+    },
+  };
+}
+
+/** What a server that sponsors the leave says in its terms. */
+export function sponsoringOffer() {
+  return {
+    info: {
+      description:
+        'A payer who has not approved Permit2 may send a signed EIP-2612 permit for it; it is put on chain with the payment.',
+      version: '1',
+    },
+    schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: {
+        from: { type: 'string', pattern: '^0x[a-fA-F0-9]{40}$' },
+        asset: { type: 'string', pattern: '^0x[a-fA-F0-9]{40}$' },
+        spender: { type: 'string', pattern: '^0x[a-fA-F0-9]{40}$' },
+        amount: { type: 'string', pattern: '^[0-9]+$' },
+        nonce: { type: 'string', pattern: '^[0-9]+$' },
+        deadline: { type: 'string', pattern: '^[0-9]+$' },
+        signature: { type: 'string', pattern: '^0x[a-fA-F0-9]+$' },
+        version: { type: 'string', pattern: '^[0-9]+(\\.[0-9]+)*$' },
+      },
+      required: ['from', 'asset', 'spender', 'amount', 'nonce', 'deadline', 'signature', 'version'],
+    },
+  };
+}
 
 export interface UptoPayment {
   network: string;
@@ -120,6 +253,8 @@ export interface UptoPayment {
   facilitator: `0x${string}`;
   validAfter: bigint;
   signature: `0x${string}`;
+  /** The payer's signed leave for Permit2, when they sent one. Used only if the chain has none. */
+  permit?: SponsoredPermit;
 }
 
 const address = z.string().refine((v) => isAddress(v, { strict: false }), 'not an address');
@@ -144,6 +279,45 @@ const payload = z.object({
   }),
 });
 
+const decimal = z.string().regex(/^\d{1,78}$/);
+const sponsored = z.object({
+  from: address,
+  asset: address,
+  spender: address,
+  amount: decimal,
+  nonce: decimal,
+  deadline: decimal,
+  // r, s, v: the proxy takes the permit in that form and no other.
+  signature: z.string().regex(/^0x[0-9a-fA-F]{130}$/),
+  version: z.string(),
+});
+
+/**
+ * The signed leave a payment carries, or undefined when it carries none. One
+ * that is there and malformed is refused, not skipped: the payer meant it to
+ * count.
+ */
+function parseSponsoredPermit(json: unknown): SponsoredPermit | undefined {
+  const info = (json as any)?.extensions?.[EIP2612_GAS_SPONSORING]?.info;
+  // A payer that sends nothing echoes the server's own offer, which has no signature.
+  if (!info || typeof info !== 'object' || info.signature === undefined) return undefined;
+  const parsed = sponsored.safeParse(info);
+  if (!parsed.success) {
+    throw new X402Error('invalid_eip2612_permit', 'The EIP-2612 permit is malformed');
+  }
+  if (getAddress(parsed.data.asset).toLowerCase() !== usdcAddress().toLowerCase()) {
+    throw new X402Error('invalid_eip2612_permit', 'The EIP-2612 permit is for another token');
+  }
+  return {
+    owner: getAddress(parsed.data.from),
+    spender: getAddress(parsed.data.spender),
+    value: BigInt(parsed.data.amount),
+    nonce: BigInt(parsed.data.nonce),
+    deadline: BigInt(parsed.data.deadline),
+    signature: parsed.data.signature as `0x${string}`,
+  };
+}
+
 /** Whether a PaymentPayload says it is `upto`, before anything else is read from it. */
 export const isUpto = (json: unknown) => (json as any)?.accepted?.scheme === 'upto';
 
@@ -153,7 +327,9 @@ export function parseUptoPayment(json: unknown): UptoPayment {
     throw new X402Error('invalid_payload', 'The payment is not an x402 "upto" EVM payment');
   }
   const a = parsed.data.payload.permit2Authorization;
+  const permit = parseSponsoredPermit(json);
   return {
+    ...(permit ? { permit } : {}),
     network: parsed.data.accepted.network,
     from: getAddress(a.from),
     token: getAddress(a.permitted.token),
@@ -209,6 +385,26 @@ export function checkUpto(
   }
   if (payment.deadline < seconds + BigInt(MIN_VALIDITY_SECONDS)) {
     throw new X402Error('expired', 'The authorization expires too soon to be settled');
+  }
+  const permit = payment.permit;
+  if (!permit) return;
+  // The leave must be this payer's, for Permit2 and nobody else, for exactly
+  // this payment's maximum (the proxy reverts on any other value), and alive
+  // for as long as the payment is.
+  if (permit.owner !== payment.from) {
+    throw new X402Error('invalid_eip2612_permit', 'The EIP-2612 permit is not the payer’s');
+  }
+  if (permit.spender !== PERMIT2_ADDRESS) {
+    throw new X402Error('invalid_eip2612_permit', 'The EIP-2612 permit is not for Permit2');
+  }
+  if (permit.value !== payment.max) {
+    throw new X402Error(
+      'invalid_eip2612_permit',
+      'The EIP-2612 permit must be for the authorized maximum, no more and no less',
+    );
+  }
+  if (permit.deadline < seconds + BigInt(MIN_VALIDITY_SECONDS)) {
+    throw new X402Error('invalid_eip2612_permit', 'The EIP-2612 permit expires too soon');
   }
 }
 
