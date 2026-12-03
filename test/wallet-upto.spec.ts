@@ -10,7 +10,7 @@ import {
   permitTypedData,
   uptoTypedData,
 } from '../src/adapters/crypto/x402/upto';
-import { agentPolicy } from '../src/wallet/agent-limits';
+import { agentPolicies, agentPolicy } from '../src/wallet/agent-limits';
 import {
   loadPlan,
   planUpto,
@@ -19,7 +19,7 @@ import {
   uptoNonceUsed,
   uptoPayloads,
 } from '../src/wallet/upto-pay';
-import { X402ClientError, readTerms } from '../src/wallet/x402-client';
+import { X402ClientError, readTerms, settledAmount } from '../src/wallet/x402-client';
 
 /**
  * An INITE wallet paying a price that is a maximum (x402 `upto`).
@@ -213,38 +213,77 @@ describe('a wallet paying a price that is a maximum', () => {
     ).toBe(false);
   });
 
+  describe('what the seller says it took', () => {
+    const answer = (settled: unknown) => ({
+      status: 200,
+      headers: { 'payment-response': Buffer.from(JSON.stringify(settled)).toString('base64') },
+      body: '',
+      truncated: false,
+    });
+
+    it('is reported beside the maximum that was signed', () => {
+      expect(settledAmount(answer({ success: true, amount: '700000' }), 2_000_000n)).toBe('0.7');
+      expect(settledAmount(answer({ success: true, amount: '0' }), 2_000_000n)).toBe('0');
+    });
+
+    it('is not believed when it is more than was signed, or not a number', () => {
+      expect(settledAmount(answer({ amount: '2000001' }), 2_000_000n)).toBeNull();
+      expect(settledAmount(answer({ amount: 700000 }), 2_000_000n)).toBeNull();
+      expect(settledAmount(answer({ amount: '-1' }), 2_000_000n)).toBeNull();
+      expect(settledAmount(answer({}), 2_000_000n)).toBeNull();
+    });
+  });
+
   describe('the key of an agent in a person’s wallet', () => {
     const base = { turnkeyUserId: 'u', perPayment: '2', name: 'a' };
     const payee = '0x' + 'ab'.repeat(20);
 
-    it('is not changed for an agent approved without it', () => {
-      const condition = agentPolicy(base).condition;
-      expect(condition).not.toContain('Permit');
-      expect(condition).toContain("eth.eip_712.primary_type == 'TransferWithAuthorization'");
-      expect(agentPolicy({ ...base, upto: false }).condition).toBe(condition);
+    it('is one policy, unchanged, for an agent approved without it', () => {
+      const policies = agentPolicies(base);
+      expect(policies).toHaveLength(1);
+      expect(policies[0]).toEqual(agentPolicy(base));
+      expect(policies[0].condition).not.toContain('Permit');
+      expect(agentPolicies({ ...base, upto: false })).toEqual(policies);
+    });
+
+    it('is one policy for each kind of signature, never an "or" between kinds', () => {
+      const policies = agentPolicies({ ...base, upto: true, payees: [payee] });
+      expect(policies).toHaveLength(3);
+      const types = policies.map((p) => /primary_type == '(\w+)'/.exec(p.condition)![1]);
+      expect(types).toEqual(['TransferWithAuthorization', 'PermitWitnessTransferFrom', 'Permit']);
+      for (const [i, policy] of policies.entries()) {
+        // Turnkey evaluates every clause: a policy that reads a field of
+        // another kind of message errors on this one and allows nothing.
+        expect(policy.condition.match(/primary_type ==/g)).toHaveLength(1);
+        const reads = policy.condition.includes("typed_message['permitted']");
+        expect(reads).toBe(i === 1);
+        expect(policy.condition.includes("message['value']")).toBe(i !== 1);
+        expect(
+          policy.condition.startsWith("activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && "),
+        ).toBe(true);
+        expect(policy.effect).toBe('EFFECT_ALLOW');
+        expect(policy.consensus).toBe(policies[0].consensus);
+      }
+      expect(new Set(policies.map((p) => p.policyName)).size).toBe(3);
     });
 
     it('may sign a maximum under the same cap, through x402’s proxy only', () => {
-      const condition = agentPolicy({ ...base, upto: true }).condition;
-      expect(condition).toContain("eth.eip_712.primary_type == 'PermitWitnessTransferFrom'");
-      expect(condition).toContain("eth.eip_712.typed_message['permitted']['amount'] <= 2000000");
-      expect(condition).toContain(
+      const [exact, permit2] = agentPolicies({ ...base, upto: true });
+      expect(permit2.condition).toContain(
+        "eth.eip_712.typed_message['permitted']['amount'] <= 2000000",
+      );
+      expect(permit2.condition).toContain(
         `eth.eip_712.typed_message['spender'] == '${UPTO_PROXY_ADDRESS.toLowerCase()}'`,
       );
-      expect(condition).toContain(
+      expect(permit2.condition).toContain(
         `eth.eip_712.domain.verifying_contract == '${PERMIT2_ADDRESS.toLowerCase()}'`,
       );
       // An exact payment is still allowed, and still capped.
-      expect(condition).toContain("eth.eip_712.message['value'] <= 2000000");
-      // Signing stays EIP-712 only, whatever the kind.
-      expect(condition.startsWith("activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && ")).toBe(
-        true,
-      );
+      expect(exact.condition).toContain("eth.eip_712.message['value'] <= 2000000");
     });
 
     it('may give Permit2, and nobody else, leave for at most the cap', () => {
-      const condition = agentPolicy({ ...base, upto: true }).condition;
-      const permit = condition.slice(condition.indexOf("primary_type == 'Permit'"));
+      const permit = agentPolicies({ ...base, upto: true })[2].condition;
       expect(permit).toContain(
         `eth.eip_712.typed_message['spender'] == '${PERMIT2_ADDRESS.toLowerCase()}'`,
       );
@@ -252,9 +291,11 @@ describe('a wallet paying a price that is a maximum', () => {
     });
 
     it('keeps a maximum to the listed payees too', () => {
-      const condition = agentPolicy({ ...base, upto: true, payees: [payee] }).condition;
-      expect(condition).toContain(`eth.eip_712.message['to'] == '${payee}'`);
-      expect(condition).toContain(`eth.eip_712.typed_message['witness']['to'] == '${payee}'`);
+      const [exact, permit2] = agentPolicies({ ...base, upto: true, payees: [payee] });
+      expect(exact.condition).toContain(`eth.eip_712.message['to'] == '${payee}'`);
+      expect(permit2.condition).toContain(
+        `eth.eip_712.typed_message['witness']['to'] == '${payee}'`,
+      );
     });
   });
 });

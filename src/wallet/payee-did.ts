@@ -86,20 +86,42 @@ async function getJson(raw: string): Promise<any> {
   }
 }
 
+/** How many `PaymentAddresses` endpoints of one DID document are fetched. */
+export const MAX_ENDPOINTS = 2;
+/** How long the whole check of one DID may take. */
+export const CHECK_DEADLINE_MS = 15_000;
+
 /** The payment addresses a DID's holder published. Empty when it published none. */
 export async function paymentAddresses(
   did: string,
   fetchJson: (url: string) => Promise<any> = getJson,
 ): Promise<PaymentAddress[]> {
-  const document = await fetchJson(didWebUrl(did));
+  // The document and its endpoints are another party's, and billing fetches
+  // them from its own servers: one deadline for the whole check, and a few
+  // endpoints at most, so a document cannot make billing hold a request for
+  // minutes or call twenty hosts of its choosing.
+  const deadline = Date.now() + CHECK_DEADLINE_MS;
+  const within = <T>(work: Promise<T>): Promise<T> => {
+    let timer: NodeJS.Timeout;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new PayeeDidError('The DID took too long to answer')),
+        Math.max(deadline - Date.now(), 0),
+      );
+    });
+    return Promise.race([work, late]).finally(() => clearTimeout(timer));
+  };
+  const document = await within(fetchJson(didWebUrl(did)));
   if (document?.id !== did) throw new PayeeDidError('The DID document is for another identifier');
   const services = Array.isArray(document.service) ? document.service : [];
   const out: PaymentAddress[] = [];
+  let fetched = 0;
   for (const service of services.slice(0, 20)) {
     if (service?.type !== PAYMENT_ADDRESSES) continue;
     const endpoint = service.serviceEndpoint;
     if (typeof endpoint === 'string') {
-      const answer = await fetchJson(endpoint);
+      if (++fetched > MAX_ENDPOINTS) break;
+      const answer = await within(fetchJson(endpoint));
       // The list must say whose it is: an endpoint cannot vouch for another DID.
       if (answer?.did !== did) throw new PayeeDidError('The address list is for another DID');
       out.push(...list(answer));

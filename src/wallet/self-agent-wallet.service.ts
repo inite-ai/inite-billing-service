@@ -299,6 +299,7 @@ export class SelfAgentWalletService {
             payTo: terms.payTo,
             value: terms.amount,
             key: input.idempotencyKey,
+            ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
           })
         : randomNonce(),
     };

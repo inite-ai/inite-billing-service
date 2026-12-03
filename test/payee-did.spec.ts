@@ -99,6 +99,40 @@ describe('whose address is this: an agent’s payment addresses by its DID', () 
     );
   });
 
+  describe('a DID document that tries to keep billing busy', () => {
+    const endpoint = (n: number) => `https://lists.example/${n}`;
+    const many = (count: number) =>
+      document(
+        Array.from({ length: count }, (_, n) => ({
+          id: `${DID}#p${n}`,
+          type: 'PaymentAddresses',
+          serviceEndpoint: endpoint(n),
+        })),
+      );
+
+    it('has only its first few address lists fetched', async () => {
+      const pages: Record<string, unknown> = { [DOC]: many(20) };
+      for (let n = 0; n < 20; n++) pages[endpoint(n)] = listed;
+      const fetchJson = web(pages);
+      await paymentAddresses(DID, fetchJson);
+      // The document and two lists, whatever the document names.
+      expect(fetchJson).toHaveBeenCalledTimes(1 + payeeDid.MAX_ENDPOINTS);
+    });
+
+    it('is given up on when it does not answer in time', async () => {
+      jest.useFakeTimers();
+      try {
+        const never = jest.fn(() => new Promise(() => undefined));
+        const check = paymentAddresses(DID, never as any);
+        const refused = expect(check).rejects.toThrow(/too long/);
+        await jest.advanceTimersByTimeAsync(payeeDid.CHECK_DEADLINE_MS + 1);
+        await refused;
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
   describe('at the moment of paying', () => {
     const refuse = (reason: string, message: string): never => {
       throw new PaymentRefused(reason, message);

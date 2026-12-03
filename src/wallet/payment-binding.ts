@@ -16,6 +16,14 @@ export interface BoundPayment {
   payTo: string;
   value: bigint;
   key: string;
+  /**
+   * Set for a payment priced as a maximum. An exact payment spends a USDC
+   * nonce and an `upto` one a Permit2 nonce: two ledgers, so the same 32
+   * bytes could be settled once in each. With the scheme in the digest the
+   * two are different payments here as they are on chain, each recorded and
+   * counted against the limits on its own.
+   */
+  scheme?: 'upto';
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -42,6 +50,9 @@ export function boundNonce(input: BoundPayment): `0x${string}` {
     input.payTo.toLowerCase(),
     input.value.toString(),
     input.key,
+    // Appended only for `upto`, so the nonces of exact payments made before
+    // this are what they were.
+    ...(input.scheme ? [input.scheme] : []),
   ];
   return `0x${sha256(JSON.stringify(fields))}`;
 }

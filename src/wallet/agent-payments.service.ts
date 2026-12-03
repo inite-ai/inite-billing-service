@@ -22,6 +22,7 @@ import {
   checkSellerUrl,
   paymentHeader,
   readTerms,
+  settledAmount,
   settledTransaction,
 } from './x402-client';
 import { PayeeDidError, isPayeeOf } from './payee-did';
@@ -272,6 +273,7 @@ export class AgentPaymentsService {
             payTo: terms.payTo,
             value: terms.amount,
             key: input.idempotencyKey,
+            ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
           })
         : randomNonce(),
     };
@@ -362,8 +364,19 @@ export class AgentPaymentsService {
         response: answer(second),
       };
     }
+    // For a price that was a maximum, what the seller says it took. The
+    // limits counted the maximum, which is what was signed.
+    const settled = plan ? settledAmount(second, terms.amount) : null;
     return {
-      paid: ok ? { amount, currency: 'USDC', payTo: terms.payTo, transaction } : null,
+      paid: ok
+        ? {
+            amount,
+            currency: 'USDC',
+            payTo: terms.payTo,
+            transaction,
+            ...(plan ? { basis: 'max', ...(settled !== null ? { settled } : {}) } : {}),
+          }
+        : null,
       ...(ok
         ? {}
         : {
@@ -448,13 +461,21 @@ export class AgentPaymentsService {
   }
 
   /**
-   * Payments a seller refused whose authorization has expired: settle them
-   * from the chain. Used after all (the seller put it on chain late) → paid;
-   * otherwise expired, and no longer counted.
+   * Payments whose authorization has expired without a known end: settle
+   * them from the chain. Used after all (the seller put it on chain late) →
+   * paid; otherwise expired, and no longer counted.
+   *
+   * That is a payment the seller refused, and one left at `signing`: the
+   * process stopped between the record and the seller's answer. Without the
+   * second, such a row counted against the day and the month for good.
    */
   private async reconcile(wallet: Wallet, agent: WalletAgent) {
     const lapsed = await this.prisma.walletAgentPayment.findMany({
-      where: { agentId: agent.id, status: 'refused', validBefore: { lte: new Date() } },
+      where: {
+        agentId: agent.id,
+        status: { in: ['refused', 'signing'] },
+        validBefore: { lte: new Date() },
+      },
       take: 10,
     });
     if (lapsed.length === 0) return;

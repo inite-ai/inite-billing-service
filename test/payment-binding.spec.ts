@@ -23,6 +23,18 @@ describe('a payment bound to its request', () => {
     );
   });
 
+  it('is another payment when the same request is priced as a maximum', () => {
+    // An exact payment spends a USDC nonce, an `upto` one a Permit2 nonce.
+    // The same 32 bytes could be settled once in each, and were recorded and
+    // counted against the limits once.
+    const exact = boundNonce(base);
+    const upto = boundNonce({ ...base, scheme: 'upto' });
+    expect(upto).not.toBe(exact);
+    expect(upto).toBe(boundNonce({ ...base, scheme: 'upto' }));
+    // The nonce of an exact payment is what it was before schemes were told apart.
+    expect(boundNonce({ ...base, scheme: undefined })).toBe(exact);
+  });
+
   it('gives another nonce when anything that was approved differs', () => {
     const first = boundNonce(base);
     const changed = [
