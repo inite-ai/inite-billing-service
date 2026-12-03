@@ -25,7 +25,8 @@ import {
 } from '../adapters/crypto/x402/protocol';
 import { TurnkeyRequestError, TurnkeyWallets } from './turnkey-wallets';
 import { WalletService, joinSignature } from './wallet.service';
-import { SelfAgentError, checkKeyStamp, resolveAgentKey } from './self-agent';
+import { SelfAgentError, checkKeyStamp, resolveAgentKey, selfAgentId } from './self-agent';
+import { assertPayee } from './agent-payments.service';
 import { boundNonce, randomNonce, validKey } from './payment-binding';
 import {
   PaymentTerms,
@@ -54,6 +55,8 @@ export interface SelfAgentPayInput {
   body?: string;
   /** Repeating the call with the same key and the same request does not pay again. */
   idempotencyKey?: string;
+  /** The DID of the agent being paid: its published addresses must include the one asked for. */
+  payeeDid?: string;
 }
 
 /**
@@ -121,6 +124,8 @@ export class SelfAgentWalletService {
         balance: balance === null ? null : formatUnits(balance, 6),
         custody: (wallet.ownerPrivateKey ? 'inite' : 'own') as Custody,
         ownerKey: wallet.ownerKey,
+        // Whether anyone may look this address up by the agent's DID.
+        published: wallet.addressPublished,
         createdAt: wallet.createdAt,
       },
       fund: `Send USDC on Base to ${wallet.address}, or give a person ${this.fundUrl(wallet.address)} (QR, PIX). Fees are paid by INITE; the wallet needs no ETH.`,
@@ -252,6 +257,9 @@ export class SelfAgentWalletService {
       throw e;
     }
     const amount = formatUnits(terms.amount, 6);
+    await assertPayee(input.payeeDid, terms.payTo, (_reason, message) => {
+      throw new BadRequestException(message);
+    });
     if (terms.amount > max) {
       throw new BadRequestException(`The site asks ${amount} USDC, more than maxAmount`);
     }
@@ -436,6 +444,57 @@ export class SelfAgentWalletService {
           }),
       response: answer(second),
     };
+  }
+
+  /**
+   * Publish, or stop publishing, the wallet's address under the agent's DID.
+   * The agent's choice: the address receives money, and the link from a DID
+   * to it is public once published.
+   */
+  async publish(did: string, published: boolean) {
+    const wallet = await this.find(did);
+    if (!wallet) throw new NotFoundException('The agent has no wallet yet: POST /v1/agent-wallet');
+    await this.prisma.wallet.update({
+      where: { id: wallet.id },
+      data: { addressPublished: published },
+    });
+    return {
+      published,
+      addresses: published ? this.addressesOf(wallet) : [],
+      lookup: this.lookupUrl(did),
+    };
+  }
+
+  /** Where anyone reads an agent's published addresses: the URL its DID document points to. */
+  lookupUrl(did: string): string {
+    const base = (this.config.get<string>('FRONTEND_URL') || 'https://billing.inite.ai').replace(
+      /\/$/,
+      '',
+    );
+    return `${base}/v1/agent-payment-addresses?did=${encodeURIComponent(did)}`;
+  }
+
+  /**
+   * The addresses an agent published, for whoever is about to pay it. Null
+   * for an agent that published none, has no wallet, or is not an agent of
+   * this issuer: one answer for all three, so the lookup does not say which
+   * agents hold a wallet.
+   */
+  async paymentAddresses(did: string) {
+    if (typeof did !== 'string' || !selfAgentId(did, this.issuer())) return null;
+    const wallet = await this.find(did);
+    if (!wallet?.addressPublished) return null;
+    return { did, addresses: this.addressesOf(wallet) };
+  }
+
+  private addressesOf(wallet: Wallet) {
+    return [
+      {
+        network: X402_NETWORK,
+        asset: `${X402_NETWORK}/erc20:${usdcAddress().toLowerCase()}`,
+        address: wallet.address,
+      },
+    ];
   }
 
   private find(did: string): Promise<Wallet | null> {

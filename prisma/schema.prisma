@@ -1281,6 +1281,10 @@ model Wallet {
   /// store one): billing stamps its payments, one call each. Null when the
   /// agent holds its own key. Sealed under KEY_SEAL_SECRET (src/common/key-seal.ts).
   ownerPrivateKey   String?            @map("owner_private_key") @db.Text
+  /// An agent's own wallet: the agent chose to let anyone look up this address
+  /// by its DID, so that someone paying it can check whose address it is.
+  /// False until the agent says so: the link from a DID to a wallet is the agent's to publish.
+  addressPublished  Boolean            @default(false) @map("address_published")
   createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   topups            WalletTopup[]
   withdrawals       WalletWithdrawal[]
