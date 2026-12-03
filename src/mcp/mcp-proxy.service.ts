@@ -88,6 +88,16 @@ export class McpProxyService {
   }
 
   /**
+   * How long a charged key answers for its call, in seconds
+   * (MCP_KEY_LIFETIME_SECONDS, a day unless set; never under a minute, so a
+   * retry after a timeout still finds its charge).
+   */
+  private keyLifetime(): number {
+    const set = Number(this.config?.get('MCP_KEY_LIFETIME_SECONDS'));
+    return Number.isInteger(set) && set >= 60 ? set : paid.KEY_LIFETIME_SECONDS;
+  }
+
+  /**
    * Answer one call to a proxied server.
    *
    * The order is deliberate. Authorisation happens before the upstream is
@@ -156,7 +166,11 @@ export class McpProxyService {
       if (speaksPaidCalls && response.status < 400) {
         if (method === 'initialize') {
           const offer = await this.x402Offer(server);
-          response.body = paid.advertise(response.body, offer ? usdcUnit() : null);
+          response.body = paid.advertise(
+            response.body,
+            offer ? usdcUnit() : null,
+            this.keyLifetime(),
+          );
         }
         if (method === 'tools/list') {
           const flat = await this.costOf(server, null);
@@ -285,8 +299,9 @@ export class McpProxyService {
     caller: McpCaller,
     key: string,
     cost: number,
+    callDigest?: string,
   ): Promise<
-    | { ok: true; credits: number; replayed: boolean }
+    | { ok: true; credits: number; replayed: boolean; earlier?: paid.Earlier }
     | { ok: false; reason: string; pending: boolean; balance: number }
   > {
     const result = await this.credits.consume({
@@ -294,7 +309,12 @@ export class McpProxyService {
       serviceId: server.serviceId,
       ...(server.featureCode ? { featureCode: server.featureCode, units: 1 } : { amount: cost }),
       description: `MCP call to ${server.name}`,
-      metadata: { via: 'mcp-gateway', mcpServerId: server.id, slug: server.slug },
+      metadata: {
+        via: 'mcp-gateway',
+        mcpServerId: server.id,
+        slug: server.slug,
+        ...(callDigest ? { callDigest } : {}),
+      },
       idempotencyKey: key,
       hold: true,
     });
@@ -310,6 +330,7 @@ export class McpProxyService {
       ok: true,
       credits: result.creditsCharged ?? cost,
       replayed: result.replayed === true,
+      earlier: result.earlier,
     };
   }
 
@@ -357,6 +378,13 @@ export class McpProxyService {
     // servers is two calls, and one caller's key never meets another's.
     const key = auth && !('invalid' in auth) ? `mcp:${server.id}:${auth.idempotencyKey}` : null;
     let hold: { credits: number; replayed: boolean } | null = null;
+    // A key stands for one call. What that call is goes into the ledger row
+    // with the charge, and a repeat is checked against it before any work.
+    const digest = paid.callDigest({
+      server: server.id,
+      tool: call.toolName,
+      arguments: payload?.params?.arguments,
+    });
     if (auth && 'invalid' in auth) {
       return deny(paid.invalidPayment(id, auth.invalid), `invalid payment: ${auth.invalid}`);
     }
@@ -400,8 +428,11 @@ export class McpProxyService {
           `price ${cost} over the caller's ceiling ${auth.maxCredits}`,
         );
       }
+      const earlier = await this.credits.chargeByKey(caller.userId, key!);
+      const stale = earlier && paid.repeatRefused(earlier, digest, this.keyLifetime());
+      if (stale) return deny(paid.invalidPayment(id, stale), 'key not repeatable');
       if (reserve) {
-        const taken = await this.hold(server, caller, key!, cost);
+        const taken = await this.hold(server, caller, key!, cost, digest);
         if (!taken.ok && taken.pending) {
           return deny(
             paid.invalidPayment(id, 'a call with this idempotencyKey is still in progress'),
@@ -420,6 +451,13 @@ export class McpProxyService {
             taken.reason,
           );
         }
+        // Charged between the look above and the hold, by another call under
+        // the same key: the same rule, still before any work.
+        const raced =
+          taken.replayed &&
+          taken.earlier &&
+          paid.repeatRefused(taken.earlier, digest, this.keyLifetime());
+        if (raced) return deny(paid.invalidPayment(id, raced), 'key not repeatable');
         hold = taken;
       } else {
         const balance = await this.credits.getBalance(caller.userId, server.serviceId);
@@ -453,7 +491,7 @@ export class McpProxyService {
       return response;
     }
 
-    let charged: { ok: boolean; credits: number; reason?: string; replayed?: boolean };
+    let charged: Awaited<ReturnType<McpProxyService['charge']>>;
     if (hold) {
       // A replayed hold is an earlier call's charge, already settled for what
       // that call used; this answer does not change it.
@@ -471,7 +509,28 @@ export class McpProxyService {
         ? { ok: true, credits: used, replayed: hold.replayed }
         : { ok: false, credits: 0, reason: 'hold released before the upstream answered' };
     } else if (cost > 0 && key) {
-      charged = await this.charge(server, caller, this.used(server, response.body, cost), key);
+      charged = await this.charge(
+        server,
+        caller,
+        this.used(server, response.body, cost),
+        key,
+        digest,
+      );
+      // Two different calls sent at once under one key: both passed the look
+      // before the work, one was charged, and this is the other. Its answer
+      // is withheld, so sending two for the price of one gains nothing.
+      const raced =
+        charged.replayed &&
+        charged.earlier &&
+        paid.repeatRefused(charged.earlier, digest, this.keyLifetime());
+      if (raced) {
+        await this.record(server.id, caller.userId, call.method, call.toolName, {
+          outcome: 'unpaid',
+          detail: 'answer withheld: the key was charged for another call',
+          latencyMs: Date.now() - call.started,
+        });
+        return answer(paid.invalidPayment(id, raced));
+      }
     } else {
       charged = { ok: true, credits: 0, replayed: false };
     }
@@ -818,7 +877,14 @@ export class McpProxyService {
     caller: McpCaller,
     cost: number,
     idempotencyKey?: string,
-  ): Promise<{ ok: boolean; credits: number; reason?: string; replayed?: boolean }> {
+    callDigest?: string,
+  ): Promise<{
+    ok: boolean;
+    credits: number;
+    reason?: string;
+    replayed?: boolean;
+    earlier?: paid.Earlier;
+  }> {
     // On a server priced by use, a call that used nothing owes nothing and
     // leaves no charge. Elsewhere the charge is made as it always was.
     if (cost <= 0 && this.basis(server) === 'max') {
@@ -829,7 +895,12 @@ export class McpProxyService {
       serviceId: server.serviceId,
       ...(server.featureCode ? { featureCode: server.featureCode, units: 1 } : { amount: cost }),
       description: `MCP call to ${server.name}`,
-      metadata: { via: 'mcp-gateway', mcpServerId: server.id, slug: server.slug },
+      metadata: {
+        via: 'mcp-gateway',
+        mcpServerId: server.id,
+        slug: server.slug,
+        ...(callDigest ? { callDigest } : {}),
+      },
       ...(idempotencyKey ? { idempotencyKey } : {}),
     });
 
@@ -846,6 +917,7 @@ export class McpProxyService {
       ok: true,
       credits: result.creditsCharged ?? cost,
       replayed: result.replayed === true,
+      earlier: result.earlier,
     };
   }
 

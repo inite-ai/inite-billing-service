@@ -14,6 +14,7 @@
  * gets the gateway exactly as it was. This file holds the wire shapes and
  * nothing that moves money; the order of operations is mcp-proxy.service.ts.
  */
+import { createHash } from 'node:crypto';
 
 export const PAID_CALLS = 'ai.inite/paid-calls';
 /** Credits have no currency: the unit is the gateway's own, under its own name. */
@@ -54,10 +55,66 @@ const record = (v: unknown): Record<string, any> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : null;
 
 /** What the gateway advertises for a server that charges per call. */
-export function capability(x402Unit?: string | null): Record<string, unknown> {
+export function capability(
+  x402Unit?: string | null,
+  keyLifetime = KEY_LIFETIME_SECONDS,
+): Record<string, unknown> {
   return x402Unit
-    ? { units: [CREDIT_UNIT, x402Unit], methods: ['prepaid', 'x402'] }
-    : { units: [CREDIT_UNIT], methods: ['prepaid'] };
+    ? { units: [CREDIT_UNIT, x402Unit], methods: ['prepaid', 'x402'], keyLifetime }
+    : { units: [CREDIT_UNIT], methods: ['prepaid'], keyLifetime };
+}
+
+/** How long a key answers for the call it was charged for, unless configured. */
+export const KEY_LIFETIME_SECONDS = 24 * 3600;
+
+/** Keys sorted, no whitespace: the same value always gives the same text. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((v) => canonical(v ?? null)).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/**
+ * What a call paid from the balance is, in one digest. A key stands for one
+ * call: the same key with another tool or other arguments is another call,
+ * and must not ride on the first one's charge.
+ */
+export function callDigest(call: { server: string; tool: string | null; arguments: unknown }) {
+  return createHash('sha256')
+    .update(canonical({ server: call.server, tool: call.tool, arguments: call.arguments ?? {} }))
+    .digest('hex');
+}
+
+/** A charge found under a key: what was recorded with it, and when. */
+export type Earlier = { metadata: Record<string, any>; createdAt: Date };
+
+/**
+ * May a call repeat under a key that was already charged? Null when it may;
+ * otherwise why not. Without this a charged key was a free pass: for any call
+ * to the server, for as long as the ledger row lived.
+ *
+ * A charge made before digests were recorded has none, and is honoured for
+ * its lifetime as it was.
+ */
+export function repeatRefused(
+  earlier: Earlier,
+  digest: string,
+  lifetimeSeconds: number,
+  now = new Date(),
+): string | null {
+  const recorded = earlier.metadata?.callDigest;
+  if (typeof recorded === 'string' && recorded !== digest) {
+    return 'this idempotencyKey was used for another call; a new call needs a new key';
+  }
+  if (now.getTime() - earlier.createdAt.getTime() > lifetimeSeconds * 1000) {
+    return 'this idempotencyKey is too old to repeat; a new call needs a new key';
+  }
+  return null;
 }
 
 /**
@@ -168,11 +225,11 @@ function withResult(body: string, change: (result: Record<string, any>) => void)
 }
 
 /** `initialize` / `server/discover`: the server charges, and says so. */
-export function advertise(body: string, x402Unit?: string | null): string {
+export function advertise(body: string, x402Unit?: string | null, keyLifetime?: number): string {
   return withResult(body, (result) => {
     const capabilities = record(result.capabilities) ?? (result.capabilities = {});
     const extensions = record(capabilities.extensions) ?? (capabilities.extensions = {});
-    extensions[PAID_CALLS] = capability(x402Unit);
+    extensions[PAID_CALLS] = capability(x402Unit, keyLifetime);
   });
 }
 
