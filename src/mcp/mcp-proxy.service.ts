@@ -1,4 +1,5 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../common/services/prisma.service';
 import { CreditsService } from '../credits/credits.service';
 import { EntitlementsService } from '../entitlements/entitlements.service';
@@ -6,6 +7,7 @@ import { CheckoutService } from '../checkout/checkout.service';
 import { assertPublicUrl } from '../workers/ssrf-guard';
 import { postToPinnedAddress } from '../workers/pinned-post';
 import { McpCaller } from './mcp-tools.service';
+import * as paid from './paid-calls';
 
 /** A proxied answer is a whole HTTP response to hand back unchanged. */
 export interface ProxiedResponse {
@@ -37,7 +39,21 @@ export class McpProxyService {
     private readonly credits: CreditsService,
     private readonly entitlements: EntitlementsService,
     private readonly checkout: CheckoutService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
+
+  /**
+   * The paid-calls extension is answered only where an operator of this
+   * service switched it on, and then only to a client that declared it on the
+   * request. Off, or undeclared, every path below is the gateway as it was.
+   */
+  private paidCalls(payload: any, server: { pricingMode: string }): boolean {
+    return (
+      this.config?.get('MCP_PAID_CALLS_ENABLED') === 'true' &&
+      server.pricingMode === 'per_call' &&
+      paid.declared(payload)
+    );
+  }
 
   /**
    * Answer one call to a proxied server.
@@ -93,13 +109,29 @@ export class McpProxyService {
         : null;
     const started = Date.now();
 
+    const speaksPaidCalls = this.paidCalls(payload, server);
+
     if (this.isFree(method, server)) {
       const response = await this.forward(server, rawBody, mcpHeaders);
       await this.record(server.id, caller.userId, method, toolName, {
         outcome: response.status < 400 ? 'free' : 'upstream_error',
         latencyMs: Date.now() - started,
       });
+      if (speaksPaidCalls && response.status < 400) {
+        if (method === 'initialize') response.body = paid.advertise(response.body);
+        if (method === 'tools/list') {
+          response.body = paid.priceTools(response.body, await this.costOf(server));
+        }
+      }
       return response;
+    }
+
+    if (speaksPaidCalls) {
+      return this.handlePaidCall(server, caller, payload, rawBody, mcpHeaders, {
+        method,
+        toolName,
+        started,
+      });
     }
 
     const denial = await this.authorize(server, caller, payload?.id ?? null);
@@ -130,6 +162,107 @@ export class McpProxyService {
       latencyMs: Date.now() - started,
     });
 
+    return response;
+  }
+
+  /**
+   * One billable call from a client that speaks paid-calls.
+   *
+   * The differences from the path above are the client's, not the ledger's: it
+   * named the most it will pay and a key for this call, so a price above its
+   * ceiling is refused before anything runs, a retry is not charged twice, and
+   * the answer carries what was charged. The refusal is a JSON-RPC error with
+   * the terms, because a client that declared the extension is a host that can
+   * act on it; the result-with-a-link above is for a model reading it.
+   *
+   * The order is still check, forward, charge. Reserving before the upstream
+   * call is a change to the ledger and is not made here.
+   */
+  private async handlePaidCall(
+    server: any,
+    caller: McpCaller,
+    payload: any,
+    rawBody: string,
+    mcpHeaders: Record<string, string>,
+    call: { method: string; toolName: string | null; started: number },
+  ): Promise<ProxiedResponse> {
+    const id = payload?.id ?? null;
+    const answer = (body: string): ProxiedResponse => ({
+      status: 200,
+      contentType: 'application/json',
+      body,
+    });
+    const deny = async (body: string, detail: string): Promise<ProxiedResponse> => {
+      await this.record(server.id, caller.userId, call.method, call.toolName, {
+        outcome: 'denied',
+        detail,
+        latencyMs: Date.now() - call.started,
+      });
+      return answer(body);
+    };
+
+    const cost = await this.costOf(server);
+    const auth = paid.authorization(payload);
+    if (auth && 'invalid' in auth) {
+      return deny(paid.invalidPayment(id, auth.invalid), `invalid payment: ${auth.invalid}`);
+    }
+
+    if (cost > 0) {
+      if (!auth) return deny(paid.refusal(id, 'payment_required', { cost }), 'no authorization');
+      if (auth.method !== 'prepaid') {
+        return deny(paid.refusal(id, 'unsupported_method', { cost }), `method ${auth.method}`);
+      }
+      if (auth.unit !== paid.CREDIT_UNIT) {
+        return deny(paid.refusal(id, 'unit_mismatch', { cost }), `unit ${auth.unit}`);
+      }
+      if (auth.maxCredits < cost) {
+        return deny(
+          paid.refusal(id, 'over_max', { cost }),
+          `price ${cost} over the caller's ceiling ${auth.maxCredits}`,
+        );
+      }
+      const balance = await this.credits.getBalance(caller.userId, server.serviceId);
+      if (balance.balance < cost) {
+        return deny(
+          paid.refusal(id, 'insufficient_funds', {
+            cost,
+            balance: balance.balance,
+            topUpUrl: await this.checkoutUrl(server, caller),
+          }),
+          `insufficient credits (${balance.balance} < ${cost})`,
+        );
+      }
+    }
+
+    const response = await this.forward(server, rawBody, mcpHeaders);
+    if (response.status >= 400 || paid.isJsonRpcError(response.body)) {
+      await this.record(server.id, caller.userId, call.method, call.toolName, {
+        outcome: 'upstream_error',
+        detail: response.status >= 400 ? `upstream ${response.status}` : 'upstream JSON-RPC error',
+        latencyMs: Date.now() - call.started,
+      });
+      return response;
+    }
+
+    // The caller's key, kept apart per server: the same key sent to two
+    // servers is two calls, and one caller's key never meets another's.
+    const charged =
+      cost > 0 && auth
+        ? await this.charge(server, caller, `mcp:${server.id}:${auth.idempotencyKey}`)
+        : { ok: true, credits: 0, replayed: false };
+    const chargeId = await this.record(server.id, caller.userId, call.method, call.toolName, {
+      outcome: cost <= 0 ? 'free' : charged.ok ? 'ok' : 'unpaid',
+      creditsCharged: charged.replayed ? 0 : charged.credits,
+      detail: charged.ok ? (charged.replayed ? 'replayed' : undefined) : charged.reason,
+      latencyMs: Date.now() - call.started,
+    });
+    if (auth) {
+      response.body = paid.statement(response.body, {
+        credits: charged.ok ? charged.credits : 0,
+        chargeId,
+        replayed: Boolean(charged.replayed),
+      });
+    }
     return response;
   }
 
@@ -204,25 +337,7 @@ export class McpProxyService {
     requestId: unknown,
     explanation: string,
   ): Promise<ProxiedResponse> {
-    let checkoutUrl: string | null = null;
-    if (server.priceCode) {
-      try {
-        const session = await this.checkout.createSession(
-          caller.userId,
-          { priceCode: server.priceCode, mode: 'PAYMENT' } as any,
-          undefined,
-          undefined,
-          server.serviceId,
-        );
-        checkoutUrl = session.checkoutUrl;
-      } catch (error: any) {
-        // A catalogue misconfiguration must not turn a clean "you need to pay"
-        // into a 500 the agent cannot interpret.
-        this.logger.warn(
-          `Could not open a checkout for ${server.slug} (price ${server.priceCode}): ${error.message}`,
-        );
-      }
-    }
+    const checkoutUrl = await this.checkoutUrl(server, caller);
 
     const text = checkoutUrl
       ? `${explanation}\n\nTop up here, then call again: ${checkoutUrl}`
@@ -243,10 +358,33 @@ export class McpProxyService {
     };
   }
 
+  /** Somewhere to pay, when the operator named what to sell. */
+  private async checkoutUrl(server: any, caller: McpCaller): Promise<string | null> {
+    if (!server.priceCode) return null;
+    try {
+      const session = await this.checkout.createSession(
+        caller.userId,
+        { priceCode: server.priceCode, mode: 'PAYMENT' } as any,
+        undefined,
+        undefined,
+        server.serviceId,
+      );
+      return session.checkoutUrl;
+    } catch (error: any) {
+      // A catalogue misconfiguration must not turn a clean "you need to pay"
+      // into a 500 the agent cannot interpret.
+      this.logger.warn(
+        `Could not open a checkout for ${server.slug} (price ${server.priceCode}): ${error.message}`,
+      );
+      return null;
+    }
+  }
+
   private async charge(
     server: any,
     caller: McpCaller,
-  ): Promise<{ ok: boolean; credits: number; reason?: string }> {
+    idempotencyKey?: string,
+  ): Promise<{ ok: boolean; credits: number; reason?: string; replayed?: boolean }> {
     const result = await this.credits.consume({
       userId: caller.userId,
       serviceId: server.serviceId,
@@ -255,6 +393,7 @@ export class McpProxyService {
         : { amount: server.creditsPerCall ?? 0 }),
       description: `MCP call to ${server.name}`,
       metadata: { via: 'mcp-gateway', mcpServerId: server.id, slug: server.slug },
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     });
 
     if (!result.success) {
@@ -266,7 +405,11 @@ export class McpProxyService {
       return { ok: false, credits: 0, reason: result.error };
     }
 
-    return { ok: true, credits: result.creditsCharged ?? server.creditsPerCall ?? 0 };
+    return {
+      ok: true,
+      credits: result.creditsCharged ?? server.creditsPerCall ?? 0,
+      replayed: result.replayed === true,
+    };
   }
 
   /**
@@ -354,9 +497,9 @@ export class McpProxyService {
     method: string,
     toolName: string | null,
     fields: { outcome: string; creditsCharged?: number; latencyMs?: number; detail?: string },
-  ): Promise<void> {
+  ): Promise<string | null> {
     try {
-      await this.prisma.mcpCall.create({
+      const row = await this.prisma.mcpCall.create({
         data: {
           mcpServerId,
           userId,
@@ -368,8 +511,10 @@ export class McpProxyService {
           detail: fields.detail ?? null,
         },
       });
+      return row?.id ?? null;
     } catch (error: any) {
       this.logger.error(`Could not record MCP call for ${mcpServerId}: ${error.message}`);
+      return null;
     }
   }
 }

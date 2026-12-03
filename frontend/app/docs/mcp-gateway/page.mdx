@@ -145,6 +145,49 @@ curl "https://billing.inite.ai/v1/mcp/servers/<id>/usage?days=30" -H "x-api-key:
 Platform admins see every operator's servers, their traffic and the latest calls under
 **Admin → MCP gateway**, and can register or switch off a server on an operator's behalf.
 
+## Paid calls: a ceiling per call and a statement of the charge
+
+An agent's host that lets it spend wants two things: the most a call may cost, set by the host
+and binding on the server, and what each call did cost. The gateway speaks an experimental MCP
+extension for that, `ai.inite/paid-calls`
+([draft](https://github.com/inite-ai/mcp-metered-execution/blob/main/seps/0000-paid-calls.md)),
+to clients that declare it on the request. Everyone else gets the gateway described above.
+
+It is off unless the service runs with `MCP_PAID_CALLS_ENABLED=true`, and applies to `per_call`
+servers.
+
+A client that declares the extension sees the price on every tool in `tools/list`:
+
+```json
+{ "name": "forecast",
+  "_meta": { "ai.inite/paid-calls": { "price": { "amount": "2", "unit": "ai.inite/credit" }, "basis": "fixed" } } }
+```
+
+and authorises each call in the request's `_meta`:
+
+```json
+"_meta": {
+  "io.modelcontextprotocol/clientCapabilities": { "extensions": { "ai.inite/paid-calls": { "methods": ["prepaid"] } } },
+  "ai.inite/paid-calls": { "max": { "amount": "5", "unit": "ai.inite/credit" }, "idempotencyKey": "6f1c0a2e-…" }
+}
+```
+
+- The call is never charged more than `max`. A price above it is refused before your server is
+  called.
+- The same `idempotencyKey` sent again is not charged again; the answer says `replayed: true`.
+- The result carries what was charged:
+  `"_meta": { "ai.inite/paid-calls": { "charged": { "amount": "2", "unit": "ai.inite/credit" }, "chargeId": "…", "method": "prepaid", "replayed": false } }`.
+  `chargeId` is the id of the call in the call log.
+- A call that is not paid for is a JSON-RPC error `-32402` whose `data` has the `reason`
+  (`payment_required`, `over_max`, `insufficient_funds`, `unit_mismatch`, `unsupported_method`),
+  the `price`, and under `accepts` the caller's balance and a `topUpUrl` when you set a
+  `priceCode`. It is an error and not a result because the one who reads it is the host.
+- A `200` from your server that carries a JSON-RPC error is not charged.
+
+The gateway keeps no session, so the declaration has to be on each request (protocol
+`2026-07-28`). The order is unchanged: the balance is checked, your server is called, then the
+charge is made, so concurrent calls can still leave one `unpaid`.
+
 ## Limits
 
 - Stateless: every request is a `POST`; `GET` and `DELETE` get `405`.
