@@ -3,6 +3,7 @@ import { McpController } from './mcp.controller';
 import { McpToolsService } from './mcp-tools.service';
 import { McpProxyController } from './mcp-proxy.controller';
 import { McpProxyService } from './mcp-proxy.service';
+import { McpHoldsSweeper } from './mcp-holds.sweeper';
 import { McpServersController } from './mcp-servers.controller';
 import { McpServersService } from './mcp-servers.service';
 import { McpAdminController } from './mcp-admin.controller';
@@ -40,7 +41,7 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
     McpServersController,
     McpAdminController,
   ],
-  providers: [McpToolsService, McpProxyService, McpServersService, PrismaService],
+  providers: [McpToolsService, McpProxyService, McpServersService, McpHoldsSweeper, PrismaService],
   exports: [McpToolsService, McpProxyService, McpServersService],
 })
 export class McpModule {}

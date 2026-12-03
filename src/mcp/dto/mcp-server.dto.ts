@@ -55,6 +55,14 @@ export class RegisterMcpServerDto {
   creditsPerCall?: number;
 
   @ApiPropertyOptional({
+    description:
+      'Credits for a call of a named tool, e.g. {"report": 20}. A tool not named costs creditsPerCall.',
+  })
+  @IsOptional()
+  @IsObject()
+  toolPrices?: Record<string, number>;
+
+  @ApiPropertyOptional({
     description: 'Charge through an existing metered feature instead, bringing its quotas along.',
   })
   @IsOptional()
@@ -125,6 +133,11 @@ export class UpdateMcpServerDto {
   @IsInt()
   @Min(0)
   creditsPerCall?: number;
+
+  @ApiPropertyOptional({ description: 'Per-tool prices; null removes them.' })
+  @IsOptional()
+  @IsObject()
+  toolPrices?: Record<string, number> | null;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../common/services/prisma.service';
@@ -26,7 +27,7 @@ const FREE_METHODS = new Set([
   'prompts/list',
 ]);
 
-const UPSTREAM_TIMEOUT_MS = 30_000;
+export const UPSTREAM_TIMEOUT_MS = 30_000;
 /** An MCP response is JSON; a megabyte is already a generous tool result. */
 const MAX_UPSTREAM_BODY = 1024 * 1024;
 
@@ -56,6 +57,14 @@ export class McpProxyService {
   }
 
   /**
+   * Take the credits before the operator's server is called, and give them
+   * back if it fails. Off, the order is check, forward, charge, as before.
+   */
+  private reserves(): boolean {
+    return this.config?.get('MCP_RESERVE_BEFORE_CALL') === 'true';
+  }
+
+  /**
    * Answer one call to a proxied server.
    *
    * The order is deliberate. Authorisation happens before the upstream is
@@ -66,6 +75,10 @@ export class McpProxyService {
    * ones that do not have already been answered. That direction is chosen: the
    * customer got what they asked for and we failed to collect a few credits,
    * which is better than collecting for work that never happened.
+   *
+   * With MCP_RESERVE_BEFORE_CALL the credits are held first instead, behind
+   * the balance's lock, so a burst cannot outrun the balance; a call whose
+   * upstream fails gets its hold back. See `held` below.
    */
   async handle(
     slug: string,
@@ -120,7 +133,10 @@ export class McpProxyService {
       if (speaksPaidCalls && response.status < 400) {
         if (method === 'initialize') response.body = paid.advertise(response.body);
         if (method === 'tools/list') {
-          response.body = paid.priceTools(response.body, await this.costOf(server));
+          const flat = await this.costOf(server, null);
+          response.body = paid.priceTools(response.body, (tool) =>
+            tool === null ? flat : this.priceOf(server, tool, flat),
+          );
         }
       }
       return response;
@@ -134,7 +150,7 @@ export class McpProxyService {
       });
     }
 
-    const denial = await this.authorize(server, caller, payload?.id ?? null);
+    const denial = await this.authorize(server, caller, payload?.id ?? null, payload);
     if (denial) {
       await this.record(server.id, caller.userId, method, toolName, {
         outcome: 'denied',
@@ -142,6 +158,16 @@ export class McpProxyService {
         latencyMs: Date.now() - started,
       });
       return denial.response;
+    }
+
+    const cost = server.pricingMode === 'per_call' ? await this.costOf(server, toolName) : 0;
+    if (this.reserves() && cost > 0) {
+      return this.held(server, caller, payload?.id ?? null, rawBody, mcpHeaders, {
+        method,
+        toolName,
+        started,
+        cost,
+      });
     }
 
     const response = await this.forward(server, rawBody, mcpHeaders);
@@ -154,7 +180,7 @@ export class McpProxyService {
       return response;
     }
 
-    const charged = await this.charge(server, caller);
+    const charged = await this.charge(server, caller, cost);
     await this.record(server.id, caller.userId, method, toolName, {
       outcome: charged.ok ? 'ok' : 'unpaid',
       creditsCharged: charged.credits,
@@ -163,6 +189,95 @@ export class McpProxyService {
     });
 
     return response;
+  }
+
+  /**
+   * One billable call, paid for before it is made.
+   *
+   * The credits are held behind the balance's row lock, so of twenty calls
+   * sent at once by a caller who can pay for two, two reach the operator's
+   * server. A call the upstream failed gets its hold back; one it answered
+   * turns the hold into the charge. A hold whose process died in between is
+   * given back by the sweep (McpHoldsSweeper).
+   */
+  private async held(
+    server: any,
+    caller: McpCaller,
+    requestId: unknown,
+    rawBody: string,
+    mcpHeaders: Record<string, string>,
+    call: { method: string; toolName: string | null; started: number; cost: number },
+  ): Promise<ProxiedResponse> {
+    const key = `mcp-hold:${randomUUID()}`;
+    const hold = await this.hold(server, caller, key, call.cost);
+    if (!hold.ok) {
+      await this.record(server.id, caller.userId, call.method, call.toolName, {
+        outcome: 'denied',
+        detail: hold.reason,
+        latencyMs: Date.now() - call.started,
+      });
+      return this.denial(
+        server,
+        caller,
+        requestId,
+        `This call costs ${call.cost} credit(s) and the account cannot cover it now (${hold.reason}).`,
+      );
+    }
+
+    const response = await this.forward(server, rawBody, mcpHeaders);
+    if (response.status >= 400) {
+      await this.credits.releaseHold({ userId: caller.userId, idempotencyKey: key });
+      await this.record(server.id, caller.userId, call.method, call.toolName, {
+        outcome: 'upstream_error',
+        detail: `upstream ${response.status}`,
+        latencyMs: Date.now() - call.started,
+      });
+      return response;
+    }
+
+    // False only if the sweep already gave the hold back: the call ran longer
+    // than a hold may live. Logged as unpaid, as a lost race used to be.
+    const settled = await this.credits.settleHold({ userId: caller.userId, idempotencyKey: key });
+    await this.record(server.id, caller.userId, call.method, call.toolName, {
+      outcome: settled ? 'ok' : 'unpaid',
+      creditsCharged: settled ? hold.credits : 0,
+      detail: settled ? undefined : 'hold released before the upstream answered',
+      latencyMs: Date.now() - call.started,
+    });
+    return response;
+  }
+
+  private async hold(
+    server: any,
+    caller: McpCaller,
+    key: string,
+    cost: number,
+  ): Promise<
+    | { ok: true; credits: number; replayed: boolean }
+    | { ok: false; reason: string; pending: boolean; balance: number }
+  > {
+    const result = await this.credits.consume({
+      userId: caller.userId,
+      serviceId: server.serviceId,
+      ...(server.featureCode ? { featureCode: server.featureCode, units: 1 } : { amount: cost }),
+      description: `MCP call to ${server.name}`,
+      metadata: { via: 'mcp-gateway', mcpServerId: server.id, slug: server.slug },
+      idempotencyKey: key,
+      hold: true,
+    });
+    if (!result.success) {
+      return {
+        ok: false,
+        reason: result.error ?? 'hold failed',
+        pending: result.pending === true,
+        balance: result.remainingBalance,
+      };
+    }
+    return {
+      ok: true,
+      credits: result.creditsCharged ?? cost,
+      replayed: result.replayed === true,
+    };
   }
 
   /**
@@ -175,8 +290,9 @@ export class McpProxyService {
    * the terms, because a client that declared the extension is a host that can
    * act on it; the result-with-a-link above is for a model reading it.
    *
-   * The order is still check, forward, charge. Reserving before the upstream
-   * call is a change to the ledger and is not made here.
+   * The order is check, forward, charge, or with MCP_RESERVE_BEFORE_CALL
+   * hold, forward, settle: then a call that ends in an error, the upstream's
+   * or the transport's, gets its hold back.
    */
   private async handlePaidCall(
     server: any,
@@ -201,8 +317,13 @@ export class McpProxyService {
       return answer(body);
     };
 
-    const cost = await this.costOf(server);
+    const cost = await this.costOf(server, call.toolName);
     const auth = paid.authorization(payload);
+    const reserve = this.reserves();
+    // The caller's key, kept apart per server: the same key sent to two
+    // servers is two calls, and one caller's key never meets another's.
+    const key = auth && !('invalid' in auth) ? `mcp:${server.id}:${auth.idempotencyKey}` : null;
+    let hold: { credits: number; replayed: boolean } | null = null;
     if (auth && 'invalid' in auth) {
       return deny(paid.invalidPayment(id, auth.invalid), `invalid payment: ${auth.invalid}`);
     }
@@ -221,21 +342,47 @@ export class McpProxyService {
           `price ${cost} over the caller's ceiling ${auth.maxCredits}`,
         );
       }
-      const balance = await this.credits.getBalance(caller.userId, server.serviceId);
-      if (balance.balance < cost) {
-        return deny(
-          paid.refusal(id, 'insufficient_funds', {
-            cost,
-            balance: balance.balance,
-            topUpUrl: await this.checkoutUrl(server, caller),
-          }),
-          `insufficient credits (${balance.balance} < ${cost})`,
-        );
+      if (reserve) {
+        const taken = await this.hold(server, caller, key!, cost);
+        if (!taken.ok && taken.pending) {
+          return deny(
+            paid.invalidPayment(id, 'a call with this idempotencyKey is still in progress'),
+            'key in progress',
+          );
+        }
+        if (!taken.ok) {
+          return deny(
+            paid.refusal(id, 'insufficient_funds', {
+              cost,
+              balance: taken.balance,
+              topUpUrl: await this.checkoutUrl(server, caller),
+            }),
+            taken.reason,
+          );
+        }
+        hold = taken;
+      } else {
+        const balance = await this.credits.getBalance(caller.userId, server.serviceId);
+        if (balance.balance < cost) {
+          return deny(
+            paid.refusal(id, 'insufficient_funds', {
+              cost,
+              balance: balance.balance,
+              topUpUrl: await this.checkoutUrl(server, caller),
+            }),
+            `insufficient credits (${balance.balance} < ${cost})`,
+          );
+        }
       }
     }
 
     const response = await this.forward(server, rawBody, mcpHeaders);
     if (response.status >= 400 || paid.isJsonRpcError(response.body)) {
+      // A hold made for this call goes back; a replayed one was an earlier
+      // call's charge and stays.
+      if (hold && !hold.replayed) {
+        await this.credits.releaseHold({ userId: caller.userId, idempotencyKey: key! });
+      }
       await this.record(server.id, caller.userId, call.method, call.toolName, {
         outcome: 'upstream_error',
         detail: response.status >= 400 ? `upstream ${response.status}` : 'upstream JSON-RPC error',
@@ -244,12 +391,19 @@ export class McpProxyService {
       return response;
     }
 
-    // The caller's key, kept apart per server: the same key sent to two
-    // servers is two calls, and one caller's key never meets another's.
-    const charged =
-      cost > 0 && auth
-        ? await this.charge(server, caller, `mcp:${server.id}:${auth.idempotencyKey}`)
-        : { ok: true, credits: 0, replayed: false };
+    let charged: { ok: boolean; credits: number; reason?: string; replayed?: boolean };
+    if (hold) {
+      const settled =
+        hold.replayed ||
+        (await this.credits.settleHold({ userId: caller.userId, idempotencyKey: key! }));
+      charged = settled
+        ? { ok: true, credits: hold.credits, replayed: hold.replayed }
+        : { ok: false, credits: 0, reason: 'hold released before the upstream answered' };
+    } else if (cost > 0 && key) {
+      charged = await this.charge(server, caller, cost, key);
+    } else {
+      charged = { ok: true, credits: 0, replayed: false };
+    }
     const chargeId = await this.record(server.id, caller.userId, call.method, call.toolName, {
       outcome: cost <= 0 ? 'free' : charged.ok ? 'ok' : 'unpaid',
       creditsCharged: charged.replayed ? 0 : charged.credits,
@@ -282,6 +436,7 @@ export class McpProxyService {
     server: any,
     caller: McpCaller,
     requestId: unknown,
+    payload?: any,
   ): Promise<{ reason: string; response: ProxiedResponse } | null> {
     if (server.pricingMode === 'entitlement') {
       const held = await this.entitlements.getUserEntitlementsByUserId(caller.userId);
@@ -301,7 +456,7 @@ export class McpProxyService {
     }
 
     // per_call: the balance has to cover the next call before we make it.
-    const cost = await this.costOf(server);
+    const cost = await this.costOf(server, toolNameOf(payload));
     if (cost <= 0) return null;
 
     const balance = await this.credits.getBalance(caller.userId, server.serviceId);
@@ -318,7 +473,8 @@ export class McpProxyService {
     };
   }
 
-  private async costOf(server: any): Promise<number> {
+  /** What one call of this tool costs; `null` is the server's own price. */
+  private async costOf(server: any, toolName: string | null): Promise<number> {
     if (server.featureCode) {
       // The feature owns the rate; one call is one unit. Quotas and soft caps
       // that already exist for that feature apply without anything new here.
@@ -327,7 +483,18 @@ export class McpProxyService {
       });
       return feature ? Math.ceil(Number(feature.creditsPerUnit)) : 0;
     }
-    return server.creditsPerCall ?? 0;
+    const flat = server.creditsPerCall ?? 0;
+    return toolName === null ? flat : this.priceOf(server, toolName, flat);
+  }
+
+  /** A tool's own price where the operator set one, else the server's. */
+  private priceOf(server: any, toolName: string, flat: number): number {
+    if (server.featureCode) return flat;
+    const prices = server.toolPrices;
+    if (!prices || typeof prices !== 'object' || Array.isArray(prices)) return flat;
+    if (!Object.prototype.hasOwnProperty.call(prices, toolName)) return flat;
+    const price = (prices as Record<string, unknown>)[toolName];
+    return typeof price === 'number' && Number.isInteger(price) && price >= 0 ? price : flat;
   }
 
   /** A refusal the agent can act on, with somewhere to pay when there is one. */
@@ -383,14 +550,13 @@ export class McpProxyService {
   private async charge(
     server: any,
     caller: McpCaller,
+    cost: number,
     idempotencyKey?: string,
   ): Promise<{ ok: boolean; credits: number; reason?: string; replayed?: boolean }> {
     const result = await this.credits.consume({
       userId: caller.userId,
       serviceId: server.serviceId,
-      ...(server.featureCode
-        ? { featureCode: server.featureCode, units: 1 }
-        : { amount: server.creditsPerCall ?? 0 }),
+      ...(server.featureCode ? { featureCode: server.featureCode, units: 1 } : { amount: cost }),
       description: `MCP call to ${server.name}`,
       metadata: { via: 'mcp-gateway', mcpServerId: server.id, slug: server.slug },
       ...(idempotencyKey ? { idempotencyKey } : {}),
@@ -407,7 +573,7 @@ export class McpProxyService {
 
     return {
       ok: true,
-      credits: result.creditsCharged ?? server.creditsPerCall ?? 0,
+      credits: result.creditsCharged ?? cost,
       replayed: result.replayed === true,
     };
   }
@@ -536,4 +702,10 @@ export function mcpRequestHeaders(
     if (typeof v === 'string' && !/[\r\n]/.test(v)) out[key.toLowerCase()] = v;
   }
   return out;
+}
+
+function toolNameOf(payload: any): string | null {
+  return payload?.method === 'tools/call' && typeof payload?.params?.name === 'string'
+    ? payload.params.name
+    : null;
 }

@@ -1,0 +1,388 @@
+import { McpProxyService } from '../src/mcp/mcp-proxy.service';
+import { McpServersService } from '../src/mcp/mcp-servers.service';
+import { CREDIT_UNIT, PAID_CALLS } from '../src/mcp/paid-calls';
+
+const forward = jest.fn();
+jest.mock('../src/workers/ssrf-guard', () => ({
+  assertPublicUrl: jest.fn().mockResolvedValue({ ok: true, addresses: ['203.0.113.10'] }),
+}));
+jest.mock('../src/workers/pinned-post', () => ({
+  postToPinnedAddress: (...args: any[]) => forward(...args),
+}));
+
+/**
+ * The gateway used to check the balance, call the operator's server, then
+ * charge. Twenty calls sent at once by a caller who could pay for two were
+ * all answered. With MCP_RESERVE_BEFORE_CALL the credits are taken first.
+ *
+ * What must hold: no more calls reach the operator than the balance pays
+ * for; a call the operator failed costs nothing; a tool has its own price.
+ */
+describe('MCP gateway: reserve before the call, a price per tool', () => {
+  const server = (overrides: any = {}) => ({
+    id: 'srv-1',
+    serviceId: 'svc-a',
+    slug: 'weather',
+    name: 'Weather tools',
+    upstreamUrl: 'https://tools.example.com/mcp',
+    upstreamHeaders: {},
+    isActive: true,
+    pricingMode: 'per_call',
+    creditsPerCall: 1,
+    toolPrices: null,
+    featureCode: null,
+    requiredEntitlement: null,
+    priceCode: null,
+    ...overrides,
+  });
+
+  /** A balance that behaves like the ledger's: one caller at a time, never below zero. */
+  const wallet = (start: number) => {
+    let balance = start;
+    const holds = new Map<string, { amount: number; settled: boolean }>();
+    return {
+      get balance() {
+        return balance;
+      },
+      holds,
+      getBalance: jest.fn(async () => ({ balance })),
+      consume: jest.fn(async (d: any) => {
+        const amount = d.amount ?? 3;
+        if (d.idempotencyKey && holds.has(d.idempotencyKey)) {
+          const earlier = holds.get(d.idempotencyKey)!;
+          return earlier.settled
+            ? { success: true, remainingBalance: balance, replayed: true }
+            : { success: false, remainingBalance: balance, pending: true, error: 'in progress' };
+        }
+        if (balance < amount) {
+          return { success: false, remainingBalance: balance, error: 'Insufficient credits' };
+        }
+        balance -= amount;
+        if (d.idempotencyKey) holds.set(d.idempotencyKey, { amount, settled: !d.hold });
+        return { success: true, remainingBalance: balance, creditsCharged: amount };
+      }),
+      settleHold: jest.fn(async ({ idempotencyKey }: any) => {
+        const hold = holds.get(idempotencyKey);
+        if (!hold || hold.settled) return false;
+        hold.settled = true;
+        return true;
+      }),
+      releaseHold: jest.fn(async ({ idempotencyKey }: any) => {
+        const hold = holds.get(idempotencyKey);
+        if (!hold || hold.settled) return false;
+        balance += hold.amount;
+        holds.delete(idempotencyKey);
+        return true;
+      }),
+    };
+  };
+
+  const build = (opts: { row?: any; start?: number; reserve?: boolean; paid?: boolean } = {}) => {
+    const prisma: any = {
+      mcpServer: { findFirst: jest.fn().mockResolvedValue(opts.row ?? server()) },
+      mcpCall: { create: jest.fn().mockResolvedValue({ id: 'call-1' }) },
+      meteredFeature: { findUnique: jest.fn().mockResolvedValue({ creditsPerUnit: '3' }) },
+    };
+    const credits = wallet(opts.start ?? 10);
+    const config = {
+      get: (k: string) =>
+        k === 'MCP_RESERVE_BEFORE_CALL'
+          ? String(opts.reserve ?? true)
+          : k === 'MCP_PAID_CALLS_ENABLED'
+            ? String(opts.paid ?? false)
+            : undefined,
+    };
+    const service = new McpProxyService(
+      prisma,
+      credits as any,
+      { getUserEntitlementsByUserId: jest.fn().mockResolvedValue([]) } as any,
+      { createSession: jest.fn().mockResolvedValue({ checkoutUrl: 'https://app/c/1' }) } as any,
+      config as any,
+    );
+    return { service, prisma, credits };
+  };
+
+  const caller = { userId: 'user-1', isService: false, roles: [] };
+  const call = (name = 'forecast', meta?: any) => ({
+    jsonrpc: '2.0',
+    id: 7,
+    method: 'tools/call',
+    params: { name, ...(meta ? { _meta: meta } : {}) },
+  });
+  const paidMeta = (max: string, key: string) => ({
+    'io.modelcontextprotocol/clientCapabilities': {
+      extensions: { [PAID_CALLS]: { methods: ['prepaid'] } },
+    },
+    [PAID_CALLS]: { max: { amount: max, unit: CREDIT_UNIT }, idempotencyKey: key },
+  });
+  const ok = () => ({
+    status: 200,
+    body: JSON.stringify({ jsonrpc: '2.0', id: 7, result: { content: [] } }),
+    contentType: 'application/json',
+  });
+  const outcomes = (prisma: any) => prisma.mcpCall.create.mock.calls.map((c: any) => c[0].data);
+
+  beforeEach(() => {
+    forward.mockReset();
+    forward.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      return ok();
+    });
+  });
+
+  it('lets through only as many concurrent calls as the balance pays for', async () => {
+    const { service, prisma, credits } = build({ start: 2 });
+
+    const answers = await Promise.all(
+      Array.from({ length: 20 }, () => service.handle('weather', caller, call(), '{}')),
+    );
+
+    expect(forward).toHaveBeenCalledTimes(2);
+    expect(credits.balance).toBe(0);
+    const logged = outcomes(prisma).map((o: any) => o.outcome);
+    expect(logged.filter((o: string) => o === 'ok')).toHaveLength(2);
+    expect(logged.filter((o: string) => o === 'denied')).toHaveLength(18);
+    expect(logged).not.toContain('unpaid');
+    expect(answers.filter((a) => JSON.parse(a.body).result.isError)).toHaveLength(18);
+  });
+
+  it('answered all twenty before, which is what the switch is for', async () => {
+    const { service, prisma } = build({ start: 2, reserve: false });
+
+    await Promise.all(
+      Array.from({ length: 20 }, () => service.handle('weather', caller, call(), '{}')),
+    );
+
+    expect(forward).toHaveBeenCalledTimes(20);
+    expect(outcomes(prisma).filter((o: any) => o.outcome === 'unpaid')).toHaveLength(18);
+  });
+
+  it('gives the credits back when the operator’s server fails', async () => {
+    forward.mockResolvedValue({ status: 502, body: 'bad gateway', contentType: 'text/plain' });
+    const { service, prisma, credits } = build({ start: 5 });
+
+    const res = await service.handle('weather', caller, call(), '{}');
+
+    expect(res.status).toBe(502);
+    expect(credits.balance).toBe(5);
+    expect(credits.holds.size).toBe(0);
+    expect(outcomes(prisma)[0]).toMatchObject({ outcome: 'upstream_error', creditsCharged: 0 });
+  });
+
+  it('gives the credits back when the operator’s server does not answer at all', async () => {
+    forward.mockRejectedValue(new Error('timeout'));
+    const { service, credits } = build({ start: 5 });
+
+    await service.handle('weather', caller, call(), '{}');
+
+    expect(credits.balance).toBe(5);
+  });
+
+  it('logs a call whose hold was swept before the answer as unpaid, and charges nothing', async () => {
+    const { service, prisma, credits } = build({ start: 5 });
+    credits.settleHold.mockResolvedValue(false);
+
+    await service.handle('weather', caller, call(), '{}');
+
+    expect(outcomes(prisma)[0]).toMatchObject({ outcome: 'unpaid', creditsCharged: 0 });
+  });
+
+  it('charges each tool its own price, and the server’s price for the rest', async () => {
+    const row = server({ creditsPerCall: 1, toolPrices: { report: 20 } });
+    const { service, prisma, credits } = build({ row, start: 30 });
+
+    await service.handle('weather', caller, call('forecast'), '{}');
+    await service.handle('weather', caller, call('report'), '{}');
+
+    expect(credits.balance).toBe(9);
+    expect(outcomes(prisma).map((o: any) => o.creditsCharged)).toEqual([1, 20]);
+  });
+
+  it('refuses the dear tool to a caller who can only pay for the cheap one', async () => {
+    const row = server({ creditsPerCall: 1, toolPrices: { report: 20 } });
+    const { service, credits } = build({ row, start: 5 });
+
+    const res = await service.handle('weather', caller, call('report'), '{}');
+
+    expect(JSON.parse(res.body).result.isError).toBe(true);
+    expect(forward).not.toHaveBeenCalled();
+    expect(credits.balance).toBe(5);
+  });
+
+  it('ignores a price that is not a whole non-negative number, and names like "constructor"', async () => {
+    const row = server({ creditsPerCall: 2, toolPrices: { forecast: -5, report: 1.5 } });
+    const { service, credits } = build({ row, start: 10 });
+
+    await service.handle('weather', caller, call('forecast'), '{}');
+    await service.handle('weather', caller, call('report'), '{}');
+    await service.handle('weather', caller, call('constructor'), '{}');
+
+    expect(credits.balance).toBe(4);
+  });
+
+  it('shows each tool’s price in tools/list to a client that speaks paid-calls', async () => {
+    forward.mockResolvedValue({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        result: { tools: [{ name: 'forecast' }, { name: 'report' }] },
+      }),
+    });
+    const row = server({ creditsPerCall: 1, toolPrices: { report: 20 } });
+    const { service } = build({ row, paid: true });
+
+    const res = await service.handle(
+      'weather',
+      caller,
+      { jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: paidMeta('1', 'k') } },
+      '{}',
+    );
+
+    const prices = JSON.parse(res.body).result.tools.map(
+      (t: any) => t._meta[PAID_CALLS].price.amount,
+    );
+    expect(prices).toEqual(['1', '20']);
+  });
+
+  describe('with a client that speaks paid-calls', () => {
+    it('holds under the caller’s key and states the charge', async () => {
+      const { service, credits } = build({ start: 5, paid: true });
+
+      const res = await service.handle(
+        'weather',
+        caller,
+        call('forecast', paidMeta('5', 'key-1')),
+        '{}',
+      );
+
+      expect(JSON.parse(res.body).result._meta[PAID_CALLS]).toMatchObject({
+        charged: { amount: '1', unit: CREDIT_UNIT },
+        replayed: false,
+      });
+      expect(credits.balance).toBe(4);
+      expect(credits.holds.get('mcp:srv-1:key-1')).toMatchObject({ settled: true });
+    });
+
+    it('gives the hold back when the upstream answers a JSON-RPC error', async () => {
+      forward.mockResolvedValue({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ jsonrpc: '2.0', id: 7, error: { code: -32602, message: 'bad' } }),
+      });
+      const { service, credits } = build({ start: 5, paid: true });
+
+      await service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}');
+
+      expect(credits.balance).toBe(5);
+      expect(credits.holds.size).toBe(0);
+    });
+
+    it('refuses a second call under a key whose first call is still running', async () => {
+      const { service, credits } = build({ start: 5, paid: true });
+
+      const [first, second] = await Promise.all([
+        service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}'),
+        service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}'),
+      ]);
+
+      expect(JSON.parse(first.body).result).toBeDefined();
+      expect(JSON.parse(second.body).error.data).toMatchObject({ reason: 'invalid_payment' });
+      expect(forward).toHaveBeenCalledTimes(1);
+      expect(credits.balance).toBe(4);
+    });
+
+    it('charges a retry after the first call finished nothing more', async () => {
+      const { service, credits } = build({ start: 5, paid: true });
+      const once = () =>
+        service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}');
+
+      await once();
+      const again = await once();
+
+      expect(credits.balance).toBe(4);
+      expect(JSON.parse(again.body).result._meta[PAID_CALLS].replayed).toBe(true);
+    });
+
+    it('does not give back an earlier call’s charge when a retry’s upstream fails', async () => {
+      const { service, credits } = build({ start: 5, paid: true });
+      await service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}');
+      forward.mockResolvedValue({ status: 502, body: '', contentType: 'text/plain' });
+
+      await service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}');
+
+      expect(credits.releaseHold).not.toHaveBeenCalled();
+      expect(credits.balance).toBe(4);
+    });
+
+    it('refuses a price above the ceiling before anything is held', async () => {
+      const row = server({ toolPrices: { report: 20 } });
+      const { service, credits } = build({ row, start: 50, paid: true });
+
+      const res = await service.handle(
+        'weather',
+        caller,
+        call('report', paidMeta('5', 'key-1')),
+        '{}',
+      );
+
+      expect(JSON.parse(res.body).error.data).toMatchObject({
+        reason: 'over_max',
+        price: { amount: '20' },
+      });
+      expect(credits.consume).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('setting prices', () => {
+    const servers = () => {
+      const prisma: any = {
+        mcpServer: {
+          findUnique: jest.fn().mockResolvedValue(null),
+          create: jest.fn(async ({ data }: any) => ({ id: 's', ...data })),
+        },
+      };
+      return { prisma, service: new McpServersService(prisma) };
+    };
+    const input = (toolPrices: any, extra: any = {}) => ({
+      slug: 'weather',
+      name: 'Weather',
+      upstreamUrl: 'https://tools.example.com/mcp',
+      creditsPerCall: 1,
+      toolPrices,
+      ...extra,
+    });
+
+    it('keeps whole non-negative prices', async () => {
+      const { service, prisma } = servers();
+
+      await service.register('svc-a', input({ report: 20, ping: 0 }));
+
+      expect(prisma.mcpServer.create.mock.calls[0][0].data.toolPrices).toEqual({
+        report: 20,
+        ping: 0,
+      });
+    });
+
+    it.each([
+      ['a negative price', { report: -1 }],
+      ['a fraction', { report: 1.5 }],
+      ['a string', { report: '20' }],
+      ['a list', [20]],
+    ])('refuses %s', async (_label, prices) => {
+      const { service, prisma } = servers();
+
+      await expect(service.register('svc-a', input(prices))).rejects.toThrow();
+      expect(prisma.mcpServer.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses prices beside a metered feature, which sets the rate itself', async () => {
+      const { service } = servers();
+
+      await expect(
+        service.register('svc-a', input({ report: 20 }, { featureCode: 'ai.tokens' })),
+      ).rejects.toThrow(/featureCode/);
+    });
+  });
+});

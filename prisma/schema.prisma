@@ -412,6 +412,10 @@ model McpServer {
   /// What to sell when a caller cannot pay. The denial carries a checkout URL
   /// for this price, so an agent can act on it rather than just fail.
   priceCode           String? @map("price_code") @db.VarChar(100)
+  /// Credits for a call of a named tool, `{ "<tool>": <credits> }`. A tool not
+  /// named here costs creditsPerCall. Not used with featureCode, whose rate
+  /// is the feature's.
+  toolPrices          Json?   @map("tool_prices")
 
   metadata  Json?    @default("{}")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -754,6 +758,8 @@ model CreditUsage {
   @@index([userId, createdAt])
   @@index([userId, featureCode, createdAt])
   @@index([featureCode, createdAt])
+  /// The sweep that gives back holds nobody settled reads by type and age.
+  @@index([type, createdAt])
   @@map("credit_usages")
   @@schema("billing")
 }
