@@ -162,6 +162,65 @@ describe('credit holds', () => {
     expect(balance).toMatchObject({ balance: 9, periodBalance: 5 });
   });
 
+  it("settles a hold for less and gives the rest back, the period's credits charged first", async () => {
+    const { service, balance, rows } = ledger();
+    await service.consume({ ...who, amount: 6, hold: true }); // 4 from the period, 2 purchased
+
+    expect(await service.settleHold({ ...who, amount: 1 })).toBe(true);
+
+    // 1 charged, from the period: 3 go back to the period, 2 to purchased.
+    expect(balance).toMatchObject({ balance: 9, periodBalance: 3, totalUsed: 1 });
+    expect(rows()[0]).toMatchObject({ type: 'consume', amount: -1 });
+    // Once: the hold is a charge now, there is nothing left to settle or release.
+    expect(await service.settleHold({ ...who, amount: 0 })).toBe(false);
+    expect(await service.releaseHold(who)).toBe(false);
+    expect(balance.balance).toBe(9);
+  });
+
+  it('never settles a hold for more than it took, or for a fraction', async () => {
+    for (const amount of [7, 1e9, -3, 2.5]) {
+      const { service, balance, rows } = ledger();
+      await service.consume({ ...who, amount: 6, hold: true });
+
+      expect(await service.settleHold({ ...who, amount })).toBe(true);
+
+      const charged = Math.abs(rows()[0].amount);
+      expect(charged).toBeLessThanOrEqual(6);
+      expect(Number.isInteger(charged)).toBe(true);
+      expect(balance.balance).toBe(10 - charged);
+      expect(balance.totalUsed).toBe(charged);
+    }
+  });
+
+  it('settles a hold for nothing as a charge of zero, all of it back', async () => {
+    const { service, balance, rows } = ledger();
+    await service.consume({ ...who, amount: 6, hold: true });
+
+    expect(await service.settleHold({ ...who, amount: 0 })).toBe(true);
+
+    expect(balance).toMatchObject({ balance: 10, periodBalance: 4, totalUsed: 0 });
+    expect(rows()[0]).toMatchObject({ type: 'consume' });
+    expect(Math.abs(rows()[0].amount)).toBe(0);
+  });
+
+  it("does not hand back the ended period's credits when settling for less", async () => {
+    const { service, balance, add } = ledger();
+    await service.consume({ ...who, amount: 6, hold: true }); // 4 from the period, 2 purchased
+    balance.balance = 7;
+    balance.periodBalance = 5;
+    add({
+      id: 'reset',
+      type: 'reset',
+      creditBalanceId: 'bal-1',
+      createdAt: new Date(Date.now() + 60_000),
+    });
+
+    expect(await service.settleHold({ ...who, amount: 1 })).toBe(true);
+
+    // 5 would go back; the 3 that were the old period's do not.
+    expect(balance).toMatchObject({ balance: 9, periodBalance: 5 });
+  });
+
   it('sweeps only holds older than the age given', async () => {
     const { service, balance, rows } = ledger();
     await service.consume({ ...who, amount: 3, hold: true });

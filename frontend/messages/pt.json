@@ -1558,7 +1558,9 @@
         "policyTitle": "Política da Turnkey: liquidação",
         "policyHint": "Crie esta política na Turnkey. Ela permite ao usuário de API assinar apenas a liquidação de autorizações de USDC na Base: pagamentos x402 para a nossa carteira e saques de carteiras INITE, com limite de taxa. O destinatário e o valor são fixados pela assinatura do pagador.",
         "walletsPolicyTitle": "Política da Turnkey: carteiras INITE",
-        "walletsPolicyHint": "Crie esta política para o mesmo usuário de API. Ela permite ao billing abrir carteiras INITE, cada uma numa suborganização cujo único usuário root é a passkey da pessoa. O billing não pode assinar dentro delas. Carteiras abertas: {count}."
+        "walletsPolicyHint": "Crie esta política para o mesmo usuário de API. Ela permite ao billing abrir carteiras INITE, cada uma numa suborganização cujo único usuário root é a passkey da pessoa. O billing não pode assinar dentro delas. Carteiras abertas: {count}.",
+        "uptoPolicyTitle": "Política do Turnkey: x402 upto",
+        "uptoPolicyHint": "Só é necessária para servidores MCP com preço por uso pagos com o esquema upto do x402 (MCP_X402_UPTO_ENABLED). Permite ao usuário de API chamar settle no proxy upto do x402 na Base, com teto de taxa. A assinatura do pagador fixa o destinatário e o máximo; esta carteira escolhe o valor até esse máximo."
       }
     }
   },

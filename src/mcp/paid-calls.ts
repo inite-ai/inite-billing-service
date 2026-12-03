@@ -22,6 +22,8 @@ export const PAYMENT_REQUIRED = -32402;
 const INVALID_PARAMS = -32602;
 const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
 
+export type Basis = 'fixed' | 'max';
+
 export interface Amount {
   amount: string;
   unit: string;
@@ -128,6 +130,8 @@ export function refusal(
     x402?: X402Terms | null;
     /** The price in the unit the caller asked in, when that is not credits. */
     price?: Amount;
+    /** `max` when the price is a ceiling and the charge is what the call used. */
+    basis?: Basis;
   },
 ): string {
   const prepaid: Record<string, unknown> = { method: 'prepaid' };
@@ -139,7 +143,7 @@ export function refusal(
   return error(id, PAYMENT_REQUIRED, 'Payment required', {
     reason,
     price: terms.price ?? credits(terms.cost),
-    basis: 'fixed',
+    basis: terms.basis ?? 'fixed',
     accepts: terms.x402 ? [prepaid, { method: 'x402', ...terms.x402.accepts }] : [prepaid],
   });
 }
@@ -173,7 +177,11 @@ export function advertise(body: string, x402Unit?: string | null): string {
 }
 
 /** `tools/list`: each tool carries what a call of it costs. */
-export function priceTools(body: string, costOf: (tool: string | null) => number): string {
+export function priceTools(
+  body: string,
+  costOf: (tool: string | null) => number,
+  basis: Basis = 'fixed',
+): string {
   return withResult(body, (result) => {
     if (!Array.isArray(result.tools)) return;
     for (const tool of result.tools) {
@@ -182,7 +190,7 @@ export function priceTools(body: string, costOf: (tool: string | null) => number
       const meta = record(t._meta) ?? (t._meta = {});
       meta[PAID_CALLS] = {
         price: credits(costOf(typeof t.name === 'string' ? t.name : null)),
-        basis: 'fixed',
+        basis,
         // The gateway cannot tell an operator's refusal from its answer: a
         // result is charged whether or not it says `isError`.
         chargesErrors: true,
@@ -257,6 +265,24 @@ export function x402Statement(
       },
     };
   });
+}
+
+/**
+ * What a call used, as the operator's server says in its own result:
+ * `_meta["ai.inite/paid-calls"].usage`, whole credits. Read only for a server
+ * whose prices are ceilings. The answer can lower the charge and never raise
+ * it: anything missing, malformed or above the price is the price.
+ */
+export function usedCredits(body: string, price: number): number {
+  try {
+    const usage = record(record(record(JSON.parse(body)?.result)?._meta)?.[PAID_CALLS])?.usage;
+    const u = record(usage);
+    if (!u || u.unit !== CREDIT_UNIT || typeof u.amount !== 'string') return price;
+    if (!/^\d{1,9}$/.test(u.amount)) return price;
+    return Math.min(parseInt(u.amount, 10), price);
+  } catch {
+    return price;
+  }
 }
 
 /** A 200 that carries a JSON-RPC error is a call that did not happen: it is not charged. */

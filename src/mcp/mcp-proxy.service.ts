@@ -47,6 +47,16 @@ export class McpProxyService {
     @Optional() private readonly x402Calls?: McpX402Calls,
   ) {}
 
+  /** `max` for a server whose prices are ceilings, charged by what its results say was used. */
+  private basis(server: any): paid.Basis {
+    return server.usagePriced && !server.featureCode ? 'max' : 'fixed';
+  }
+
+  /** What an answered call is charged: its price, or what the server said it used, if less. */
+  private used(server: any, body: string, cost: number): number {
+    return this.basis(server) === 'max' ? paid.usedCredits(body, cost) : cost;
+  }
+
   /** Whether a call of this server can be paid directly by x402 now. Never fails a call. */
   private async x402Offer(server: any): Promise<Offer | null> {
     if (!this.x402Calls) return null;
@@ -150,8 +160,10 @@ export class McpProxyService {
         }
         if (method === 'tools/list') {
           const flat = await this.costOf(server, null);
-          response.body = paid.priceTools(response.body, (tool) =>
-            tool === null ? flat : this.priceOf(server, tool, flat),
+          response.body = paid.priceTools(
+            response.body,
+            (tool) => (tool === null ? flat : this.priceOf(server, tool, flat)),
+            this.basis(server),
           );
         }
       }
@@ -196,7 +208,7 @@ export class McpProxyService {
       return response;
     }
 
-    const charged = await this.charge(server, caller, cost);
+    const charged = await this.charge(server, caller, this.used(server, response.body, cost));
     await this.record(server.id, caller.userId, method, toolName, {
       outcome: charged.ok ? 'ok' : 'unpaid',
       creditsCharged: charged.credits,
@@ -253,10 +265,15 @@ export class McpProxyService {
 
     // False only if the sweep already gave the hold back: the call ran longer
     // than a hold may live. Logged as unpaid, as a lost race used to be.
-    const settled = await this.credits.settleHold({ userId: caller.userId, idempotencyKey: key });
+    const used = Math.min(this.used(server, response.body, call.cost), hold.credits);
+    const settled = await this.credits.settleHold({
+      userId: caller.userId,
+      idempotencyKey: key,
+      ...(used < hold.credits ? { amount: used } : {}),
+    });
     await this.record(server.id, caller.userId, call.method, call.toolName, {
       outcome: settled ? 'ok' : 'unpaid',
-      creditsCharged: settled ? hold.credits : 0,
+      creditsCharged: settled ? used : 0,
       detail: settled ? undefined : 'hold released before the upstream answered',
       latencyMs: Date.now() - call.started,
     });
@@ -353,8 +370,12 @@ export class McpProxyService {
               accepts: this.x402Calls.accepts(offer, BigInt(cost) * offer.perCredit),
             }
           : null;
+      const basis = this.basis(server);
       if (!auth) {
-        return deny(paid.refusal(id, 'payment_required', { cost, x402 }), 'no authorization');
+        return deny(
+          paid.refusal(id, 'payment_required', { cost, x402, basis }),
+          'no authorization',
+        );
       }
       if (auth.method === 'x402' && offer && call.toolName) {
         return this.x402Call(server, caller, payload, rawBody, mcpHeaders, call, {
@@ -366,16 +387,16 @@ export class McpProxyService {
       }
       if (auth.method !== 'prepaid') {
         return deny(
-          paid.refusal(id, 'unsupported_method', { cost, x402 }),
+          paid.refusal(id, 'unsupported_method', { cost, x402, basis }),
           `method ${auth.method}`,
         );
       }
       if (auth.unit !== paid.CREDIT_UNIT) {
-        return deny(paid.refusal(id, 'unit_mismatch', { cost, x402 }), `unit ${auth.unit}`);
+        return deny(paid.refusal(id, 'unit_mismatch', { cost, x402, basis }), `unit ${auth.unit}`);
       }
       if (auth.maxCredits < cost) {
         return deny(
-          paid.refusal(id, 'over_max', { cost, x402 }),
+          paid.refusal(id, 'over_max', { cost, x402, basis }),
           `price ${cost} over the caller's ceiling ${auth.maxCredits}`,
         );
       }
@@ -392,6 +413,7 @@ export class McpProxyService {
             paid.refusal(id, 'insufficient_funds', {
               cost,
               x402,
+              basis,
               balance: taken.balance,
               ...(await this.topUp(server, caller)),
             }),
@@ -406,6 +428,7 @@ export class McpProxyService {
             paid.refusal(id, 'insufficient_funds', {
               cost,
               x402,
+              basis,
               balance: balance.balance,
               ...(await this.topUp(server, caller)),
             }),
@@ -432,14 +455,23 @@ export class McpProxyService {
 
     let charged: { ok: boolean; credits: number; reason?: string; replayed?: boolean };
     if (hold) {
+      // A replayed hold is an earlier call's charge, already settled for what
+      // that call used; this answer does not change it.
+      const used = hold.replayed
+        ? hold.credits
+        : Math.min(this.used(server, response.body, cost), hold.credits);
       const settled =
         hold.replayed ||
-        (await this.credits.settleHold({ userId: caller.userId, idempotencyKey: key! }));
+        (await this.credits.settleHold({
+          userId: caller.userId,
+          idempotencyKey: key!,
+          ...(used < hold.credits ? { amount: used } : {}),
+        }));
       charged = settled
-        ? { ok: true, credits: hold.credits, replayed: hold.replayed }
+        ? { ok: true, credits: used, replayed: hold.replayed }
         : { ok: false, credits: 0, reason: 'hold released before the upstream answered' };
     } else if (cost > 0 && key) {
-      charged = await this.charge(server, caller, cost, key);
+      charged = await this.charge(server, caller, this.used(server, response.body, cost), key);
     } else {
       charged = { ok: true, credits: 0, replayed: false };
     }
@@ -482,6 +514,7 @@ export class McpProxyService {
     const id = payload?.id ?? null;
     const tool = call.toolName!;
     const amount = BigInt(cost) * offer.perCredit;
+    const basis = this.basis(server);
     const price = { amount: amount.toString(), unit: x402.unit };
     const answer = (body: string): ProxiedResponse => ({
       status: 200,
@@ -500,7 +533,10 @@ export class McpProxyService {
     };
 
     if (auth.unit.toLowerCase() !== x402.unit) {
-      return deny(paid.refusal(id, 'unit_mismatch', { cost, x402, price }), `unit ${auth.unit}`);
+      return deny(
+        paid.refusal(id, 'unit_mismatch', { cost, x402, price, basis }),
+        `unit ${auth.unit}`,
+      );
     }
     if (!/^\d{1,78}$/.test(auth.max)) {
       return deny(
@@ -510,7 +546,7 @@ export class McpProxyService {
     }
     if (BigInt(auth.max) < amount) {
       return deny(
-        paid.refusal(id, 'over_max', { cost, x402, price }),
+        paid.refusal(id, 'over_max', { cost, x402, price, basis }),
         `price ${amount} over the caller's ceiling ${auth.max}`,
       );
     }
@@ -561,23 +597,28 @@ export class McpProxyService {
 
     if (begun.kind === 'replay') {
       const chargeId = await log('ok', 'replayed');
+      const settledRaw = begun.row.settledRaw ?? begun.row.valueRaw;
       response.body = paid.x402Statement(response.body, {
-        ...price,
+        amount: settledRaw,
+        unit: x402.unit,
         chargeId,
         replayed: true,
-        confirmed: begun.row.status === 'mined',
+        confirmed: begun.row.status === 'mined' || begun.row.status === 'zero',
         response: calls.response({
           success: true,
           payer: begun.row.payer,
-          amount: begun.row.valueRaw,
+          amount: settledRaw,
           transaction: begun.row.txHash,
         }),
       });
       return response;
     }
 
-    const payer = begun.payment.authorization.from;
-    const settled = await calls.settle(offer, begun.payment, begun.row);
+    const payer = begun.payer;
+    // What the call used, never more than its price. An `exact` payment is
+    // for the price; an `upto` one is settled for the use.
+    const due = BigInt(this.used(server, response.body, cost)) * offer.perCredit;
+    const settled = await calls.settle(offer, begun.paid, begun.row, due);
     if (!settled.ok) {
       await log('unpaid', `x402 settlement failed: ${settled.reason}`);
       return answer(
@@ -587,7 +628,7 @@ export class McpProxyService {
           calls.response({
             success: false,
             payer,
-            amount: price.amount,
+            amount: due.toString(),
             transaction: settled.transaction,
             errorReason: settled.reason,
           }),
@@ -596,17 +637,18 @@ export class McpProxyService {
     }
     const chargeId = await log(
       'ok',
-      `x402 ${price.amount} of USDC on Base, ${settled.transaction}`,
+      `x402 ${due} of USDC on Base, ${settled.transaction || 'nothing to settle'}`,
     );
     response.body = paid.x402Statement(response.body, {
-      ...price,
+      amount: due.toString(),
+      unit: x402.unit,
       chargeId,
       replayed: false,
       confirmed: settled.confirmed,
       response: calls.response({
         success: true,
         payer,
-        amount: price.amount,
+        amount: due.toString(),
         transaction: settled.transaction,
       }),
     });
@@ -777,6 +819,11 @@ export class McpProxyService {
     cost: number,
     idempotencyKey?: string,
   ): Promise<{ ok: boolean; credits: number; reason?: string; replayed?: boolean }> {
+    // On a server priced by use, a call that used nothing owes nothing and
+    // leaves no charge. Elsewhere the charge is made as it always was.
+    if (cost <= 0 && this.basis(server) === 'max') {
+      return { ok: true, credits: 0, replayed: false };
+    }
     const result = await this.credits.consume({
       userId: caller.userId,
       serviceId: server.serviceId,

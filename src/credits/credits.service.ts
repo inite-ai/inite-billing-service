@@ -427,12 +427,86 @@ export class CreditsService {
    * False when there is no open hold under this key (already settled, or
    * released by the sweep).
    */
-  async settleHold(data: { userId: string; idempotencyKey: string }): Promise<boolean> {
+  async settleHold(data: {
+    userId: string;
+    idempotencyKey: string;
+    /** What the work did cost, when that is less than was held. Whole credits. */
+    amount?: number;
+  }): Promise<boolean> {
+    if (data.amount !== undefined) return this.settleHoldFor(data.amount, data);
     const settled = await this.prisma.creditUsage.updateMany({
       where: { userId: data.userId, idempotencyKey: data.idempotencyKey, type: 'hold' },
       data: { type: 'consume' },
     });
     return settled.count > 0;
+  }
+
+  /**
+   * The work cost less than was held: the hold becomes a charge of `actual`
+   * and the rest goes back.
+   *
+   * Not a grant either: what goes back is the difference between one open
+   * hold and its charge, once, behind the balance's row lock. `actual` is
+   * clamped to what was held, so this can never charge more than the hold or
+   * give back more than it took. The hold took from the period's credits
+   * first, so the charge is counted against those first, and what returns to
+   * the period is what the charge left of them, unless the period has turned
+   * over since (the same rule as releaseHold).
+   */
+  private async settleHoldFor(
+    actual: number,
+    data: { userId: string; idempotencyKey: string },
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const found = await tx.creditUsage.findFirst({
+        where: { userId: data.userId, idempotencyKey: data.idempotencyKey, type: 'hold' },
+      });
+      if (!found) return false;
+      await tx.$queryRaw(Prisma.sql`
+        SELECT id FROM billing.credit_balances WHERE id = ${found.creditBalanceId}::uuid FOR UPDATE
+      `);
+      const held = Math.abs(found.amount);
+      const charge = Number.isInteger(actual) ? Math.min(Math.max(actual, 0), held) : held;
+      // Read again behind the lock: a release or another settle may have won.
+      const settled = await tx.creditUsage.updateMany({
+        where: { id: found.id, type: 'hold' },
+        data: { type: 'consume', amount: found.amount < 0 ? -charge : charge },
+      });
+      if (settled.count === 0) return false;
+      const back = held - charge;
+      if (back === 0) return true;
+
+      const heldFromPeriod = Number((found.metadata as any)?.heldFromPeriod ?? 0);
+      const fromPeriod = Number.isInteger(heldFromPeriod)
+        ? Math.min(Math.max(heldFromPeriod, 0), held)
+        : 0;
+      const periodBack = fromPeriod - Math.min(charge, fromPeriod);
+      const turnedOver =
+        periodBack > 0
+          ? await tx.creditUsage.findFirst({
+              where: {
+                creditBalanceId: found.creditBalanceId,
+                type: 'reset',
+                createdAt: { gt: found.createdAt },
+              },
+              select: { id: true },
+            })
+          : null;
+      const give = turnedOver ? back - periodBack : back;
+      const toPeriod = turnedOver ? 0 : periodBack;
+      await tx.creditBalance.update({
+        where: { id: found.creditBalanceId },
+        data: {
+          balance: { increment: give },
+          totalUsed: { decrement: back },
+          ...(toPeriod > 0 ? { periodBalance: { increment: toPeriod } } : {}),
+        },
+      });
+      this.logger.log(
+        `Settled a hold of ${held} credits for ${charge} for user ${data.userId}, ${give} back`,
+      );
+      return true;
+    });
   }
 
   /**

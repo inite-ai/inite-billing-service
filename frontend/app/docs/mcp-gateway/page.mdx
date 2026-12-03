@@ -59,6 +59,8 @@ curl -X POST https://billing.inite.ai/v1/mcp/servers \
 | `pricingMode` | `per_call` (default), `entitlement` or `free`. |
 | `creditsPerCall` | Flat price for `per_call`. |
 | `toolPrices` | Price of a named tool, where it differs. |
+| `usagePriced` | The prices are ceilings: your server says what each call used, and that is charged. |
+| `x402CreditPrice` | What one credit costs a caller who pays a call directly by x402. |
 | `featureCode` | Charge through a [metered feature](/docs/metering-credits) instead: one call is one unit, and the feature's rate, quotas and soft caps apply. |
 | `requiredEntitlement` | For `entitlement` pricing: the key a caller must hold. |
 | `priceCode` | What to sell a caller who can't pay. The refusal carries a checkout link for it. |
@@ -217,6 +219,21 @@ When the x402 rail is live, an `insufficient_funds` refusal also carries `x402Ur
 `topUpUrl`: the same top-up, payable in USDC on Base by a wallet with no person present. The
 payment buys credits through the checkout; the call is then made again and paid from the balance.
 
+### A price that is a ceiling
+
+With `"usagePriced": true` a price is the most a call can cost, and your server says what it
+did cost, in the result it returns:
+
+```json
+{ "content": [ … ], "_meta": { "ai.inite/paid-calls": { "usage": { "amount": "2", "unit": "ai.inite/credit" } } } }
+```
+
+Whole credits, as a string. That is what is charged. What your server says can lower a charge
+and never raise it: a result with no usage, a malformed one, or one above the price is charged
+the price. With reserving on, the price is held and the unused part goes back when your server
+answers. `tools/list` then states `"basis": "max"` for a client that speaks paid-calls, and its
+statement carries what was charged. Not combined with `featureCode`.
+
 ### A call paid directly by x402
 
 With `MCP_X402_CALLS_ENABLED=true` on the billing service, a server that names what a credit
@@ -246,6 +263,13 @@ above costs 0.02 USDC. It needs `per_call` pricing in credits, not a `featureCod
   payment's validity ends, and settled once.
 - The result carries `_meta["x402/payment-response"]` and a statement with `"method": "x402"`,
   the amount in USDC and the transaction.
+
+A server with `usagePriced` is paid with x402's `upto` scheme instead of `exact`
+(`MCP_X402_UPTO_ENABLED`): the payer signs the price as a maximum, through Permit2, naming
+billing's relayer as the one who may settle, and what the call used is settled. A call that used
+nothing sends no transaction. The payer must have approved Permit2 for USDC once; billing does
+not sponsor that approval. Switch it on only after the relayer's Turnkey policy for upto is in
+place (admin, Crypto, x402 shows it).
 
 The money goes to an address set in admin, Crypto, x402 ("Address for MCP tool calls"). It must
 not be a wallet invoices are paid to: the rail matches a transfer into those to an open invoice

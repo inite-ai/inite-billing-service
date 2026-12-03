@@ -1,4 +1,19 @@
-import { getAddress, keccak256, toHex, verifyTypedData, type Hex, type PublicClient } from 'viem';
+import {
+  decodeFunctionData,
+  getAddress,
+  keccak256,
+  parseTransaction,
+  toHex,
+  verifyTypedData,
+  type Hex,
+  type PublicClient,
+} from 'viem';
+import {
+  UPTO_PROXY_ABI,
+  UPTO_PROXY_ADDRESS,
+  UptoPayment,
+  uptoTypedData,
+} from '../src/adapters/crypto/x402/upto';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
 import { McpX402Calls, callFingerprint, canonical, usdcUnit } from '../src/mcp/mcp-x402-calls';
@@ -31,14 +46,24 @@ describe('MCP gateway: a tool call paid by x402', () => {
   const payer = privateKeyToAccount(generatePrivateKey());
   const KEY = 'call_0123456789abcdef';
 
-  const chain = { sent: [] as Hex[], used: new Set<string>(), balance: 10_000_000n };
+  const chain = {
+    sent: [] as Hex[],
+    used: new Set<string>(),
+    balance: 10_000_000n,
+    /** What the payer let Permit2 spend. */
+    allowance: 10_000_000n,
+  };
   let receipt: 'success' | 'reverted' = 'success';
   const client = {
     verifyTypedData: (args: any) => verifyTypedData(args),
     readContract: async ({ functionName, args }: any) =>
       functionName === 'authorizationState'
         ? chain.used.has(`${args[0].toLowerCase()}:${args[1]}`)
-        : chain.balance,
+        : functionName === 'nonceBitmap'
+          ? 0n
+          : functionName === 'allowance'
+            ? chain.allowance
+            : chain.balance,
     estimateGas: async () => 80_000n,
     estimateFeesPerGas: async () => ({ maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1n }),
     getTransactionCount: async () => chain.sent.length,
@@ -115,7 +140,9 @@ describe('MCP gateway: a tool call paid by x402', () => {
     };
   };
 
-  const build = (opts: { row?: any; on?: boolean; callsAddress?: string | null } = {}) => {
+  const build = (
+    opts: { row?: any; on?: boolean; upto?: boolean; callsAddress?: string | null } = {},
+  ) => {
     const x402Payment = payments();
     const prisma: any = {
       mcpServer: { findFirst: jest.fn().mockResolvedValue(opts.row ?? server()) },
@@ -144,9 +171,11 @@ describe('MCP gateway: a tool call paid by x402', () => {
           ? 'true'
           : k === 'MCP_X402_CALLS_ENABLED'
             ? String(opts.on ?? true)
-            : k === 'FRONTEND_URL'
-              ? 'https://billing.test'
-              : undefined,
+            : k === 'MCP_X402_UPTO_ENABLED'
+              ? String(opts.upto ?? false)
+              : k === 'FRONTEND_URL'
+                ? 'https://billing.test'
+                : undefined,
     };
     const calls = new McpX402Calls(prisma, config);
     (calls as any).settlements.relayer = async () => new Relayer(signer as any, client);
@@ -240,6 +269,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
     chain.sent.length = 0;
     chain.used.clear();
     chain.balance = 10_000_000n;
+    chain.allowance = 10_000_000n;
     receipt = 'success';
   });
 
@@ -540,5 +570,215 @@ describe('MCP gateway: a tool call paid by x402', () => {
     expect(callFingerprint({ ...base, arguments: { b: 2, a: 1 } })).toBe(one);
     expect(callFingerprint({ ...base, arguments: { a: 1, b: 3 } })).not.toBe(one);
     expect(callFingerprint({ ...base, tool: 'other', arguments: { a: 1, b: 2 } })).not.toBe(one);
+  });
+  describe('a price that is a ceiling, paid with the upto scheme', () => {
+    const metered = () => server({ usagePriced: true });
+    const signUpto = async (overrides: Partial<UptoPayment> = {}) => {
+      const now = BigInt(Math.floor(Date.now() / 1000));
+      const p: UptoPayment = {
+        network: 'eip155:8453',
+        from: payer.address,
+        token: usdcAddress(),
+        max: 20_000n,
+        spender: UPTO_PROXY_ADDRESS,
+        nonce: BigInt(toHex(crypto.getRandomValues(new Uint8Array(32)))),
+        deadline: now + 110n,
+        to: CALLS,
+        facilitator: RELAYER,
+        validAfter: 0n,
+        signature: '0x',
+        ...overrides,
+      };
+      const signature = await payer.signTypedData(uptoTypedData(p) as any);
+      return {
+        x402Version: 2,
+        accepted: { scheme: 'upto', network: p.network, asset: usdcAddress(), payTo: CALLS },
+        payload: {
+          signature,
+          permit2Authorization: {
+            permitted: { token: p.token, amount: p.max.toString() },
+            from: p.from,
+            spender: p.spender,
+            nonce: toHex(p.nonce),
+            deadline: p.deadline.toString(),
+            witness: {
+              to: p.to,
+              facilitator: p.facilitator,
+              validAfter: p.validAfter.toString(),
+            },
+          },
+        },
+      };
+    };
+    /** The operator's server says what the call used. */
+    const used = (credits: string) =>
+      forward.mockImplementation(async () => ({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 7,
+          result: {
+            content: [{ type: 'text', text: 'sunny' }],
+            _meta: {
+              [PAID_CALLS]: { usage: { amount: credits, unit: CREDIT_UNIT } },
+            },
+          },
+        }),
+      }));
+    const settledFor = () => {
+      const tx = parseTransaction(chain.sent[0] as any);
+      const call = decodeFunctionData({ abi: UPTO_PROXY_ABI, data: tx.data! });
+      return { to: getAddress(tx.to!), amount: call.args[1], recipient: (call.args[3] as any).to };
+    };
+
+    it('names the ceiling, the scheme and who may settle', async () => {
+      const { service } = build({ row: metered(), upto: true });
+      const result = parse(await service.handle('weather', caller, call(), '{}')).result;
+
+      expect(result.structuredContent.accepts[0]).toMatchObject({
+        scheme: 'upto',
+        amount: '20000',
+        payTo: CALLS,
+        extra: { facilitatorAddress: RELAYER },
+      });
+
+      forward.mockResolvedValueOnce({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'forecast' }] } }),
+      });
+      const list = parse(
+        await service.handle(
+          'weather',
+          caller,
+          { jsonrpc: '2.0', id: 2, method: 'tools/list', params: { _meta: declares } },
+          '{}',
+        ),
+      ).result;
+      expect(list.tools[0]._meta[PAID_CALLS]).toMatchObject({
+        price: { amount: '2', unit: CREDIT_UNIT },
+        basis: 'max',
+      });
+    });
+
+    it('settles what the call used, not what was signed', async () => {
+      const { service, rows } = build({ row: metered(), upto: true });
+      used('1');
+      const result = parse(
+        await service.handle('weather', caller, call({ payment: await signUpto() }), '{}'),
+      ).result;
+
+      expect(result.content[0].text).toBe('sunny');
+      expect(settledFor()).toEqual({ to: UPTO_PROXY_ADDRESS, amount: 10_000n, recipient: CALLS });
+      expect(result._meta['x402/payment-response']).toMatchObject({
+        success: true,
+        amount: '10000',
+        payer: payer.address,
+      });
+      expect(result._meta[PAID_CALLS]).toMatchObject({
+        charged: { amount: '10000', unit: usdcUnit() },
+        method: 'x402',
+      });
+      // The operator's note of the use does not reach the caller as if it were the statement.
+      expect(result._meta[PAID_CALLS].usage).toBeUndefined();
+      expect(rows[0]).toMatchObject({ valueRaw: '20000', settledRaw: '10000', status: 'mined' });
+    });
+
+    it('never settles more than the price, whatever the server says was used', async () => {
+      for (const claim of ['3', '999999999', '-1', '1.5', 'lots']) {
+        const { service } = build({ row: metered(), upto: true });
+        chain.sent.length = 0;
+        used(claim);
+        await service.handle('weather', caller, call({ payment: await signUpto() }), '{}');
+        expect(settledFor().amount).toBe(20_000n);
+      }
+    });
+
+    it('sends nothing to the chain for a call that used nothing', async () => {
+      const { service, rows } = build({ row: metered(), upto: true });
+      used('0');
+      const result = parse(
+        await service.handle('weather', caller, call({ payment: await signUpto() }), '{}'),
+      ).result;
+
+      expect(chain.sent).toHaveLength(0);
+      expect(result._meta[PAID_CALLS].charged).toEqual({ amount: '0', unit: usdcUnit() });
+      expect(result._meta['x402/payment-response']).toMatchObject({
+        success: true,
+        transaction: '',
+        amount: '0',
+      });
+      expect(rows[0]).toMatchObject({ status: 'zero', settledRaw: '0' });
+    });
+
+    it('does not call the server for an authorization that does not cover the terms', async () => {
+      const { service } = build({ row: metered(), upto: true });
+      const wrong = [
+        await signUpto({ max: 19_999n }),
+        // More than the terms say a call can cost is refused too.
+        await signUpto({ max: 50_000n }),
+        await signUpto({ to: WALLET }),
+        await signUpto({ facilitator: WALLET }),
+        await signUpto({ spender: WALLET }),
+        await signUpto({ deadline: BigInt(Math.floor(Date.now() / 1000)) + 5n }),
+        // An exact payment, where the price is a ceiling.
+        await sign(),
+      ];
+      for (const payment of wrong) {
+        const result = parse(
+          await service.handle('weather', caller, call({ payment }), '{}'),
+        ).result;
+        expect(result.isError).toBe(true);
+        expect(result.structuredContent.error).not.toBe('Payment required');
+      }
+      const forged = await signUpto();
+      forged.payload.signature = (await signUpto()).payload.signature;
+      expect(
+        parse(await service.handle('weather', caller, call({ payment: forged }), '{}')).result
+          .structuredContent.error,
+      ).toMatch(/signature/);
+
+      chain.allowance = 19_999n;
+      expect(
+        parse(await service.handle('weather', caller, call({ payment: await signUpto() }), '{}'))
+          .result.structuredContent.error,
+      ).toMatch(/Permit2/);
+
+      expect(forward).not.toHaveBeenCalled();
+      expect(chain.sent).toHaveLength(0);
+    });
+
+    it('settles a repeat once, and reports what the first call used', async () => {
+      const { service } = build({ row: metered(), upto: true });
+      used('1');
+      const payment = await signUpto();
+      await service.handle('weather', caller, call({ payment }), '{}');
+      used('2');
+
+      const repeat = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+
+      expect(chain.sent).toHaveLength(1);
+      expect(repeat._meta[PAID_CALLS]).toMatchObject({
+        replayed: true,
+        charged: { amount: '10000', unit: usdcUnit() },
+      });
+    });
+
+    it('is not offered until the upto switch is on, and an exact server stays exact', async () => {
+      const off = build({ row: metered() });
+      const refused = parse(
+        await off.service.handle('weather', caller, call({ payment: await signUpto() }), '{}'),
+      );
+      expect(refused.error.data.reason).toBe('unsupported_method');
+      expect(refused.error.data.basis).toBe('max');
+
+      const exact = build({ upto: true });
+      const result = parse(
+        await exact.service.handle('weather', caller, call({ payment: await signUpto() }), '{}'),
+      ).result;
+      expect(result.structuredContent.accepts[0].scheme).toBe('exact');
+      expect(forward).not.toHaveBeenCalled();
+    });
   });
 });

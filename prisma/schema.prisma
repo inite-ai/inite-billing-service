@@ -420,6 +420,9 @@ model McpServer {
   /// USDC's smallest unit. Null: this server is not paid by x402. Not used
   /// with featureCode, whose quotas a direct payment would walk around.
   x402CreditPrice     String? @map("x402_credit_price") @db.VarChar(20)
+  /// The prices are ceilings: the operator's server says in its result what a
+  /// call used, and that is charged, never more than the price.
+  usagePriced         Boolean @default(false) @map("usage_priced")
 
   metadata  Json?    @default("{}")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -1139,9 +1142,13 @@ model X402Payment {
   payer        String   @db.VarChar(64)
   /// EIP-3009 nonce, lower-case hex.
   nonce        String   @db.VarChar(66)
+  /// What the authorization allows to move: the amount, or for `upto` the maximum.
   valueRaw     String   @map("value_raw") @db.VarChar(78)
+  /// What was settled, once it was. Less than valueRaw only for `upto`; null
+  /// on rows from before the column and on claims not yet sent.
+  settledRaw   String?  @map("settled_raw") @db.VarChar(78)
   validBefore  DateTime @map("valid_before") @db.Timestamptz(6)
-  /// claimed | submitted | mined | reverted | failed
+  /// claimed | submitted | mined | reverted | failed | zero (an `upto` call that used nothing)
   status       String   @default("claimed") @db.VarChar(20)
   txHash       String?  @map("tx_hash") @db.VarChar(66)
   /// Fees paid, or the most they could be until the receipt is in.
