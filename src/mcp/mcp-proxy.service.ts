@@ -5,6 +5,7 @@ import { PrismaService } from '../common/services/prisma.service';
 import { CreditsService } from '../credits/credits.service';
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { CheckoutService } from '../checkout/checkout.service';
+import { X402Service } from '../checkout/x402.service';
 import { assertPublicUrl } from '../workers/ssrf-guard';
 import { postToPinnedAddress } from '../workers/pinned-post';
 import { McpCaller } from './mcp-tools.service';
@@ -41,6 +42,7 @@ export class McpProxyService {
     private readonly entitlements: EntitlementsService,
     private readonly checkout: CheckoutService,
     @Optional() private readonly config?: ConfigService,
+    @Optional() private readonly x402?: X402Service,
   ) {}
 
   /**
@@ -355,7 +357,7 @@ export class McpProxyService {
             paid.refusal(id, 'insufficient_funds', {
               cost,
               balance: taken.balance,
-              topUpUrl: await this.checkoutUrl(server, caller),
+              ...(await this.topUp(server, caller)),
             }),
             taken.reason,
           );
@@ -368,7 +370,7 @@ export class McpProxyService {
             paid.refusal(id, 'insufficient_funds', {
               cost,
               balance: balance.balance,
-              topUpUrl: await this.checkoutUrl(server, caller),
+              ...(await this.topUp(server, caller)),
             }),
             `insufficient credits (${balance.balance} < ${cost})`,
           );
@@ -525,8 +527,39 @@ export class McpProxyService {
     };
   }
 
+  /**
+   * Where to top up, for a host: the checkout page for a person, and the same
+   * session's x402 address for a wallet, when the x402 rail is live. The
+   * payment buys credits through the checkout like any other; the call is
+   * then made again and paid from the balance.
+   */
+  private async topUp(
+    server: any,
+    caller: McpCaller,
+  ): Promise<{ topUpUrl: string | null; x402Url?: string }> {
+    const session = await this.openCheckout(server, caller);
+    const topUpUrl = session?.checkoutUrl ?? null;
+    if (!session || !topUpUrl || !this.x402) return { topUpUrl };
+    const sessionId = session.sessionId;
+    // The link token is the secret that opens the session; it travels in the
+    // page URL's fragment and in the x402 URL's query.
+    const token = /#t=([^&]+)/.exec(topUpUrl)?.[1];
+    if (!sessionId || !token) return { topUpUrl };
+    const live = await this.x402.available().catch(() => false);
+    return live
+      ? { topUpUrl, x402Url: this.x402.urlFor(sessionId, decodeURIComponent(token)) }
+      : { topUpUrl };
+  }
+
   /** Somewhere to pay, when the operator named what to sell. */
   private async checkoutUrl(server: any, caller: McpCaller): Promise<string | null> {
+    return (await this.openCheckout(server, caller))?.checkoutUrl ?? null;
+  }
+
+  private async openCheckout(
+    server: any,
+    caller: McpCaller,
+  ): Promise<{ sessionId?: string; checkoutUrl: string } | null> {
     if (!server.priceCode) return null;
     try {
       const session = await this.checkout.createSession(
@@ -536,7 +569,7 @@ export class McpProxyService {
         undefined,
         server.serviceId,
       );
-      return session.checkoutUrl;
+      return session?.checkoutUrl ? session : null;
     } catch (error: any) {
       // A catalogue misconfiguration must not turn a clean "you need to pay"
       // into a 500 the agent cannot interpret.

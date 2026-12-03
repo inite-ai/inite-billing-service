@@ -213,6 +213,10 @@ The gateway keeps no session, so the declaration has to be on each request (prot
 made under the caller's key: a second call under a key whose first call is still running is
 refused, and a JSON-RPC error from your server gives the hold back.
 
+When the x402 rail is live, an `insufficient_funds` refusal also carries `x402Url` beside
+`topUpUrl`: the same top-up, payable in USDC on Base by a wallet with no person present. The
+payment buys credits through the checkout; the call is then made again and paid from the balance.
+
 ## Limits
 
 - Stateless: every request is a `POST`; `GET` and `DELETE` get `405`.

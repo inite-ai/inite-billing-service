@@ -335,6 +335,54 @@ describe('MCP gateway: reserve before the call, a price per tool', () => {
     });
   });
 
+  describe('topping up without a person', () => {
+    const withX402 = (live: boolean) => {
+      const prisma: any = {
+        mcpServer: { findFirst: jest.fn().mockResolvedValue(server({ priceCode: 'credits-100' })) },
+        mcpCall: { create: jest.fn().mockResolvedValue({ id: 'call-1' }) },
+      };
+      const x402 = {
+        available: jest.fn().mockResolvedValue(live),
+        urlFor: (id: string, t: string) => `https://billing/v1/x402/sessions/${id}?t=${t}`,
+      };
+      return new McpProxyService(
+        prisma,
+        wallet(0) as any,
+        { getUserEntitlementsByUserId: jest.fn().mockResolvedValue([]) } as any,
+        {
+          createSession: jest
+            .fn()
+            .mockResolvedValue({ sessionId: 'o1', checkoutUrl: 'https://app/checkout/o1#t=tok' }),
+        } as any,
+        { get: (k: string) => (k === 'MCP_PAID_CALLS_ENABLED' ? 'true' : 'false') } as any,
+        x402 as any,
+      );
+    };
+    const refused = async (service: McpProxyService) =>
+      JSON.parse(
+        (await service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}'))
+          .body,
+      ).error.data;
+
+    it('names the x402 address of the top-up when the rail is live', async () => {
+      const data = await refused(withX402(true));
+
+      expect(data.reason).toBe('insufficient_funds');
+      expect(data.accepts[0]).toMatchObject({
+        method: 'prepaid',
+        topUpUrl: 'https://app/checkout/o1#t=tok',
+        x402Url: 'https://billing/v1/x402/sessions/o1?t=tok',
+      });
+    });
+
+    it('names only the page when it is not', async () => {
+      const data = await refused(withX402(false));
+
+      expect(data.accepts[0].topUpUrl).toBeDefined();
+      expect(data.accepts[0].x402Url).toBeUndefined();
+    });
+  });
+
   describe('setting prices', () => {
     const servers = () => {
       const prisma: any = {
