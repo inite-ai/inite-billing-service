@@ -220,22 +220,39 @@ price.
   that does not say it will is refused: `permit2_not_approved`.
 - **Limits.** `maxAmount`, the per-payment limit and the day and month are
   checked against the maximum, and the whole maximum counts against the day
-  and month, whatever the seller settles.
+  and month, whatever the seller settles. The answer to `pay` says
+  `basis: "max"` and, when the seller reports it, `settled`: what it took.
+- **One key, one payment of each kind.** Under an `idempotencyKey` the nonce
+  is the request's own digest, and the scheme is part of it. An exact payment
+  and one priced as a maximum spend nonces in different contracts, so the
+  same request paid both ways is two payments, each recorded and counted
+  against the limits.
 - **An agent in a person's wallet** signs with a key whose Turnkey policy
   the person approved. A policy from an approval made while the switch was
   off allows exact payments only; the agent is told `upto_not_approved` and
-  the person approves it again. The policy made with the switch on allows,
-  beside an exact payment: a Permit2 transfer of USDC under the same
-  per-payment cap, through x402's proxy only, to the listed payees when
-  there are any; and leave for Permit2, and nobody else, of at most that cap.
+  the person approves it again. With the switch on an approval makes three
+  policies, one for each thing the key signs: the exact payment; a Permit2
+  transfer of USDC under the same per-payment cap, through x402's proxy
+  only, to the listed payees when there are any; and leave for Permit2, and
+  nobody else, of at most that cap. Three and not one with an "or": Turnkey
+  evaluates every clause of a policy, and one that reads a field the message
+  at hand does not have is an error that voids the whole policy.
+- **Approving again** first removes the policies of the earlier approval
+  (one more passkey stamp, step `retire`), then makes the new ones. Policies
+  only allow, and Turnkey allows what any one of them allows: an approval
+  with a lower limit that left the old policy in place would lower nothing
+  there.
 - **An agent with its own wallet and key** gets `scheme: "upto"` in what
   `pay` prepares, and a second request, `permitRequest`, when the leave is
   needed. It stamps both and sends `stamp` and `permitStamp` to confirm. With
   an INITE-kept key `pay` does all of it in one call.
 
-The new policy text has not been run against Turnkey. If Turnkey refuses it,
-approving an agent fails at the policy step while the switch is on, and
-nothing else changes: switch it off.
+The policies for `upto` are written from Turnkey's policy language
+reference and have not been run against Turnkey. If Turnkey refuses one,
+approving an agent fails at the policy step while the switch is on; if it
+accepts them and one does not match, that kind of payment fails with
+`signing_failed` and the others are unaffected. Try an approval and one
+payment of each kind on a test wallet before switching it on for everyone.
 
 ## Setup
 

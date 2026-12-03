@@ -20,6 +20,8 @@ export interface AgentLimits {
    * an agent approved earlier has a policy that does not.
    */
   upto?: boolean;
+  /** Billing's own: the Turnkey policies made at this approval, removed at the next. */
+  policyIds?: string[];
 }
 
 export const DEFAULT_AGENT_LIMITS: AgentLimits = { perPayment: '10', daily: '20', monthly: '50' };
@@ -112,8 +114,6 @@ export function agentPolicy(input: {
   perPayment: string;
   name: string;
   payees?: string[];
-  /** Also allow a payment priced as a maximum: see `uptoClauses`. */
-  upto?: boolean;
 }) {
   const payees = (input.payees ?? []).map(
     (p) => `eth.eip_712.message['to'] == '${p.toLowerCase()}'`,
@@ -131,18 +131,50 @@ export function agentPolicy(input: {
     // With a list of payees the key itself cannot sign a transfer to anyone else.
     ...(payees.length ? [`(${payees.join(' || ')})`] : []),
   ];
-  const kinds = input.upto
-    ? [exact, ...uptoClauses({ perPayment: input.perPayment, payees: input.payees })]
-    : null;
   return {
     policyName: `INITE agent: ${input.name}`.slice(0, 100),
     effect: 'EFFECT_ALLOW',
     consensus: `approvers.any(user, user.id == '${input.turnkeyUserId}')`,
-    condition: kinds
-      ? [...signing, `(${kinds.map((k) => `(${k.join(' && ')})`).join(' || ')})`].join(' && ')
-      : [...signing, ...exact].join(' && '),
-    notes: 'Made by INITE billing when the wallet owner approved this agent with their passkey.',
+    condition: [...signing, ...exact].join(' && '),
+    notes: POLICY_NOTES,
   };
+}
+
+const POLICY_NOTES =
+  'Made by INITE billing when the wallet owner approved this agent with their passkey.';
+
+/**
+ * Every policy an agent's user gets: the exact payment, and with `upto` one
+ * more for each other thing the key signs, the Permit2 transfer and the
+ * leave for Permit2.
+ *
+ * One policy for each kind of signature, never one with an "or" between
+ * them. Turnkey evaluates every clause of a condition, and a clause that
+ * reads a field the message does not have is an error that voids the whole
+ * policy: a condition "exact or Permit2" would read `permitted` in an exact
+ * payment, fail, and allow nothing at all. Separate policies fail apart: the
+ * one written for the message at hand is the one that allows it.
+ */
+export function agentPolicies(input: {
+  turnkeyUserId: string;
+  perPayment: string;
+  name: string;
+  payees?: string[];
+  upto?: boolean;
+}) {
+  const exact = agentPolicy(input);
+  if (!input.upto) return [exact];
+  const signing = [
+    "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2'",
+    "activity.params.encoding == 'PAYLOAD_ENCODING_EIP712'",
+  ];
+  const [permit2, permit] = uptoClauses({ perPayment: input.perPayment, payees: input.payees });
+  const more = (label: string, clauses: string[]) => ({
+    ...exact,
+    policyName: `INITE agent (${label}): ${input.name}`.slice(0, 100),
+    condition: [...signing, ...clauses].join(' && '),
+  });
+  return [exact, more('upto', permit2), more('Permit2 approval', permit)];
 }
 
 /** An address as a typed EIP-712 value, in either spelling Turnkey may hold it in. */

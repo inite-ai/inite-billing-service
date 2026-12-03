@@ -132,6 +132,15 @@ describe('INITE wallet agents E2E', () => {
           return done({ createUsersResult: { userIds: ['agent-user-1'] } });
         if (url.pathname.endsWith('/create_policy'))
           return done({ createPolicyResult: { policyId: 'policy-1' } });
+        if (url.pathname.endsWith('/create_policies')) {
+          return done({
+            createPoliciesResult: {
+              policyIds: body.parameters.policies.map((_: unknown, i: number) => `policy-${i + 2}`),
+            },
+          });
+        }
+        if (url.pathname.endsWith('/delete_policies'))
+          return done({ deletePoliciesResult: { policyIds: body.parameters.policyIds } });
         if (url.pathname.endsWith('/sign_raw_payload')) {
           // The agent's key stamps (X-Stamp), within the person's sub-organization.
           if (!headers['x-stamp'] || body.organizationId !== 'sub-1')
@@ -428,6 +437,76 @@ describe('INITE wallet agents E2E', () => {
     );
   });
 
+  it('takes the earlier policy away before an agent is approved again', async () => {
+    // Policies only allow, and Turnkey allows what any one allows: a second
+    // approval with a lower limit that left the first policy in place would
+    // lower nothing at Turnkey.
+    const [agent] = (
+      await asPerson(request(app.getHttpServer()).get('/v1/wallet/agents')).expect(200)
+    ).body;
+    const before = state.turnkey.length;
+    const confirm = async () =>
+      (
+        await asPerson(
+          request(app.getHttpServer()).post(`/v1/wallet/agents/${agent.id}/approve/confirm`),
+        )
+          .send({ stamp: passkeyStamp })
+          .expect(201)
+      ).body;
+
+    process.env.WALLET_UPTO_ENABLED = 'true';
+    try {
+      const retire = (
+        await asPerson(request(app.getHttpServer()).post(`/v1/wallet/agents/${agent.id}/approve`))
+          .send({ perPayment: '1', daily: '3', monthly: '50', payees: [SHOP] })
+          .expect(201)
+      ).body;
+      expect(retire.step).toBe('retire');
+      expect(JSON.parse(retire.request)).toMatchObject({
+        type: 'ACTIVITY_TYPE_DELETE_POLICIES',
+        parameters: { policyIds: ['policy-1'] },
+      });
+
+      const make = await confirm();
+      expect(make.step).toBe('policy');
+      const made = JSON.parse(make.request);
+      // With `upto` on: one policy for each kind of signature, all under the new cap.
+      expect(made.type).toBe('ACTIVITY_TYPE_CREATE_POLICIES');
+      expect(made.parameters.policies).toHaveLength(3);
+      for (const policy of made.parameters.policies) {
+        expect(policy.condition).toContain('<= 1000000');
+        expect(policy.condition).not.toContain('<= 2000000');
+      }
+
+      const done = await confirm();
+      expect(done.step).toBe('done');
+      expect(done.agent).toMatchObject({
+        status: 'active',
+        limits: { perPayment: '1', daily: '3', monthly: '50', upto: true },
+      });
+      // Billing's own bookkeeping is not shown.
+      expect(done.agent.limits.policyIds).toBeUndefined();
+      expect(state.turnkey.slice(before).map((t) => t.path)).toEqual([
+        '/public/v1/submit/delete_policies',
+        '/public/v1/submit/create_policies',
+      ]);
+
+      // The next approval removes all three.
+      const again = (
+        await asPerson(request(app.getHttpServer()).post(`/v1/wallet/agents/${agent.id}/approve`))
+          .send({ perPayment: '1', daily: '3', monthly: '50', payees: [SHOP] })
+          .expect(201)
+      ).body;
+      expect(JSON.parse(again.request).parameters.policyIds).toEqual([
+        'policy-2',
+        'policy-3',
+        'policy-4',
+      ]);
+    } finally {
+      delete process.env.WALLET_UPTO_ENABLED;
+    }
+  });
+
   it('stops at once when the person disconnects the agent', async () => {
     state.agentLive = false;
     await new Promise((r) => setTimeout(r, 0));
@@ -455,9 +534,31 @@ describe('INITE wallet agents E2E', () => {
       '::1',
       'fd00::1',
       '::ffff:10.0.0.1',
+      // As a URL parser writes ::ffff:127.0.0.1, and the other ways an IPv6
+      // address carries an IPv4 one.
+      '::ffff:7f00:1',
+      '::ffff:a9fe:a9fe',
+      '::7f00:1',
+      '::',
+      '64:ff9b::7f00:1',
+      '64:ff9b::10.0.0.1',
+      '2002:7f00:1::1',
+      '2002:c0a8:101::',
+      'fe80::1',
+      'fec0::1',
+      'ff02::1',
+      'not-an-address',
     ]) {
       expect(isPublicAddress(ip)).toBe(false);
     }
-    for (const ip of ['93.184.216.34', '2606:4700::1111']) expect(isPublicAddress(ip)).toBe(true);
+    for (const ip of [
+      '93.184.216.34',
+      '2606:4700::1111',
+      '::ffff:5db8:d822',
+      '64:ff9b::5db8:d822',
+      '2002:5db8:d822::1',
+    ]) {
+      expect(isPublicAddress(ip)).toBe(true);
+    }
   });
 });

@@ -15,7 +15,7 @@ import { walletUptoEnabled } from './upto-pay';
 import {
   AgentLimits,
   CHECKOUT_MAX_PAYMENT,
-  agentPolicy,
+  agentPolicies,
   checkLimits,
   checkoutPolicy,
 } from './agent-limits';
@@ -24,6 +24,23 @@ import { primaryIssuer } from '../auth/token-contract';
 
 const CREATE_USERS_PATH = '/public/v1/submit/create_users';
 const CREATE_POLICY_PATH = '/public/v1/submit/create_policy';
+const CREATE_POLICIES_PATH = '/public/v1/submit/create_policies';
+const DELETE_POLICIES_PATH = '/public/v1/submit/delete_policies';
+
+/** Where a prepared Turnkey request goes, by what it asks for. */
+const PATHS: Record<string, string> = {
+  ACTIVITY_TYPE_CREATE_USERS_V4: CREATE_USERS_PATH,
+  ACTIVITY_TYPE_CREATE_POLICY_V3: CREATE_POLICY_PATH,
+  ACTIVITY_TYPE_CREATE_POLICIES: CREATE_POLICIES_PATH,
+  ACTIVITY_TYPE_DELETE_POLICIES: DELETE_POLICIES_PATH,
+};
+
+/** The Turnkey policies an agent's user holds from its last approval. */
+function policiesOf(agent: WalletAgent): string[] {
+  const kept = (agent.limits as { policyIds?: unknown } | null)?.policyIds;
+  const ids = Array.isArray(kept) ? kept.filter((id): id is string => typeof id === 'string') : [];
+  return [...new Set([...(agent.policyId ? [agent.policyId] : []), ...ids])];
+}
 /** The record of a wallet's "INITE checkout" user among its agents. */
 export const CHECKOUT_AGENT_DID = 'inite:checkout';
 /** How long an agent's DID document is trusted before it is fetched again. */
@@ -119,7 +136,11 @@ export class WalletAgentsService {
   /**
    * Start or continue approving an agent with these limits. Returns the next
    * Turnkey request for the wallet passkey to stamp: making the agent's user,
-   * then its policy.
+   * removing the policies of an earlier approval, then making its policies.
+   *
+   * The earlier policies go first. Policies only allow, and Turnkey allows
+   * what any one of them allows: an approval with a lower limit or fewer
+   * payees that left the old policy in place would lower nothing there.
    */
   async prepareApproval(ownerDid: string, agentId: string, input: Partial<AgentLimits>) {
     const { wallet, agent } = await this.mine(ownerDid, agentId);
@@ -136,11 +157,14 @@ export class WalletAgentsService {
 
     // The agent's key is made once, before its Turnkey user exists.
     const key = agent.apiPublicKey && agent.apiPrivateKey ? null : newTurnkeyApiKey();
-    const step = agent.turnkeyUserId ? 'policy' : 'user';
+    const old = policiesOf(agent);
+    const step = !agent.turnkeyUserId ? 'user' : old.length ? 'retire' : 'policy';
     const request =
       step === 'user'
         ? this.createUserRequest(wallet, agent, key?.publicKey ?? agent.apiPublicKey!)
-        : await this.createPolicyRequest(wallet, agent, agent.turnkeyUserId!, limits);
+        : step === 'retire'
+          ? this.deletePoliciesRequest(wallet, old)
+          : await this.createPolicyRequest(wallet, agent, agent.turnkeyUserId!, limits);
     await this.prisma.walletAgent.update({
       where: { id: agent.id },
       data: {
@@ -166,8 +190,9 @@ export class WalletAgentsService {
     const limits = agent.pendingLimits as unknown as AgentLimits;
     let result: Record<string, any>;
     try {
+      const type = JSON.parse(agent.pendingRequest).type as string;
       result = await this.turnkey.submitStamped(
-        agent.pendingStep === 'user' ? CREATE_USERS_PATH : CREATE_POLICY_PATH,
+        PATHS[type] ?? CREATE_POLICY_PATH,
         agent.pendingRequest,
         stamp,
       );
@@ -190,13 +215,34 @@ export class WalletAgentsService {
       return { step: 'policy', request, credentialId: wallet.credentialId };
     }
 
-    const policyId = findResult(result, 'policyId');
+    if (agent.pendingStep === 'retire') {
+      // The old policies are gone, and so is what they allowed: until the new
+      // ones are made the key signs nothing, which the record now says.
+      const request = await this.createPolicyRequest(wallet, agent, agent.turnkeyUserId!, limits);
+      const { policyIds: _gone, ...kept } = (agent.limits ?? {}) as Record<string, unknown>;
+      await this.prisma.walletAgent.update({
+        where: { id: agent.id },
+        data: {
+          policyId: null,
+          limits: kept as Prisma.InputJsonValue,
+          pendingStep: 'policy',
+          pendingRequest: request,
+        },
+      });
+      return { step: 'policy', request, credentialId: wallet.credentialId };
+    }
+
+    const one = findResult(result, 'policyId');
+    const many = findResult(result, 'policyIds');
+    const policyIds = (Array.isArray(many) ? many : [one]).filter(
+      (id): id is string => typeof id === 'string',
+    );
     const done = await this.prisma.walletAgent.update({
       where: { id: agent.id },
       data: {
         status: 'active',
-        limits: limits as unknown as Prisma.InputJsonValue,
-        policyId: typeof policyId === 'string' ? policyId : agent.policyId,
+        limits: { ...limits, policyIds } as unknown as Prisma.InputJsonValue,
+        policyId: policyIds[0] ?? null,
         approvedAt: new Date(),
         pendingStep: null,
         pendingRequest: null,
@@ -226,7 +272,7 @@ export class WalletAgentsService {
       name: agent.name,
       status: agent.status,
       requested: agent.requested as unknown as AgentLimits,
-      limits: (agent.limits as unknown as AgentLimits | null) ?? null,
+      limits: shown(agent.limits as unknown as AgentLimits | null),
       spent: { today: formatUnits(today, 6), month: formatUnits(thisMonth, 6) },
       approvedAt: agent.approvedAt,
       revokedAt: agent.revokedAt,
@@ -350,13 +396,13 @@ export class WalletAgentsService {
     turnkeyUserId: string,
     limits: AgentLimits,
   ): Promise<string> {
-    let parameters;
+    let policies;
     if (agent.kind === 'checkout') {
       const receiver = (await loadCryptoSettings(this.prisma))?.wallets.BASE;
       if (!receiver) throw new ConflictException('INITE checkout is not taking USDC on Base now');
-      parameters = checkoutPolicy({ turnkeyUserId, receiver });
+      policies = [checkoutPolicy({ turnkeyUserId, receiver })];
     } else {
-      parameters = agentPolicy({
+      policies = agentPolicies({
         turnkeyUserId,
         perPayment: limits.perPayment,
         name: agent.name ?? agent.clientId,
@@ -364,11 +410,20 @@ export class WalletAgentsService {
         upto: limits.upto === true,
       });
     }
+    const base = { timestampMs: String(Date.now()), organizationId: wallet.subOrganizationId };
+    return JSON.stringify(
+      policies.length === 1
+        ? { type: 'ACTIVITY_TYPE_CREATE_POLICY_V3', ...base, parameters: policies[0] }
+        : { type: 'ACTIVITY_TYPE_CREATE_POLICIES', ...base, parameters: { policies } },
+    );
+  }
+
+  private deletePoliciesRequest(wallet: Wallet, policyIds: string[]): string {
     return JSON.stringify({
-      type: 'ACTIVITY_TYPE_CREATE_POLICY_V3',
+      type: 'ACTIVITY_TYPE_DELETE_POLICIES',
       timestampMs: String(Date.now()),
       organizationId: wallet.subOrganizationId,
-      parameters,
+      parameters: { policyIds },
     });
   }
 
@@ -387,6 +442,13 @@ export class WalletAgentsService {
       update: {},
     });
   }
+}
+
+/** Limits as the person and the agent see them: without billing's own bookkeeping. */
+function shown(limits: AgentLimits | null): AgentLimits | null {
+  if (!limits) return null;
+  const { policyIds: _ids, ...rest } = limits;
+  return rest;
 }
 
 /** A field from whichever versioned result Turnkey filled in. */
