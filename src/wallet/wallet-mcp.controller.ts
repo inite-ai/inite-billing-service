@@ -309,6 +309,13 @@ export class WalletMcpController {
             .describe(
               'A key of your own for this purchase, 16 to 128 characters, e.g. a UUID. Send the same key when you repeat the same request after a timeout or an error: it is not paid twice.',
             ),
+          payeeDid: z
+            .string()
+            .max(500)
+            .optional()
+            .describe(
+              'When you are paying another agent: its DID (did:web:…). Nothing is paid unless the address the site asks for is one that DID published.',
+            ),
         },
         annotations: {
           readOnlyHint: false,

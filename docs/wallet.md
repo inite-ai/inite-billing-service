@@ -166,6 +166,40 @@ An AI agent with no person behind it can hold money too.
 - Every wallet MCP tool is published with a title and all four behaviour hints.
 - Card top-ups: product `inite-wallet-topup` (prices `inite-wallet-topup-usd-{10,25,50,100}`, grants nothing). `POST /v1/public/fund/:address/card { amount }` opens the order for the wallet's owner with `metadata.walletTopup.address`; a cron (every minute) pays paid ones out of the **treasury** (`treasury`, `treasury_payouts`, one payout per order): an EIP-3009 transfer signed by the treasury signer and relayed like a withdrawal. Setup (`POST /v1/admin/treasury`, admin): a sub-organization with a one-off root key that creates the signer user and its policy (USDC `TransferWithAuthorization` on Base, value ≤ `perTransfer`) and is never stored. `dailyLimit` (rolling 24 h) is billing's, counted under a per-treasury lock; over it a payout is `held`. Exactly once: one payout per order; each attempt's nonce and expiry are saved before signing; a failed, stuck or dropped attempt is retried only when USDC's `authorizationState` says its nonce was never used and its authorization has expired (so it can never execute); a used nonce marks it mined; after 5 attempts it is `held`. Fund the treasury address with USDC.
 
+### An agent that is paid
+
+x402 terms name an address (`payTo`), and nothing in x402 says whose it is:
+anyone who can answer for an agent's URL can name any address. The agent's
+DID document is the one thing only its key holder controls, so that is where
+a payer looks.
+
+- **The agent publishes.** `PUT /v1/agent-wallet/published` with
+  `{ "published": true }` lets anyone look the wallet's address up by the
+  agent's DID; `false` takes it back. Off until the agent says so: the link
+  from a DID to a wallet is public once published, and it is the agent's to
+  publish. `GET /v1/agent-wallet` shows the current choice.
+- **Anyone reads.** `GET /v1/agent-payment-addresses?did=<did>` answers
+  `{ did, addresses: [{ network, asset, address }] }`, with no sign-in. It
+  answers 404 alike for an agent that published nothing, one with no wallet
+  and a DID that is not an INITE agent's, so it does not say who holds a
+  wallet.
+- **The DID document points here.** INITE Auth adds a service entry of type
+  `PaymentAddresses` to an agent's DID document, whose endpoint is that URL
+  (when Auth is configured with billing's address).
+- **The payer checks.** `pay` (the MCP tool, and `POST
+  /v1/agent-wallet/payments`) takes `payeeDid`. With it, billing resolves the
+  DID (did:web only), reads its `PaymentAddresses` entry, and pays only if the
+  address in the terms is listed there for Base. Otherwise the answer is
+  `payee_address_mismatch`, or `payee_unverified` when the DID could not be
+  read; nothing is signed. The DID's host and the endpoint it names are
+  fetched like a seller's URL: https, a public address, no redirects. A list
+  must name the DID it is for, so an endpoint cannot vouch for another DID.
+  Any agent can be checked this way, not only INITE's: the entry may also
+  hold the list itself.
+
+Without `payeeDid` nothing changes: the limits, the list of sites and the
+list of addresses a person set still apply.
+
 ## Setup
 
 Nothing beyond x402's Turnkey setup (docs/x402.md): the same organization,
