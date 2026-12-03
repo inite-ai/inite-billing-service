@@ -58,6 +58,7 @@ curl -X POST https://billing.inite.ai/v1/mcp/servers \
 | `upstreamHeaders` | Sent to your server with every call, for your own auth. **Written, never returned** — reads show only the header names. On update, headers are merged; send `null` for a key to remove it. |
 | `pricingMode` | `per_call` (default), `entitlement` or `free`. |
 | `creditsPerCall` | Flat price for `per_call`. |
+| `toolPrices` | Price of a named tool, where it differs. |
 | `featureCode` | Charge through a [metered feature](/docs/metering-credits) instead: one call is one unit, and the feature's rate, quotas and soft caps apply. |
 | `requiredEntitlement` | For `entitlement` pricing: the key a caller must hold. |
 | `priceCode` | What to sell a caller who can't pay. The refusal carries a checkout link for it. |
@@ -97,6 +98,29 @@ Between the check and the charge, a burst of concurrent calls can each pass and 
 credits left. Those were already answered; they're logged as `unpaid` rather than failed after
 the fact. That direction is chosen: the customer got what they asked for, and you lost a few
 credits — better than collecting for work that never happened.
+
+### Reserving before the call
+
+With `MCP_RESERVE_BEFORE_CALL=true` on the billing service the order is hold, call, settle:
+
+- The credits are **held** before your server is called, behind the balance's lock. Of twenty
+  calls sent at once by a caller who can pay for two, two reach your server.
+- If your server fails or does not answer, the hold is **given back** in full.
+- If it answers, the hold becomes the charge.
+- A hold whose call never finished (the process died) is given back after two minutes.
+
+A hold counts toward a metered feature's quotas while it is open.
+
+### A price per tool
+
+`toolPrices` names what a call of each tool costs; a tool not named costs `creditsPerCall`.
+
+```json
+{ "creditsPerCall": 1, "toolPrices": { "report": 20, "ping": 0 } }
+```
+
+Whole, non-negative credits. Not combined with `featureCode`, whose rate is the feature's. Send
+`"toolPrices": null` in an update to remove them.
 
 ## A refusal the agent can act on
 
@@ -185,8 +209,9 @@ and authorises each call in the request's `_meta`:
 - A `200` from your server that carries a JSON-RPC error is not charged.
 
 The gateway keeps no session, so the declaration has to be on each request (protocol
-`2026-07-28`). The order is unchanged: the balance is checked, your server is called, then the
-charge is made, so concurrent calls can still leave one `unpaid`.
+`2026-07-28`). Each tool in `tools/list` carries its own price. With reserving on, the hold is
+made under the caller's key: a second call under a key whose first call is still running is
+refused, and a JSON-RPC error from your server gives the hold back.
 
 ## Limits
 

@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/services/prisma.service';
 import { assertPublicUrl } from '../workers/ssrf-guard';
 
@@ -10,6 +11,8 @@ export interface RegisterMcpServerInput {
   upstreamHeaders?: Record<string, unknown>;
   pricingMode?: 'free' | 'per_call' | 'entitlement';
   creditsPerCall?: number;
+  /** Credits for a call of a named tool; a tool not named costs creditsPerCall. `null` clears it. */
+  toolPrices?: Record<string, number> | null;
   featureCode?: string;
   requiredEntitlement?: string;
   priceCode?: string;
@@ -19,6 +22,8 @@ export interface RegisterMcpServerInput {
 
 const SLUG = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 const PRICING_MODES = ['free', 'per_call', 'entitlement'] as const;
+/** More tools than any real server lists; the object is read on every call. */
+const MAX_TOOL_PRICES = 500;
 
 /**
  * `upstream_headers` holds the operator's own credentials for their own server
@@ -99,6 +104,7 @@ export class McpServersService {
         upstreamHeaders: (input.upstreamHeaders ?? {}) as any,
         pricingMode: input.pricingMode ?? 'per_call',
         creditsPerCall: input.creditsPerCall,
+        ...(input.toolPrices ? { toolPrices: input.toolPrices } : {}),
         featureCode: input.featureCode,
         requiredEntitlement: input.requiredEntitlement,
         priceCode: input.priceCode,
@@ -135,6 +141,9 @@ export class McpServersService {
         ...(input.upstreamUrl !== undefined ? { upstreamUrl: input.upstreamUrl } : {}),
         ...(input.pricingMode !== undefined ? { pricingMode: input.pricingMode } : {}),
         ...(input.creditsPerCall !== undefined ? { creditsPerCall: input.creditsPerCall } : {}),
+        ...(input.toolPrices !== undefined
+          ? { toolPrices: input.toolPrices === null ? Prisma.DbNull : input.toolPrices }
+          : {}),
         ...(input.featureCode !== undefined ? { featureCode: input.featureCode } : {}),
         ...(input.requiredEntitlement !== undefined
           ? { requiredEntitlement: input.requiredEntitlement }
@@ -275,6 +284,32 @@ export class McpServersService {
       if (typeof credits !== 'number' || credits < 0) {
         throw new BadRequestException(
           'per_call pricing needs creditsPerCall (a non-negative integer) or a featureCode to charge through',
+        );
+      }
+    }
+
+    if (input.toolPrices != null) {
+      const prices = input.toolPrices as unknown;
+      if (typeof prices !== 'object' || Array.isArray(prices)) {
+        throw new BadRequestException('toolPrices is an object of tool name to credits');
+      }
+      const entries = Object.entries(prices as Record<string, unknown>);
+      if (entries.length > MAX_TOOL_PRICES) {
+        throw new BadRequestException(`toolPrices holds at most ${MAX_TOOL_PRICES} tools`);
+      }
+      for (const [tool, price] of entries) {
+        if (!tool || tool.length > 120) {
+          throw new BadRequestException('A tool name in toolPrices is 1 to 120 characters');
+        }
+        // Whole credits only: the ledger has no fractions, and a negative
+        // price would be a payout.
+        if (typeof price !== 'number' || !Number.isInteger(price) || price < 0 || price > 1e9) {
+          throw new BadRequestException(`toolPrices.${tool} must be a non-negative integer`);
+        }
+      }
+      if (input.featureCode && entries.length > 0) {
+        throw new BadRequestException(
+          'toolPrices cannot be combined with featureCode: the feature sets the rate',
         );
       }
     }

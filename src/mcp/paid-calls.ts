@@ -149,15 +149,18 @@ export function advertise(body: string): string {
   });
 }
 
-/** `tools/list`: every tool of a per-call server costs the server's price. */
-export function priceTools(body: string, cost: number): string {
+/** `tools/list`: each tool carries what a call of it costs. */
+export function priceTools(body: string, costOf: (tool: string | null) => number): string {
   return withResult(body, (result) => {
     if (!Array.isArray(result.tools)) return;
     for (const tool of result.tools) {
       const t = record(tool);
       if (!t) continue;
       const meta = record(t._meta) ?? (t._meta = {});
-      meta[PAID_CALLS] = { price: credits(cost), basis: 'fixed' };
+      meta[PAID_CALLS] = {
+        price: credits(costOf(typeof t.name === 'string' ? t.name : null)),
+        basis: 'fixed',
+      };
     }
   });
 }
