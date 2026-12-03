@@ -64,7 +64,7 @@ export function capability(
     : { units: [CREDIT_UNIT], methods: ['prepaid'], keyLifetime };
 }
 
-/** How long a key answers for the call it was charged for, unless configured. */
+/** The least time a charged key is remembered and refused, unless configured. */
 export const KEY_LIFETIME_SECONDS = 24 * 3600;
 
 /** Keys sorted, no whitespace: the same value always gives the same text. */
@@ -80,41 +80,39 @@ function canonical(value: unknown): string {
 }
 
 /**
- * What a call paid from the balance is, in one digest. A key stands for one
- * call: the same key with another tool or other arguments is another call,
- * and must not ride on the first one's charge.
+ * What a call paid from the balance is, in one digest: the server, the method
+ * and everything the caller asked for. `_meta` is left out: it carries the
+ * authorization and the caller's own bookkeeping, not the call.
  */
-export function callDigest(call: { server: string; tool: string | null; arguments: unknown }) {
+export function callDigest(call: { server: string; method: string; params: unknown }) {
+  const { _meta: _left, ...asked } = record(call.params) ?? {};
   return createHash('sha256')
-    .update(canonical({ server: call.server, tool: call.tool, arguments: call.arguments ?? {} }))
+    .update(canonical({ server: call.server, method: call.method, params: asked }))
     .digest('hex');
 }
 
-/** A charge found under a key: what was recorded with it, and when. */
-export type Earlier = { metadata: Record<string, any>; createdAt: Date };
+/** A charge found under a key: what was recorded with it, how much, and when. */
+export type Earlier = { metadata: Record<string, any>; createdAt: Date; amount?: number };
 
 /**
- * May a call repeat under a key that was already charged? Null when it may;
- * otherwise why not. Without this a charged key was a free pass: for any call
- * to the server, for as long as the ledger row lived.
- *
- * A charge made before digests were recorded has none, and is honoured for
- * its lifetime as it was.
+ * A key pays for one call, once. A key that already carries a charge opens
+ * nothing: not another call, and not the same one again, because the gateway
+ * does not keep answers and running the tool a second time for one price is
+ * free use of it. The caller is told what the key was charged, so a client
+ * that lost the first answer knows it was not charged twice.
  */
-export function repeatRefused(
-  earlier: Earlier,
-  digest: string,
-  lifetimeSeconds: number,
-  now = new Date(),
-): string | null {
+export function keyUsed(id: unknown, earlier: Earlier, digest: string, charged?: Amount): string {
   const recorded = earlier.metadata?.callDigest;
-  if (typeof recorded === 'string' && recorded !== digest) {
-    return 'this idempotencyKey was used for another call; a new call needs a new key';
-  }
-  if (now.getTime() - earlier.createdAt.getTime() > lifetimeSeconds * 1000) {
-    return 'this idempotencyKey is too old to repeat; a new call needs a new key';
-  }
-  return null;
+  const same = typeof recorded === 'string' && recorded === digest;
+  const paidFor = charged ?? (earlier.amount !== undefined ? credits(earlier.amount) : undefined);
+  return error(id, INVALID_PARAMS, 'Invalid params', {
+    reason: 'key_used',
+    detail: same
+      ? 'this idempotencyKey already paid for this call; the answer is not kept, a new call needs a new key'
+      : 'this idempotencyKey already paid for another call; a new call needs a new key',
+    sameCall: same,
+    ...(same && paidFor ? { charged: paidFor, chargedAt: earlier.createdAt.toISOString() } : {}),
+  });
 }
 
 /**
@@ -206,22 +204,59 @@ export function refusal(
 }
 
 /**
- * Rewrite one JSON-RPC answer of the upstream, or leave it as it came.
- * Anything that is not a single JSON message with a result (an SSE stream, a
- * batch, an error) is returned untouched: the gateway adds its statement where
- * it can do so without guessing at somebody else's bytes.
+ * The JSON-RPC response in an upstream's answer, and how to put a changed one
+ * back. The answer is either one JSON message or an SSE stream (the gateway
+ * asks for both, as MCP's HTTP transport has it) in which one event carries
+ * the response; the stream's other events are left as they came.
+ */
+function locate(body: string): { message: any; put: (message: any) => string } | null {
+  try {
+    const message = JSON.parse(body);
+    if (record(message)) return { message, put: (m) => JSON.stringify(m) };
+    return null;
+  } catch {
+    // Not one JSON message: read it as a stream of events.
+  }
+  const events = body.split(/\r?\n\r?\n/);
+  for (let i = events.length - 1; i >= 0; i--) {
+    const lines = events[i].split(/\r?\n/);
+    const data = lines
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).replace(/^ /, ''))
+      .join('\n');
+    if (!data) continue;
+    let message: any;
+    try {
+      message = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    const m = record(message);
+    if (!m || !('result' in m || 'error' in m)) continue;
+    return {
+      message,
+      put: (changed) => {
+        const kept = lines.filter((l) => !l.startsWith('data:'));
+        const copy = [...events];
+        copy[i] = [...kept, `data: ${JSON.stringify(changed)}`].join('\n');
+        return copy.join('\n\n');
+      },
+    };
+  }
+  return null;
+}
+
+/**
+ * Rewrite the JSON-RPC result of the upstream's answer, or leave the answer
+ * as it came: a batch, an error or bytes that are neither JSON nor an event
+ * stream are returned untouched.
  */
 function withResult(body: string, change: (result: Record<string, any>) => void): string {
-  let message: any;
-  try {
-    message = JSON.parse(body);
-  } catch {
-    return body;
-  }
-  const result = record(message?.result);
-  if (!result) return body;
+  const found = locate(body);
+  const result = record(found?.message?.result);
+  if (!found || !result) return body;
   change(result);
-  return JSON.stringify(message);
+  return found.put(found.message);
 }
 
 /** `initialize` / `server/discover`: the server charges, and says so. */
@@ -331,23 +366,23 @@ export function x402Statement(
  * it: anything missing, malformed or above the price is the price.
  */
 export function usedCredits(body: string, price: number): number {
-  try {
-    const usage = record(record(record(JSON.parse(body)?.result)?._meta)?.[PAID_CALLS])?.usage;
-    const u = record(usage);
-    if (!u || u.unit !== CREDIT_UNIT || typeof u.amount !== 'string') return price;
-    if (!/^\d{1,9}$/.test(u.amount)) return price;
-    return Math.min(parseInt(u.amount, 10), price);
-  } catch {
-    return price;
-  }
+  const result = record(locate(body)?.message?.result);
+  const u = record(record(record(result?._meta)?.[PAID_CALLS])?.usage);
+  if (!u || u.unit !== CREDIT_UNIT || typeof u.amount !== 'string') return price;
+  if (!/^\d{1,9}$/.test(u.amount)) return price;
+  return Math.min(parseInt(u.amount, 10), price);
 }
 
 /** A 200 that carries a JSON-RPC error is a call that did not happen: it is not charged. */
 export function isJsonRpcError(body: string): boolean {
-  try {
-    const message = JSON.parse(body);
-    return Boolean(record(message)?.error);
-  } catch {
-    return false;
-  }
+  return Boolean(record(locate(body)?.message)?.error);
+}
+
+/**
+ * Did the upstream answer the call at all? A paid call is charged for an
+ * answer the gateway can read: bytes it cannot find a JSON-RPC response in
+ * are an upstream failure, not a result somebody owes for.
+ */
+export function hasResult(body: string): boolean {
+  return Boolean(record(locate(body)?.message?.result));
 }

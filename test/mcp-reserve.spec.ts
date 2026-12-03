@@ -51,7 +51,9 @@ describe('MCP gateway: reserve before the call, a price per tool', () => {
       getBalance: jest.fn(async () => ({ balance })),
       chargeByKey: jest.fn(async (_user: string, key: string) => {
         const row = holds.get(key);
-        return row?.settled ? { metadata: row.metadata, createdAt: row.createdAt } : null;
+        return row?.settled
+          ? { metadata: row.metadata, createdAt: row.createdAt, amount: row.amount }
+          : null;
       }),
       consume: jest.fn(async (d: any) => {
         const amount = d.amount ?? 3;
@@ -316,16 +318,22 @@ describe('MCP gateway: reserve before the call, a price per tool', () => {
       expect(credits.balance).toBe(4);
     });
 
-    it('charges a retry after the first call finished nothing more', async () => {
+    it('does not run or charge a retry after the first call finished', async () => {
       const { service, credits } = build({ start: 5, paid: true });
       const once = () =>
         service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}');
 
       await once();
+      forward.mockClear();
       const again = await once();
 
+      expect(forward).not.toHaveBeenCalled();
       expect(credits.balance).toBe(4);
-      expect(JSON.parse(again.body).result._meta[PAID_CALLS].replayed).toBe(true);
+      expect(JSON.parse(again.body).error.data).toMatchObject({
+        reason: 'key_used',
+        sameCall: true,
+        charged: { amount: '1', unit: 'ai.inite/credit' },
+      });
     });
 
     it('does not run another call under a key that was charged for the first', async () => {
@@ -343,25 +351,10 @@ describe('MCP gateway: reserve before the call, a price per tool', () => {
         '{}',
       );
 
-      expect(JSON.parse(other.body).error.data).toMatchObject({ reason: 'invalid_payment' });
-      expect(forward).not.toHaveBeenCalled();
-      expect(credits.balance).toBe(4);
-    });
-
-    it('does not repeat a call whose key is older than a key lives', async () => {
-      const { service, credits } = build({ start: 5, paid: true });
-      await service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}');
-      credits.holds.get('mcp:srv-1:key-1')!.createdAt = new Date(Date.now() - 25 * 3600 * 1000);
-      forward.mockClear();
-
-      const late = await service.handle(
-        'weather',
-        caller,
-        call('forecast', paidMeta('5', 'key-1')),
-        '{}',
-      );
-
-      expect(JSON.parse(late.body).error.data).toMatchObject({ reason: 'invalid_payment' });
+      expect(JSON.parse(other.body).error.data).toMatchObject({
+        reason: 'key_used',
+        sameCall: false,
+      });
       expect(forward).not.toHaveBeenCalled();
       expect(credits.balance).toBe(4);
     });
