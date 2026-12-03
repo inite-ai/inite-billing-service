@@ -45,6 +45,14 @@ class StampDto {
   @IsString() @MaxLength(4096) stamp!: string;
 }
 
+class PaymentStampDto extends StampDto {
+  /**
+   * The stamp of `permitRequest`, when the prepared payment has one: the
+   * wallet's leave for Permit2, which an "upto" payment moves through.
+   */
+  @IsOptional() @IsString() @MaxLength(4096) permitStamp?: string;
+}
+
 class WithdrawDto {
   @IsString() @MaxLength(64) to!: string;
   @IsString() @MaxLength(24) amount!: string;
@@ -105,9 +113,9 @@ export class SelfAgentWalletController {
   confirm(
     @User() user: RequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() body: StampDto,
+    @Body() body: PaymentStampDto,
   ) {
-    return this.agentWallets.confirm(user.userId, id, body.stamp);
+    return this.agentWallets.confirm(user.userId, id, body.stamp, body.permitStamp);
   }
 
   @Post('withdrawals')

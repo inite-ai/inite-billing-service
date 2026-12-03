@@ -11,6 +11,7 @@ import { formatUnits } from 'viem';
 import { PrismaService } from '../common/services/prisma.service';
 import { newTurnkeyApiKey } from '../adapters/crypto/x402/relayer-key';
 import { loadCryptoSettings } from '../adapters/crypto/crypto-config';
+import { walletUptoEnabled } from './upto-pay';
 import {
   AgentLimits,
   CHECKOUT_MAX_PAYMENT,
@@ -129,6 +130,9 @@ export class WalletAgentsService {
       agent.kind === 'checkout'
         ? checkLimits({ perPayment: CHECKOUT_MAX_PAYMENT, daily: '2000', monthly: '10000' })
         : checkLimits(input);
+    // The policy made at this approval is what lets the key sign a price that
+    // is a maximum; the limits remember that it does.
+    if (agent.kind !== 'checkout' && walletUptoEnabled()) limits.upto = true;
 
     // The agent's key is made once, before its Turnkey user exists.
     const key = agent.apiPublicKey && agent.apiPrivateKey ? null : newTurnkeyApiKey();
@@ -357,6 +361,7 @@ export class WalletAgentsService {
         perPayment: limits.perPayment,
         name: agent.name ?? agent.clientId,
         payees: limits.payees,
+        upto: limits.upto === true,
       });
     }
     return JSON.stringify({

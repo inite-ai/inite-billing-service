@@ -200,6 +200,43 @@ a payer looks.
 Without `payeeDid` nothing changes: the limits, the list of sites and the
 list of addresses a person set still apply.
 
+## A price that is a maximum (`WALLET_UPTO_ENABLED`)
+
+Some sellers do not know what a request will cost until it is done, and name
+the most it can cost (x402's `upto` scheme). With the switch on, an INITE
+wallet pays such a seller: it signs the maximum, and the seller settles what
+the request did cost, never more. Off, such a price is reported to the agent
+and not paid. A seller that offers an exact price as well is paid the exact
+price.
+
+- **What is signed.** A Permit2 transfer of USDC of at most the named amount,
+  which only x402's proxy can move, to the seller's address, settled by the
+  one address the seller named. A seller that names none is not paid.
+- **The approval Permit2 needs.** Permit2 moves USDC only with the wallet's
+  leave, and giving it is a transaction; an INITE wallet holds no ETH to
+  send one. When the chain has no leave that covers the payment, the wallet
+  signs one (an EIP-2612 permit) for exactly the payment's maximum, and the
+  seller carries it to the chain (x402's `eip2612GasSponsoring`). A seller
+  that does not say it will is refused: `permit2_not_approved`.
+- **Limits.** `maxAmount`, the per-payment limit and the day and month are
+  checked against the maximum, and the whole maximum counts against the day
+  and month, whatever the seller settles.
+- **An agent in a person's wallet** signs with a key whose Turnkey policy
+  the person approved. A policy from an approval made while the switch was
+  off allows exact payments only; the agent is told `upto_not_approved` and
+  the person approves it again. The policy made with the switch on allows,
+  beside an exact payment: a Permit2 transfer of USDC under the same
+  per-payment cap, through x402's proxy only, to the listed payees when
+  there are any; and leave for Permit2, and nobody else, of at most that cap.
+- **An agent with its own wallet and key** gets `scheme: "upto"` in what
+  `pay` prepares, and a second request, `permitRequest`, when the leave is
+  needed. It stamps both and sends `stamp` and `permitStamp` to confirm. With
+  an INITE-kept key `pay` does all of it in one call.
+
+The new policy text has not been run against Turnkey. If Turnkey refuses it,
+approving an agent fails at the policy step while the switch is on, and
+nothing else changes: switch it off.
+
 ## Setup
 
 Nothing beyond x402's Turnkey setup (docs/x402.md): the same organization,
