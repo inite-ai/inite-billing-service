@@ -39,26 +39,45 @@ describe('MCP gateway: reserve before the call, a price per tool', () => {
   /** A balance that behaves like the ledger's: one caller at a time, never below zero. */
   const wallet = (start: number) => {
     let balance = start;
-    const holds = new Map<string, { amount: number; settled: boolean }>();
+    const holds = new Map<
+      string,
+      { amount: number; settled: boolean; metadata: any; createdAt: Date }
+    >();
     return {
       get balance() {
         return balance;
       },
       holds,
       getBalance: jest.fn(async () => ({ balance })),
+      chargeByKey: jest.fn(async (_user: string, key: string) => {
+        const row = holds.get(key);
+        return row?.settled ? { metadata: row.metadata, createdAt: row.createdAt } : null;
+      }),
       consume: jest.fn(async (d: any) => {
         const amount = d.amount ?? 3;
         if (d.idempotencyKey && holds.has(d.idempotencyKey)) {
           const earlier = holds.get(d.idempotencyKey)!;
           return earlier.settled
-            ? { success: true, remainingBalance: balance, replayed: true }
+            ? {
+                success: true,
+                remainingBalance: balance,
+                replayed: true,
+                earlier: { metadata: earlier.metadata, createdAt: earlier.createdAt },
+              }
             : { success: false, remainingBalance: balance, pending: true, error: 'in progress' };
         }
         if (balance < amount) {
           return { success: false, remainingBalance: balance, error: 'Insufficient credits' };
         }
         balance -= amount;
-        if (d.idempotencyKey) holds.set(d.idempotencyKey, { amount, settled: !d.hold });
+        if (d.idempotencyKey) {
+          holds.set(d.idempotencyKey, {
+            amount,
+            settled: !d.hold,
+            metadata: d.metadata ?? {},
+            createdAt: new Date(),
+          });
+        }
         return { success: true, remainingBalance: balance, creditsCharged: amount };
       }),
       settleHold: jest.fn(async ({ idempotencyKey, amount }: any) => {
@@ -307,6 +326,44 @@ describe('MCP gateway: reserve before the call, a price per tool', () => {
 
       expect(credits.balance).toBe(4);
       expect(JSON.parse(again.body).result._meta[PAID_CALLS].replayed).toBe(true);
+    });
+
+    it('does not run another call under a key that was charged for the first', async () => {
+      const { service, credits } = build({ start: 5, paid: true });
+      await service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}');
+      forward.mockClear();
+
+      const other = await service.handle(
+        'weather',
+        caller,
+        {
+          ...call('forecast', paidMeta('5', 'key-1')),
+          params: { name: 'forecast', arguments: { city: 'Oslo' }, _meta: paidMeta('5', 'key-1') },
+        },
+        '{}',
+      );
+
+      expect(JSON.parse(other.body).error.data).toMatchObject({ reason: 'invalid_payment' });
+      expect(forward).not.toHaveBeenCalled();
+      expect(credits.balance).toBe(4);
+    });
+
+    it('does not repeat a call whose key is older than a key lives', async () => {
+      const { service, credits } = build({ start: 5, paid: true });
+      await service.handle('weather', caller, call('forecast', paidMeta('5', 'key-1')), '{}');
+      credits.holds.get('mcp:srv-1:key-1')!.createdAt = new Date(Date.now() - 25 * 3600 * 1000);
+      forward.mockClear();
+
+      const late = await service.handle(
+        'weather',
+        caller,
+        call('forecast', paidMeta('5', 'key-1')),
+        '{}',
+      );
+
+      expect(JSON.parse(late.body).error.data).toMatchObject({ reason: 'invalid_payment' });
+      expect(forward).not.toHaveBeenCalled();
+      expect(credits.balance).toBe(4);
     });
 
     it('does not give back an earlier call’s charge when a retry’s upstream fails', async () => {

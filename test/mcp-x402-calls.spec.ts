@@ -192,7 +192,11 @@ describe('MCP gateway: a tool call paid by x402', () => {
     };
     const calls = new McpX402Calls(prisma, config);
     (calls as any).settlements.relayer = async () => new Relayer(signer as any, client);
-    const credits = { getBalance: jest.fn(async () => ({ balance: 0 })), consume: jest.fn() };
+    const credits = {
+      getBalance: jest.fn(async () => ({ balance: 0 })),
+      chargeByKey: jest.fn(async () => null),
+      consume: jest.fn(),
+    };
     const service = new McpProxyService(
       prisma,
       credits as any,
@@ -308,6 +312,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
     expect(parse(init).result.capabilities.extensions[PAID_CALLS]).toEqual({
       units: [CREDIT_UNIT, usdcUnit()],
       methods: ['prepaid', 'x402'],
+      keyLifetime: 86400,
     });
 
     const bare = { ...call(), params: { name: 'forecast', _meta: declares } };

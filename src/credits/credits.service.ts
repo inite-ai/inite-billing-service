@@ -235,6 +235,8 @@ export class CreditsService {
     replayed?: boolean;
     /** True when the key matched a hold that is still open: the first call has not finished. */
     pending?: boolean;
+    /** With `replayed`: the charge the key matched, for a caller that binds a key to one call. */
+    earlier?: { metadata: Record<string, any>; createdAt: Date };
   }> {
     if (data.hold && !data.idempotencyKey) {
       throw new BadRequestException('A hold needs an idempotencyKey');
@@ -303,6 +305,10 @@ export class CreditsService {
             success: true,
             remainingBalance: current?.balance ?? 0,
             replayed: true,
+            earlier: {
+              metadata: (already.metadata as Record<string, any> | null) ?? {},
+              createdAt: already.createdAt,
+            },
             ...(isMetered ? { creditsCharged: Math.abs(already.amount) } : {}),
           };
         }
@@ -507,6 +513,27 @@ export class CreditsService {
       );
       return true;
     });
+  }
+
+  /**
+   * The charge made under a key, if there is one. For a caller that has to
+   * decide before it does any work whether a repeat is the call it charged
+   * for: the key alone does not say, what was recorded with it does. An open
+   * hold is not a charge and is not returned.
+   */
+  async chargeByKey(
+    userId: string,
+    idempotencyKey: string,
+  ): Promise<{ metadata: Record<string, any>; createdAt: Date } | null> {
+    const row = await this.prisma.creditUsage.findFirst({
+      where: { userId, idempotencyKey, type: { not: 'hold' } },
+      select: { metadata: true, createdAt: true },
+    });
+    if (!row) return null;
+    return {
+      metadata: (row.metadata as Record<string, any> | null) ?? {},
+      createdAt: row.createdAt,
+    };
   }
 
   /**
