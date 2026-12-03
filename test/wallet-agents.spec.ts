@@ -41,6 +41,8 @@ describe('INITE wallet agents E2E', () => {
   const AGENT = `did:web:auth-api.inite.ai:agents:${AGENT_ID}`;
   const RESOURCE = 'http://localhost:3001/mcp/wallet';
   const SHOP = getAddress('0x5555555555555555555555555555555555555555');
+  const OTHER = getAddress('0x6666666666666666666666666666666666666666');
+  const KEY = 'order-2026-12-03-article-1';
   const owner = privateKeyToAccount(generatePrivateKey());
   const passkeyStamp = JSON.stringify({
     credentialId: 'cred-wallet-1',
@@ -153,7 +155,7 @@ describe('INITE wallet agents E2E', () => {
           const terms = paymentRequired(
             {
               amountRaw: url.pathname === '/dear' ? '2500000' : '1500000',
-              receiverAddress: SHOP,
+              receiverAddress: url.pathname === '/elsewhere' ? OTHER : SHOP,
               expiresAt: new Date(Date.now() + 600_000),
             },
             { url: url.toString(), description: 'An article' },
@@ -298,7 +300,7 @@ describe('INITE wallet agents E2E', () => {
       .expect(400);
     const step1 = (
       await asPerson(request(app.getHttpServer()).post(`/v1/wallet/agents/${agent.id}/approve`))
-        .send({ perPayment: '2', daily: '3', monthly: '50' })
+        .send({ perPayment: '2', daily: '3', monthly: '50', payees: [SHOP] })
         .expect(201)
     ).body;
     expect(step1).toMatchObject({ step: 'user', credentialId: 'cred-wallet-1' });
@@ -319,6 +321,8 @@ describe('INITE wallet agents E2E', () => {
     expect(policy.consensus).toBe("approvers.any(user, user.id == 'agent-user-1')");
     expect(policy.condition).toContain("eth.eip_712.primary_type == 'TransferWithAuthorization'");
     expect(policy.condition).toContain("eth.eip_712.message['value'] <= 2000000");
+    // The key itself is bound to the payee the person listed, not only billing's check.
+    expect(policy.condition).toContain(`(eth.eip_712.message['to'] == '${SHOP.toLowerCase()}')`);
 
     const done = (
       await asPerson(
@@ -343,7 +347,11 @@ describe('INITE wallet agents E2E', () => {
     const free = await call('wallet_balance');
     expect(free.data).toMatchObject({ status: 'active', left: { today: '3', month: '50' } });
 
-    const res = await call('pay', { url: 'https://shop.example/article', maxAmount: '2' });
+    const res = await call('pay', {
+      url: 'https://shop.example/article',
+      maxAmount: '2',
+      idempotencyKey: KEY,
+    });
     expect(res.isError).toBe(false);
     expect(res.data.paid).toMatchObject({ amount: '1.5', currency: 'USDC', payTo: SHOP });
     expect(res.data.response).toMatchObject({ status: 200 });
@@ -355,6 +363,46 @@ describe('INITE wallet agents E2E', () => {
 
     const history = await call('payments');
     expect(history.data[0]).toMatchObject({ amount: '1.5', status: 'paid' });
+    expect((await call('wallet_balance')).data.left).toEqual({ today: '1.5', month: '48.5' });
+  });
+
+  it('does not pay twice for the same request under the same key', async () => {
+    const again = await call('pay', {
+      url: 'https://shop.example/article',
+      maxAmount: '2',
+      idempotencyKey: KEY,
+    });
+    expect(again.isError).toBe(false);
+    expect(again.data.paid).toMatchObject({ amount: '1.5', payTo: SHOP, replayed: true });
+
+    // One row, counted once.
+    expect((await call('payments')).data).toHaveLength(1);
+    expect((await call('wallet_balance')).data.left).toEqual({ today: '1.5', month: '48.5' });
+
+    // Both signatures are of one nonce, which USDC settles once.
+    const nonces = state.turnkey
+      .filter((t) => t.path.endsWith('/sign_raw_payload'))
+      .map((t) => JSON.parse(t.body.parameters.payload).message.nonce);
+    expect(nonces).toHaveLength(2);
+    expect(nonces[0]).toBe(nonces[1]);
+  });
+
+  it('refuses a key that is too short, and a site that names another payee', async () => {
+    expect(
+      (
+        await call('pay', {
+          url: 'https://shop.example/article',
+          maxAmount: '2',
+          idempotencyKey: 'short',
+        })
+      ).data.reason,
+    ).toBe('invalid_idempotency_key');
+    const before = state.turnkey.length;
+    expect(
+      (await call('pay', { url: 'https://shop.example/elsewhere', maxAmount: '2' })).data.reason,
+    ).toBe('payee_not_allowed');
+    // Refused before anything was signed or counted.
+    expect(state.turnkey.length).toBe(before);
     expect((await call('wallet_balance')).data.left).toEqual({ today: '1.5', month: '48.5' });
   });
 

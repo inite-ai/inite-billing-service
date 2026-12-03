@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -26,6 +26,7 @@ import {
 import { TurnkeyRequestError, TurnkeyWallets } from './turnkey-wallets';
 import { WalletService, joinSignature } from './wallet.service';
 import { SelfAgentError, checkKeyStamp, resolveAgentKey } from './self-agent';
+import { boundNonce, randomNonce, validKey } from './payment-binding';
 import {
   PaymentTerms,
   X402ClientError,
@@ -51,6 +52,8 @@ export interface SelfAgentPayInput {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  /** Repeating the call with the same key and the same request does not pay again. */
+  idempotencyKey?: string;
 }
 
 /**
@@ -182,6 +185,8 @@ export class SelfAgentWalletService {
     const prepared = await this.prepare(did, input);
     const wallet = await this.require(did);
     if (!prepared.payment || !wallet.ownerPrivateKey) return prepared;
+    // Already paid under this key: there is nothing to stamp.
+    if (!('request' in prepared.payment)) return prepared;
     return this.confirm(
       did,
       prepared.payment.id,
@@ -220,6 +225,9 @@ export class SelfAgentWalletService {
       max = parseUnits(String(input.maxAmount ?? ''), 6);
     } catch {
       throw new BadRequestException('maxAmount is a USDC amount, e.g. "2.50"');
+    }
+    if (input.idempotencyKey !== undefined && !validKey(input.idempotencyKey)) {
+      throw new BadRequestException('idempotencyKey is 16 to 128 characters, no spaces');
     }
     const url = await checkSellerUrl(input.url).catch((e: Error) => {
       throw new BadRequestException(e.message);
@@ -261,8 +269,31 @@ export class SelfAgentWalletService {
       value: terms.amount,
       validAfter: BigInt(now - 60),
       validBefore: BigInt(now + Math.min(terms.maxTimeoutSeconds, STAMP_WINDOW_SECONDS)),
-      nonce: `0x${randomBytes(32).toString('hex')}`,
+      nonce: input.idempotencyKey
+        ? boundNonce({
+            payer: wallet.id,
+            from: wallet.address,
+            method: call.method,
+            url: url.toString(),
+            body: input.body,
+            asset: usdcAddress(),
+            payTo: terms.payTo,
+            value: terms.amount,
+            key: input.idempotencyKey,
+          })
+        : randomNonce(),
     };
+    // Under an idempotency key the nonce is the request's own, so a repeat
+    // finds the first payment. One already paid is returned as it is; USDC
+    // would settle that nonce only once anyway.
+    const earlier = input.idempotencyKey
+      ? await this.prisma.walletPayment.findFirst({
+          where: { walletId: wallet.id, nonce: authorization.nonce },
+        })
+      : null;
+    if (earlier && ['paid', 'signing'].includes(earlier.status)) {
+      return { payment: { ...describe(earlier), replayed: true } };
+    }
     const request = JSON.stringify({
       type: 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2',
       timestampMs: String(Date.now()),
@@ -279,24 +310,29 @@ export class SelfAgentWalletService {
       where: { walletId: wallet.id, status: 'prepared' },
       data: { status: 'expired' },
     });
-    const payment = await this.prisma.walletPayment.create({
-      data: {
-        walletId: wallet.id,
-        url: url.toString().slice(0, 2000),
-        call,
-        terms: {
-          version: terms.version,
-          accepted: terms.accepted,
-          maxTimeoutSeconds: terms.maxTimeoutSeconds,
-        } as any,
-        payTo: terms.payTo,
-        valueRaw: terms.amount.toString(),
-        nonce: authorization.nonce,
-        validAfter: new Date(Number(authorization.validAfter) * 1000),
-        validBefore: new Date(Number(authorization.validBefore) * 1000),
-        request,
-      },
-    });
+    const data = {
+      walletId: wallet.id,
+      url: url.toString().slice(0, 2000),
+      call,
+      terms: {
+        version: terms.version,
+        accepted: terms.accepted,
+        maxTimeoutSeconds: terms.maxTimeoutSeconds,
+      } as any,
+      payTo: terms.payTo,
+      valueRaw: terms.amount.toString(),
+      nonce: authorization.nonce,
+      validAfter: new Date(Number(authorization.validAfter) * 1000),
+      validBefore: new Date(Number(authorization.validBefore) * 1000),
+      request,
+    };
+    // A payment under the same key that was never made is prepared again in its own row.
+    const payment = earlier
+      ? await this.prisma.walletPayment.update({
+          where: { id: earlier.id },
+          data: { ...data, status: 'prepared', httpStatus: null, txHash: null, error: null },
+        })
+      : await this.prisma.walletPayment.create({ data });
     return {
       payment: {
         ...describe(payment),
