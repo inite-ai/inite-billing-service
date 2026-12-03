@@ -333,6 +333,47 @@ export class WalletMcpController {
       (args) => run(() => this.payments.pay(context, args as any)),
     );
     register(
+      'sign_tool_payment',
+      {
+        title: 'Sign the payment for an MCP tool call',
+        description:
+          'For a paid tool on another MCP server. Call the tool first; if it is refused with x402 payment terms (a result with isError whose structuredContent has x402Version and accepts, or an error -32402 whose data.accepts has an x402 entry), pass those terms here. The wallet checks them against this agent’s limits and signs. You get `meta`: merge it into the tool call’s params._meta and send the call again yourself. Nothing is paid until that server settles it.',
+        inputSchema: {
+          server: z.string().url().describe('The MCP server’s https URL'),
+          tool: z.string().max(200).describe('The tool’s name'),
+          arguments: z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe('The arguments you will call the tool with, exactly'),
+          paymentRequired: z
+            .record(z.string(), z.unknown())
+            .describe('The payment terms the server answered with'),
+          maxAmount: z.string().describe('The most you agree to pay, in USDC, e.g. "0.05"'),
+          idempotencyKey: z
+            .string()
+            .min(16)
+            .max(128)
+            .describe(
+              'A new key for this call: 16 to 128 letters, digits, hyphens or underscores, e.g. a UUID. The same key with the same call signs the same payment again.',
+            ),
+          payeeDid: z
+            .string()
+            .max(500)
+            .optional()
+            .describe(
+              'When the tool is another agent’s: its DID. Nothing is signed unless the address in the terms is one that DID published.',
+            ),
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+      },
+      (args) => run(() => this.payments.signToolPayment(context, args as any)),
+    );
+    register(
       'payments',
       {
         title: 'Payments made',
