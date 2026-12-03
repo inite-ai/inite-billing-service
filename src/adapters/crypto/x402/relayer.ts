@@ -71,6 +71,9 @@ export interface RelayerLimits {
   dailyBudgetWei: bigint;
 }
 
+/** Gas of an ordinary settlement, to tell before the work whether the budget has room for one. */
+const TYPICAL_SETTLE_GAS = 150_000n;
+
 export const DEFAULT_LIMITS: RelayerLimits = {
   // Base usually charges a few thousandths of a gwei; 0.5 gwei is a fee spike.
   maxFeePerGasWei: 500_000_000n,
@@ -145,6 +148,51 @@ export class Relayer {
     });
     if (balance < a.value)
       throw new X402Error('insufficient_funds', 'The payer does not hold enough USDC');
+    await this.simulate(usdcAddress(), this.transferData(payment));
+  }
+
+  private transferData(payment: DecodedPayment): Hex {
+    const a = payment.authorization;
+    return encodeFunctionData({
+      abi: USDC_ABI,
+      functionName: 'transferWithAuthorization',
+      args: [a.from, a.to, a.value, a.validAfter, a.validBefore, a.nonce, payment.signature],
+    });
+  }
+
+  /**
+   * Run the settlement as the chain would, without sending it. What only the
+   * chain knows shows up here and not after the paid work was done: a payer
+   * or payee the token has blacklisted, a paused token, a signature the
+   * contract reads differently from us, a permit that is no longer good.
+   */
+  private async simulate(to: `0x${string}`, data: Hex): Promise<void> {
+    try {
+      await this.client.call({ account: this.signer.address, to, data });
+    } catch (error: any) {
+      throw new X402Error(
+        'settlement_would_fail',
+        `The payment would be refused on chain: ${error?.shortMessage ?? error?.message}`,
+      );
+    }
+  }
+
+  /**
+   * Can a settlement go out now? Asked before the work a payment is for:
+   * with fees above the cap or today's budget spent, the work would be done
+   * and the payment for it never sent.
+   */
+  async assertCanSend(spentToday: bigint): Promise<void> {
+    const fees = await this.client.estimateFeesPerGas();
+    if (fees.maxFeePerGas > this.limits.maxFeePerGasWei) {
+      throw new X402Error(
+        'network_busy',
+        'Network fees are unusually high right now; try again in a few minutes',
+      );
+    }
+    if (spentToday + TYPICAL_SETTLE_GAS * fees.maxFeePerGas > this.limits.dailyBudgetWei) {
+      throw new X402Error('fee_budget_exhausted', 'x402 settlement is paused for now');
+    }
   }
 
   /**
@@ -155,13 +203,7 @@ export class Relayer {
     payment: DecodedPayment,
     spentToday: bigint,
   ): Promise<{ hash: Hex; maxCostWei: bigint }> {
-    const a = payment.authorization;
-    const data = encodeFunctionData({
-      abi: USDC_ABI,
-      functionName: 'transferWithAuthorization',
-      args: [a.from, a.to, a.value, a.validAfter, a.validBefore, a.nonce, payment.signature],
-    });
-    return this.broadcast(usdcAddress(), data, spentToday);
+    return this.broadcast(usdcAddress(), this.transferData(payment), spentToday);
   }
 
   /**
@@ -178,7 +220,10 @@ export class Relayer {
       } as any)
       .catch(() => false);
     if (!valid)
-      throw new X402Error('invalid_signature', 'The signature does not match the authorization');
+      throw new X402Error(
+        'invalid_permit2_signature',
+        'The signature does not match the authorization',
+      );
 
     const word = await this.client.readContract({
       address: PERMIT2_ADDRESS,
@@ -212,6 +257,30 @@ export class Relayer {
     });
     if (balance < payment.max)
       throw new X402Error('insufficient_funds', 'The payer does not hold enough USDC');
+    // For the whole maximum, as x402 has a facilitator verify: what settles
+    // for that settles for anything less.
+    await this.simulate(UPTO_PROXY_ADDRESS, await this.uptoData(payment, payment.max));
+  }
+
+  /** Whether an `upto` nonce was spent on chain, by us or by anyone. */
+  async uptoUsed(payer: `0x${string}`, nonce: bigint): Promise<boolean> {
+    const word = await this.client.readContract({
+      address: PERMIT2_ADDRESS,
+      abi: PERMIT2_ABI,
+      functionName: 'nonceBitmap',
+      args: [payer, nonce >> 8n],
+    });
+    return ((word >> (nonce & 0xffn)) & 1n) === 1n;
+  }
+
+  /** Whether an EIP-3009 nonce was spent on chain. */
+  exactUsed(payer: `0x${string}`, nonce: `0x${string}`): Promise<boolean> {
+    return this.client.readContract({
+      address: usdcAddress(),
+      abi: USDC_ABI,
+      functionName: 'authorizationState',
+      args: [payer, nonce],
+    });
   }
 
   /**
@@ -266,6 +335,15 @@ export class Relayer {
         'The settlement is for more than was authorized',
       );
     }
+    return this.broadcast(UPTO_PROXY_ADDRESS, await this.uptoData(payment, amount), spentToday);
+  }
+
+  /**
+   * The proxy call that settles `amount` of an `upto` payment. The payer's
+   * signed leave for Permit2 goes with it only when the chain has none that
+   * covers the payment.
+   */
+  private async uptoData(payment: UptoPayment, amount: bigint): Promise<Hex> {
     const settle = [
       {
         permitted: { token: payment.token, amount: payment.max },
@@ -306,7 +384,7 @@ export class Relayer {
     } else {
       data = encodeFunctionData({ abi: UPTO_PROXY_ABI, functionName: 'settle', args: settle });
     }
-    return this.broadcast(UPTO_PROXY_ADDRESS, data, spentToday);
+    return data;
   }
 
   /** Simulate, price, sign and broadcast one call. */

@@ -308,6 +308,7 @@ export class CreditsService {
             earlier: {
               metadata: (already.metadata as Record<string, any> | null) ?? {},
               createdAt: already.createdAt,
+              amount: Math.abs(already.amount),
             },
             ...(isMetered ? { creditsCharged: Math.abs(already.amount) } : {}),
           };
@@ -524,15 +525,16 @@ export class CreditsService {
   async chargeByKey(
     userId: string,
     idempotencyKey: string,
-  ): Promise<{ metadata: Record<string, any>; createdAt: Date } | null> {
+  ): Promise<{ metadata: Record<string, any>; createdAt: Date; amount: number } | null> {
     const row = await this.prisma.creditUsage.findFirst({
       where: { userId, idempotencyKey, type: { not: 'hold' } },
-      select: { metadata: true, createdAt: true },
+      select: { metadata: true, createdAt: true, amount: true },
     });
     if (!row) return null;
     return {
       metadata: (row.metadata as Record<string, any> | null) ?? {},
       createdAt: row.createdAt,
+      amount: Math.abs(row.amount),
     };
   }
 

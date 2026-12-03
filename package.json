@@ -54,7 +54,8 @@
     "mcp:build": "npm --prefix mcp run build"
   },
   "prisma": {
-    "seed": "ts-node prisma/seed.ts"
+    "seed": "ts-node prisma/seed.ts",
+    "x402:check-upto": "ts-node --transpile-only scripts/x402-upto-onchain-check.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",

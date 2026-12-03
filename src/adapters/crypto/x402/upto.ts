@@ -261,7 +261,9 @@ const address = z.string().refine((v) => isAddress(v, { strict: false }), 'not a
 const uint = z
   .union([z.string(), z.number()])
   .transform((v) => String(v))
-  .refine((v) => /^(\d{1,78}|0x[0-9a-fA-F]{1,64})$/.test(v), 'not an integer');
+  .refine((v) => /^(\d{1,78}|0x[0-9a-fA-F]{1,64})$/.test(v), 'not an integer')
+  // 78 digits can still be more than a uint256 holds.
+  .refine((v) => BigInt(v) < 2n ** 256n, 'not a uint256');
 
 const payload = z.object({
   x402Version: z.literal(2),
@@ -356,7 +358,10 @@ export function checkUpto(
   now = new Date(),
 ): void {
   if (payment.network !== X402_NETWORK) {
-    throw new X402Error('invalid_network', `Pay on ${X402_NETWORK}, not ${payment.network}`);
+    throw new X402Error(
+      'invalid_upto_evm_network_mismatch',
+      `Pay on ${X402_NETWORK}, not ${payment.network}`,
+    );
   }
   if (payment.token.toLowerCase() !== usdcAddress().toLowerCase()) {
     throw new X402Error('invalid_asset', 'Only USDC on Base is accepted');
@@ -365,11 +370,14 @@ export function checkUpto(
     throw new X402Error('invalid_permit2_spender', 'The spender is not the x402 upto proxy');
   }
   if (payment.to.toLowerCase() !== terms.payTo.toLowerCase()) {
-    throw new X402Error('invalid_recipient', 'The authorization pays someone else');
+    throw new X402Error(
+      'invalid_permit2_recipient_mismatch',
+      'The authorization pays someone else',
+    );
   }
   if (payment.facilitator.toLowerCase() !== terms.facilitator.toLowerCase()) {
     throw new X402Error(
-      'invalid_facilitator',
+      'upto_facilitator_mismatch',
       'The authorization names another facilitator than the one in the terms',
     );
   }
@@ -381,10 +389,13 @@ export function checkUpto(
   }
   const seconds = BigInt(Math.floor(now.getTime() / 1000));
   if (payment.validAfter > seconds) {
-    throw new X402Error('not_yet_valid', 'The authorization is not valid yet');
+    throw new X402Error('permit2_not_yet_valid', 'The authorization is not valid yet');
   }
   if (payment.deadline < seconds + BigInt(MIN_VALIDITY_SECONDS)) {
-    throw new X402Error('expired', 'The authorization expires too soon to be settled');
+    throw new X402Error(
+      'permit2_deadline_expired',
+      'The authorization expires too soon to be settled',
+    );
   }
   const permit = payment.permit;
   if (!permit) return;

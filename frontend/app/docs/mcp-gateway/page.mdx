@@ -200,11 +200,16 @@ and authorises each call in the request's `_meta`:
 
 - The call is never charged more than `max`. A price above it is refused before your server is
   called.
-- The same `idempotencyKey` sent again with the same call is not charged again; the answer says
-  `replayed: true`. A key stands for one call: the same key with another tool or other arguments is
-  refused (`invalid_payment`), and so is a repeat after the key's lifetime, which the gateway states
-  in its capability as `keyLifetime` in seconds (a day unless the operator of the gateway set
-  another). A new call takes a new key.
+- An `idempotencyKey` pays for one call, once. A key that already carries a charge is refused
+  before your server is called, whether it comes back with the same call or another one:
+  `-32602` with `data.reason: "key_used"`. For the same call `data` also has `sameCall: true` and
+  what the key was charged (`charged`, `chargedAt`), so a client that lost the first answer knows
+  it paid once. The gateway does not keep answers and does not run a tool twice for one charge: a
+  new call takes a new key. A call that failed was not charged, and its key is still good. The
+  capability's `keyLifetime` is the least time, in seconds, a charged key is remembered.
+- An answer your server sends as an event stream (`text/event-stream`) is read like a JSON one:
+  an error inside it is not charged, and the statement is added to the event that carries the
+  result. An answer in which no JSON-RPC result can be found is not charged.
 - The result carries what was charged:
   `"_meta": { "ai.inite/paid-calls": { "charged": { "amount": "2", "unit": "ai.inite/credit" }, "chargeId": "…", "method": "prepaid", "replayed": false } }`.
   `chargeId` is the id of the call in the call log.
@@ -259,12 +264,18 @@ above costs 0.02 USDC. It needs `per_call` pricing in credits, not a `featureCod
   has it. Without the payment the answer is x402's own: a result with `isError` and the
   `PaymentRequired` object.
 - The order is verify, call, settle. A payment that does not pay this call (amount, recipient,
-  signature, funds, a window shorter than 30 seconds) never reaches your server. A call your
-  server failed sends nothing to the chain. If the settlement fails after your server answered,
-  the answer is withheld.
-- The key is bound to the call: the same key with another tool, other arguments or another
-  payment is refused. A repeat of the same call is answered again, marked `replayed`, until the
-  payment's validity ends, and settled once.
+  signature, funds, less than 60 seconds of validity left) never reaches your server, and neither
+  does one the chain would refuse: the settlement is simulated before the call. With network fees
+  above the relayer's cap, or its fee budget for the day spent, the call is refused before it
+  starts. A call your server failed sends nothing to the chain. If the settlement fails after your
+  server answered, the answer is withheld.
+- The signed payment stays with the gateway: `_meta["x402/payment"]` is removed from the request
+  before it goes to your server.
+- The key is bound to the call and pays for it once: the same key with another tool, other
+  arguments or another payment is refused, and so is a repeat of a call that was paid
+  (`key_used`, with what it paid).
+- A payment whose settlement was left unfinished (the transaction was slow, the RPC did not
+  answer, the process stopped) is brought to what the chain says by a sweep every minute.
 - The result carries `_meta["x402/payment-response"]` and a statement with `"method": "x402"`,
   the amount in USDC and the transaction.
 

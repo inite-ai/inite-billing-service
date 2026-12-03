@@ -55,6 +55,8 @@ const PAYMENT_IDENTIFIER = 'payment-identifier';
  * expires, a signed authorization nobody settled is still out there.
  */
 export const CALL_TIMEOUT_SECONDS = 120;
+/** What must be left of a payment's validity when its call starts: the call, the queue, the block. */
+export const MIN_CALL_VALIDITY_SECONDS = 60;
 
 /** USDC on Base as a CAIP-19 asset: the unit of an x402 ceiling. */
 export function usdcUnit(): string {
@@ -112,8 +114,8 @@ export type Begun =
   | { kind: 'required'; error: string; reason: string }
   /** The request itself is wrong: the key, or what it is bound to. */
   | { kind: 'invalid'; detail: string }
-  /** This key already paid for this very call, and its payment is still valid. */
-  | { kind: 'replay'; row: X402Payment }
+  /** This key already paid for this very call. It does not open the call again. */
+  | { kind: 'used'; row: X402Payment }
   | { kind: 'claimed'; paid: Paid; payer: string; row: X402Payment };
 
 export type Settled =
@@ -215,6 +217,7 @@ export class McpX402Calls {
           ? // The one address that may settle, which the payer signs into the witness.
             {
               ...USDC_DOMAIN,
+              assetTransferMethod: 'permit2',
               facilitatorAddress: offer.relayer.address,
               // Said here too, for a client that reads the terms out of a
               // paid-calls refusal, which carries no x402 extensions.
@@ -337,9 +340,24 @@ export class McpX402Calls {
     const callKey = `${input.userId}:${input.key}`;
 
     const earlier = await this.settlements.findCall(input.server.id, callKey);
-    if (earlier) return this.again(earlier, who, fingerprint, now);
+    if (earlier) return this.again(earlier, who, fingerprint);
+
+    // The payment has to outlive the call it pays for and the wait for its
+    // transaction; one signed to lapse sooner would buy the work and then
+    // fail to settle.
+    if (who.validBefore < BigInt(Math.floor(now.getTime() / 1000) + MIN_CALL_VALIDITY_SECONDS)) {
+      return {
+        kind: 'required',
+        error: `The payment must stay valid for at least ${MIN_CALL_VALIDITY_SECONDS} seconds`,
+        reason: 'expired',
+      };
+    }
 
     try {
+      // Whether the relayer can settle at all is asked before the work, not
+      // after it: with fees too high or today's budget spent, the call would
+      // run and its answer be withheld.
+      await this.settlements.assertCanSettle(input.offer.relayer);
       if (paid.scheme === 'upto') await input.offer.relayer.verifyUpto(paid.payment);
       else await input.offer.relayer.verify(paid.payment);
     } catch (error) {
@@ -366,14 +384,14 @@ export class McpX402Calls {
       // Lost a race with the same key, or the authorization is already taken
       // for something else: an order, another call.
       const same = await this.settlements.findCall(input.server.id, callKey);
-      if (same) return this.again(same, who, fingerprint, now);
+      if (same) return this.again(same, who, fingerprint);
       return { kind: 'invalid', detail: 'this payment is already taken for something else' };
     }
     return { kind: 'claimed', paid, payer: getAddress(who.payer), row: claim.row };
   }
 
   /** The key was seen before: the same call again, or a misuse of the key. */
-  private again(earlier: X402Payment, who: Identity, fingerprint: string, now: Date): Begun {
+  private again(earlier: X402Payment, who: Identity, fingerprint: string): Begun {
     if (earlier.fingerprint !== fingerprint) {
       return { kind: 'invalid', detail: 'this idempotencyKey was used for another call' };
     }
@@ -389,12 +407,7 @@ export class McpX402Calls {
         detail: 'the payment for this idempotencyKey failed; use a new key',
       };
     }
-    // A repeat is a repeat only while the payment it rides on is alive: after
-    // that the key no longer opens the call.
-    if (earlier.validBefore.getTime() <= now.getTime()) {
-      return { kind: 'invalid', detail: 'the payment for this idempotencyKey has expired' };
-    }
-    return { kind: 'replay', row: earlier };
+    return { kind: 'used', row: earlier };
   }
 
   /** The call did not happen: the payment stays the payer's. */

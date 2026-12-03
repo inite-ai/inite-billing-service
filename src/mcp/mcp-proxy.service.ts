@@ -22,6 +22,8 @@ export interface ProxiedResponse {
 /** Discovery is free. Charging for it breaks every client that connects. */
 const FREE_METHODS = new Set([
   'initialize',
+  // The 2026-07-28 revision's stateless counterpart of `initialize`.
+  'server/discover',
   'notifications/initialized',
   'ping',
   'tools/list',
@@ -88,9 +90,9 @@ export class McpProxyService {
   }
 
   /**
-   * How long a charged key answers for its call, in seconds
-   * (MCP_KEY_LIFETIME_SECONDS, a day unless set; never under a minute, so a
-   * retry after a timeout still finds its charge).
+   * The least time a charged key is remembered, in seconds, as the gateway
+   * states it to clients (MCP_KEY_LIFETIME_SECONDS, a day unless set, never
+   * under a minute). The ledger itself keeps a key for good.
    */
   private keyLifetime(): number {
     const set = Number(this.config?.get('MCP_KEY_LIFETIME_SECONDS'));
@@ -139,6 +141,14 @@ export class McpProxyService {
       };
     }
 
+    // A signed x402 payment is for the gateway alone. Whoever holds one can
+    // put it on chain, so it is never passed on to the operator's server.
+    const meta = payload?.params?._meta;
+    if (meta && typeof meta === 'object' && X402_PAYMENT in meta) {
+      const { [X402_PAYMENT]: _payment, ...rest } = meta;
+      rawBody = JSON.stringify({ ...payload, params: { ...payload.params, _meta: rest } });
+    }
+
     const server = await this.prisma.mcpServer.findFirst({
       where: { slug, isActive: true },
     });
@@ -164,7 +174,7 @@ export class McpProxyService {
         latencyMs: Date.now() - started,
       });
       if (speaksPaidCalls && response.status < 400) {
-        if (method === 'initialize') {
+        if (method === 'initialize' || method === 'server/discover') {
           const offer = await this.x402Offer(server);
           response.body = paid.advertise(
             response.body,
@@ -377,13 +387,13 @@ export class McpProxyService {
     // The caller's key, kept apart per server: the same key sent to two
     // servers is two calls, and one caller's key never meets another's.
     const key = auth && !('invalid' in auth) ? `mcp:${server.id}:${auth.idempotencyKey}` : null;
-    let hold: { credits: number; replayed: boolean } | null = null;
+    let hold: { credits: number } | null = null;
     // A key stands for one call. What that call is goes into the ledger row
     // with the charge, and a repeat is checked against it before any work.
     const digest = paid.callDigest({
       server: server.id,
-      tool: call.toolName,
-      arguments: payload?.params?.arguments,
+      method: call.method,
+      params: payload?.params,
     });
     if (auth && 'invalid' in auth) {
       return deny(paid.invalidPayment(id, auth.invalid), `invalid payment: ${auth.invalid}`);
@@ -429,8 +439,7 @@ export class McpProxyService {
         );
       }
       const earlier = await this.credits.chargeByKey(caller.userId, key!);
-      const stale = earlier && paid.repeatRefused(earlier, digest, this.keyLifetime());
-      if (stale) return deny(paid.invalidPayment(id, stale), 'key not repeatable');
+      if (earlier) return deny(paid.keyUsed(id, earlier, digest), 'key already charged');
       if (reserve) {
         const taken = await this.hold(server, caller, key!, cost, digest);
         if (!taken.ok && taken.pending) {
@@ -453,11 +462,12 @@ export class McpProxyService {
         }
         // Charged between the look above and the hold, by another call under
         // the same key: the same rule, still before any work.
-        const raced =
-          taken.replayed &&
-          taken.earlier &&
-          paid.repeatRefused(taken.earlier, digest, this.keyLifetime());
-        if (raced) return deny(paid.invalidPayment(id, raced), 'key not repeatable');
+        if (taken.replayed) {
+          return deny(
+            paid.keyUsed(id, taken.earlier ?? { metadata: {}, createdAt: new Date() }, digest),
+            'key already charged',
+          );
+        }
         hold = taken;
       } else {
         const balance = await this.credits.getBalance(caller.userId, server.serviceId);
@@ -477,15 +487,16 @@ export class McpProxyService {
     }
 
     const response = await this.forward(server, rawBody, mcpHeaders);
-    if (response.status >= 400 || paid.isJsonRpcError(response.body)) {
-      // A hold made for this call goes back; a replayed one was an earlier
-      // call's charge and stays.
-      if (hold && !hold.replayed) {
-        await this.credits.releaseHold({ userId: caller.userId, idempotencyKey: key! });
-      }
+    if (response.status >= 400 || (cost > 0 && !paid.hasResult(response.body))) {
+      if (hold) await this.credits.releaseHold({ userId: caller.userId, idempotencyKey: key! });
       await this.record(server.id, caller.userId, call.method, call.toolName, {
         outcome: 'upstream_error',
-        detail: response.status >= 400 ? `upstream ${response.status}` : 'upstream JSON-RPC error',
+        detail:
+          response.status >= 400
+            ? `upstream ${response.status}`
+            : paid.isJsonRpcError(response.body)
+              ? 'upstream JSON-RPC error'
+              : 'upstream answer is not a JSON-RPC result',
         latencyMs: Date.now() - call.started,
       });
       return response;
@@ -493,20 +504,14 @@ export class McpProxyService {
 
     let charged: Awaited<ReturnType<McpProxyService['charge']>>;
     if (hold) {
-      // A replayed hold is an earlier call's charge, already settled for what
-      // that call used; this answer does not change it.
-      const used = hold.replayed
-        ? hold.credits
-        : Math.min(this.used(server, response.body, cost), hold.credits);
-      const settled =
-        hold.replayed ||
-        (await this.credits.settleHold({
-          userId: caller.userId,
-          idempotencyKey: key!,
-          ...(used < hold.credits ? { amount: used } : {}),
-        }));
+      const used = Math.min(this.used(server, response.body, cost), hold.credits);
+      const settled = await this.credits.settleHold({
+        userId: caller.userId,
+        idempotencyKey: key!,
+        ...(used < hold.credits ? { amount: used } : {}),
+      });
       charged = settled
-        ? { ok: true, credits: used, replayed: hold.replayed }
+        ? { ok: true, credits: used, replayed: false }
         : { ok: false, credits: 0, reason: 'hold released before the upstream answered' };
     } else if (cost > 0 && key) {
       charged = await this.charge(
@@ -516,35 +521,33 @@ export class McpProxyService {
         key,
         digest,
       );
-      // Two different calls sent at once under one key: both passed the look
-      // before the work, one was charged, and this is the other. Its answer
-      // is withheld, so sending two for the price of one gains nothing.
-      const raced =
-        charged.replayed &&
-        charged.earlier &&
-        paid.repeatRefused(charged.earlier, digest, this.keyLifetime());
-      if (raced) {
+      // Two calls sent at once under one key: both passed the look before the
+      // work, one was charged, and this is the other. Its answer is withheld,
+      // so sending two for the price of one gains nothing.
+      if (charged.replayed) {
         await this.record(server.id, caller.userId, call.method, call.toolName, {
           outcome: 'unpaid',
           detail: 'answer withheld: the key was charged for another call',
           latencyMs: Date.now() - call.started,
         });
-        return answer(paid.invalidPayment(id, raced));
+        return answer(
+          paid.keyUsed(id, charged.earlier ?? { metadata: {}, createdAt: new Date() }, digest),
+        );
       }
     } else {
       charged = { ok: true, credits: 0, replayed: false };
     }
     const chargeId = await this.record(server.id, caller.userId, call.method, call.toolName, {
       outcome: cost <= 0 ? 'free' : charged.ok ? 'ok' : 'unpaid',
-      creditsCharged: charged.replayed ? 0 : charged.credits,
-      detail: charged.ok ? (charged.replayed ? 'replayed' : undefined) : charged.reason,
+      creditsCharged: charged.credits,
+      detail: charged.ok ? undefined : charged.reason,
       latencyMs: Date.now() - call.started,
     });
     if (auth) {
       response.body = paid.statement(response.body, {
         credits: charged.ok ? charged.credits : 0,
         chargeId,
-        replayed: Boolean(charged.replayed),
+        replayed: false,
       });
     }
     return response;
@@ -644,32 +647,29 @@ export class McpProxyService {
       return deny(paid.invalidPayment(id, begun.detail), `invalid payment: ${begun.detail}`);
     }
 
-    const response = await this.forward(server, rawBody, mcpHeaders);
-    if (response.status >= 400 || paid.isJsonRpcError(response.body)) {
-      if (begun.kind === 'claimed') await calls.release(begun.row);
-      await log(
-        'upstream_error',
-        response.status >= 400 ? `upstream ${response.status}` : 'upstream JSON-RPC error',
+    if (begun.kind === 'used') {
+      return deny(
+        paid.keyUsed(
+          id,
+          { metadata: { callDigest: 'same' }, createdAt: begun.row.createdAt },
+          'same',
+          { amount: begun.row.settledRaw ?? begun.row.valueRaw, unit: x402.unit },
+        ),
+        'key already paid',
       );
-      return response;
     }
 
-    if (begun.kind === 'replay') {
-      const chargeId = await log('ok', 'replayed');
-      const settledRaw = begun.row.settledRaw ?? begun.row.valueRaw;
-      response.body = paid.x402Statement(response.body, {
-        amount: settledRaw,
-        unit: x402.unit,
-        chargeId,
-        replayed: true,
-        confirmed: begun.row.status === 'mined' || begun.row.status === 'zero',
-        response: calls.response({
-          success: true,
-          payer: begun.row.payer,
-          amount: settledRaw,
-          transaction: begun.row.txHash,
-        }),
-      });
+    const response = await this.forward(server, rawBody, mcpHeaders);
+    if (response.status >= 400 || !paid.hasResult(response.body)) {
+      await calls.release(begun.row);
+      await log(
+        'upstream_error',
+        response.status >= 400
+          ? `upstream ${response.status}`
+          : paid.isJsonRpcError(response.body)
+            ? 'upstream JSON-RPC error'
+            : 'upstream answer is not a JSON-RPC result',
+      );
       return response;
     }
 
