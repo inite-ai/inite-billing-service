@@ -416,6 +416,10 @@ model McpServer {
   /// named here costs creditsPerCall. Not used with featureCode, whose rate
   /// is the feature's.
   toolPrices          Json?   @map("tool_prices")
+  /// What one credit costs a caller who pays a call directly by x402, in
+  /// USDC's smallest unit. Null: this server is not paid by x402. Not used
+  /// with featureCode, whose quotas a direct payment would walk around.
+  x402CreditPrice     String? @map("x402_credit_price") @db.VarChar(20)
 
   metadata  Json?    @default("{}")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -1115,7 +1119,7 @@ model X402RelayerKey {
 /// An x402 authorization we took on to settle: claimed before it is sent, so
 /// one signed payment can never be put on chain or counted twice.
 /// An EIP-3009 authorization the relayer puts on chain: an x402 payment for an
-/// order, or a withdrawal from an INITE wallet. One table, so both share the
+/// order or for one MCP tool call, or a withdrawal from an INITE wallet. One table, so all share the
 /// single-use claim on (payer, nonce) and the relayer's daily fee budget.
 model X402Payment {
   id           String   @id @default(uuid()) @db.Uuid
@@ -1125,6 +1129,13 @@ model X402Payment {
   invoiceId    String?  @map("invoice_id") @db.VarChar(255)
   /// The wallet withdrawal this authorization carries out.
   withdrawalId String?  @unique @map("withdrawal_id") @db.Uuid
+  /// The proxied MCP server whose tool call this authorization pays.
+  mcpServerId  String?  @map("mcp_server_id") @db.Uuid
+  /// The caller and their idempotency key for that call: one payment per key.
+  callKey      String?  @map("call_key") @db.VarChar(400)
+  /// SHA-256 of what the call was (server, tool, arguments, terms, key), hex.
+  /// A key that comes back with another call is refused.
+  fingerprint  String?  @db.VarChar(64)
   payer        String   @db.VarChar(64)
   /// EIP-3009 nonce, lower-case hex.
   nonce        String   @db.VarChar(66)
@@ -1140,6 +1151,7 @@ model X402Payment {
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([payer, nonce])
+  @@unique([mcpServerId, callKey])
   @@index([orderId])
   @@index([createdAt])
   @@map("x402_payments")

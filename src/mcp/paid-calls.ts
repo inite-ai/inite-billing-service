@@ -30,6 +30,8 @@ export interface Amount {
 export interface Authorization {
   /** Whole credits: the ledger has no fractions, so a fractional ceiling is rounded down. */
   maxCredits: number;
+  /** `max.amount` as it was written, for a method that does not count in credits. */
+  max: string;
   unit: string;
   idempotencyKey: string;
   method: string;
@@ -40,12 +42,20 @@ export type RefusalReason =
 
 const credits = (n: number): Amount => ({ amount: String(n), unit: CREDIT_UNIT });
 
+/** What a method other than `prepaid` adds to the terms: x402's own requirements, in its unit. */
+export interface X402Terms {
+  unit: string;
+  accepts: Record<string, unknown>;
+}
+
 const record = (v: unknown): Record<string, any> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : null;
 
 /** What the gateway advertises for a server that charges per call. */
-export function capability(): Record<string, unknown> {
-  return { units: [CREDIT_UNIT], methods: ['prepaid'] };
+export function capability(x402Unit?: string | null): Record<string, unknown> {
+  return x402Unit
+    ? { units: [CREDIT_UNIT, x402Unit], methods: ['prepaid', 'x402'] }
+    : { units: [CREDIT_UNIT], methods: ['prepaid'] };
 }
 
 /**
@@ -90,6 +100,7 @@ export function authorization(payload: any): Authorization | null | { invalid: s
   return {
     // Longer than any balance can be is still a valid ceiling, and still above every price.
     maxCredits: whole.length > 15 ? Number.MAX_SAFE_INTEGER : parseInt(whole, 10),
+    max: max.amount,
     unit: max.unit,
     idempotencyKey: key,
     method: given.method ?? 'prepaid',
@@ -108,7 +119,16 @@ export function invalidPayment(id: unknown, why: string): string {
 export function refusal(
   id: unknown,
   reason: RefusalReason,
-  terms: { cost: number; balance?: number; topUpUrl?: string | null; x402Url?: string | null },
+  terms: {
+    cost: number;
+    balance?: number;
+    topUpUrl?: string | null;
+    x402Url?: string | null;
+    /** The call can also be paid directly by x402, on these terms. */
+    x402?: X402Terms | null;
+    /** The price in the unit the caller asked in, when that is not credits. */
+    price?: Amount;
+  },
 ): string {
   const prepaid: Record<string, unknown> = { method: 'prepaid' };
   if (terms.balance !== undefined) prepaid.balance = credits(terms.balance);
@@ -118,9 +138,9 @@ export function refusal(
   if (terms.x402Url) prepaid.x402Url = terms.x402Url;
   return error(id, PAYMENT_REQUIRED, 'Payment required', {
     reason,
-    price: credits(terms.cost),
+    price: terms.price ?? credits(terms.cost),
     basis: 'fixed',
-    accepts: [prepaid],
+    accepts: terms.x402 ? [prepaid, { method: 'x402', ...terms.x402.accepts }] : [prepaid],
   });
 }
 
@@ -144,11 +164,11 @@ function withResult(body: string, change: (result: Record<string, any>) => void)
 }
 
 /** `initialize` / `server/discover`: the server charges, and says so. */
-export function advertise(body: string): string {
+export function advertise(body: string, x402Unit?: string | null): string {
   return withResult(body, (result) => {
     const capabilities = record(result.capabilities) ?? (result.capabilities = {});
     const extensions = record(capabilities.extensions) ?? (capabilities.extensions = {});
-    extensions[PAID_CALLS] = capability();
+    extensions[PAID_CALLS] = capability(x402Unit);
   });
 }
 
@@ -163,6 +183,9 @@ export function priceTools(body: string, costOf: (tool: string | null) => number
       meta[PAID_CALLS] = {
         price: credits(costOf(typeof t.name === 'string' ? t.name : null)),
         basis: 'fixed',
+        // The gateway cannot tell an operator's refusal from its answer: a
+        // result is charged whether or not it says `isError`.
+        chargesErrors: true,
       };
     }
   });
@@ -180,6 +203,58 @@ export function statement(
       ...(charge.chargeId ? { chargeId: charge.chargeId } : {}),
       method: 'prepaid',
       replayed: charge.replayed,
+    };
+  });
+}
+
+/**
+ * An unpaid or wrongly paid call of the `x402` method, in x402's own form for
+ * MCP: a tool result with `isError`, the `PaymentRequired` object both as
+ * structured content and as text. A client written for x402 alone reads it.
+ */
+export function x402Required(
+  id: unknown,
+  required: Record<string, unknown>,
+  response?: Record<string, unknown>,
+): string {
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    id: id ?? null,
+    result: {
+      isError: true,
+      structuredContent: required,
+      content: [{ type: 'text', text: JSON.stringify(required) }],
+      ...(response ? { _meta: { 'x402/payment-response': response } } : {}),
+    },
+  });
+}
+
+/** The statement and x402's settlement answer on a result paid by x402. */
+export function x402Statement(
+  body: string,
+  charge: {
+    amount: string;
+    unit: string;
+    chargeId: string | null;
+    replayed: boolean;
+    response: Record<string, any>;
+    confirmed: boolean;
+  },
+): string {
+  return withResult(body, (result) => {
+    const meta = record(result._meta) ?? (result._meta = {});
+    meta['x402/payment-response'] = charge.response;
+    meta[PAID_CALLS] = {
+      charged: { amount: charge.amount, unit: charge.unit },
+      ...(charge.chargeId ? { chargeId: charge.chargeId } : {}),
+      method: 'x402',
+      replayed: charge.replayed,
+      settlement: {
+        transaction: charge.response.transaction,
+        network: charge.response.network,
+        payer: charge.response.payer,
+        ...(charge.confirmed ? {} : { status: 'confirming' }),
+      },
     };
   });
 }

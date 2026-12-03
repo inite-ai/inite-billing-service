@@ -1541,6 +1541,7 @@
         "organizationId": "ID организации в Turnkey",
         "relayerAddress": "Кошелёк для комиссий (аккаунт Turnkey, 0x…)",
         "turnkeyUserId": "ID API-пользователя Turnkey (для политики)",
+        "callsAddress": "Адрес для оплаты вызовов MCP через x402 (0x…, не принимающий кошелёк)",
         "balance": "Баланс кошелька для комиссий: {eth} ETH",
         "save": "Сохранить",
         "saved": "Настройки x402 сохранены",

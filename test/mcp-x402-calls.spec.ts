@@ -1,0 +1,544 @@
+import { getAddress, keccak256, toHex, verifyTypedData, type Hex, type PublicClient } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { McpProxyService } from '../src/mcp/mcp-proxy.service';
+import { McpX402Calls, callFingerprint, canonical, usdcUnit } from '../src/mcp/mcp-x402-calls';
+import { CREDIT_UNIT, PAID_CALLS } from '../src/mcp/paid-calls';
+import { Relayer } from '../src/adapters/crypto/x402/relayer';
+import { Authorization, typedData, usdcAddress } from '../src/adapters/crypto/x402/protocol';
+import { parseCryptoSettings } from '../src/adapters/crypto/crypto-config';
+
+const forward = jest.fn();
+jest.mock('../src/workers/ssrf-guard', () => ({
+  assertPublicUrl: jest.fn().mockResolvedValue({ ok: true, addresses: ['203.0.113.10'] }),
+}));
+jest.mock('../src/workers/pinned-post', () => ({
+  postToPinnedAddress: (...args: any[]) => forward(...args),
+}));
+
+/**
+ * One tool call paid directly by x402, on the gateway. Only the chain and
+ * Turnkey are faked; the payment is really signed and really checked.
+ *
+ * What must hold: the operator's server is not called for a payment that does
+ * not pay this call; nothing reaches the chain for a call that failed; one
+ * payment pays for one call; the money goes to the address for calls, never
+ * to a wallet invoices are paid to.
+ */
+describe('MCP gateway: a tool call paid by x402', () => {
+  const WALLET = getAddress('0x2222222222222222222222222222222222222222');
+  const CALLS = getAddress('0x4444444444444444444444444444444444444444');
+  const RELAYER = getAddress('0x3333333333333333333333333333333333333333');
+  const payer = privateKeyToAccount(generatePrivateKey());
+  const KEY = 'call_0123456789abcdef';
+
+  const chain = { sent: [] as Hex[], used: new Set<string>(), balance: 10_000_000n };
+  let receipt: 'success' | 'reverted' = 'success';
+  const client = {
+    verifyTypedData: (args: any) => verifyTypedData(args),
+    readContract: async ({ functionName, args }: any) =>
+      functionName === 'authorizationState'
+        ? chain.used.has(`${args[0].toLowerCase()}:${args[1]}`)
+        : chain.balance,
+    estimateGas: async () => 80_000n,
+    estimateFeesPerGas: async () => ({ maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1n }),
+    getTransactionCount: async () => chain.sent.length,
+    sendRawTransaction: async ({ serializedTransaction }: any) => {
+      chain.sent.push(serializedTransaction);
+      return keccak256(serializedTransaction);
+    },
+    waitForTransactionReceipt: async ({ hash }: any) => ({
+      status: receipt,
+      transactionHash: hash,
+      gasUsed: 70_000n,
+      effectiveGasPrice: 10_000_000n,
+    }),
+  } as unknown as PublicClient;
+  const signer = { address: RELAYER, signTransaction: async (unsigned: Hex) => unsigned };
+
+  const server = (overrides: any = {}) => ({
+    id: '11111111-1111-4111-8111-111111111111',
+    serviceId: 'svc-a',
+    slug: 'weather',
+    name: 'Weather tools',
+    upstreamUrl: 'https://tools.example.com/mcp',
+    upstreamHeaders: {},
+    isActive: true,
+    pricingMode: 'per_call',
+    creditsPerCall: 2,
+    toolPrices: null,
+    x402CreditPrice: '10000',
+    featureCode: null,
+    requiredEntitlement: null,
+    priceCode: null,
+    ...overrides,
+  });
+
+  /** The claims table, with both of its unique indexes. */
+  const payments = () => {
+    const rows: any[] = [];
+    const clash = (d: any) =>
+      rows.some(
+        (r) =>
+          (r.payer === d.payer && r.nonce === d.nonce) ||
+          (d.mcpServerId && r.mcpServerId === d.mcpServerId && r.callKey === d.callKey),
+      );
+    return {
+      rows,
+      create: async ({ data }: any) => {
+        if (clash(data)) throw Object.assign(new Error('unique'), { code: 'P2002' });
+        const row = { id: `claim-${rows.length + 1}`, status: 'claimed', txHash: null, ...data };
+        rows.push(row);
+        return row;
+      },
+      findUnique: async ({ where }: any) =>
+        rows.find((r) =>
+          where.payer_nonce
+            ? r.payer === where.payer_nonce.payer && r.nonce === where.payer_nonce.nonce
+            : r.mcpServerId === where.mcpServerId_callKey.mcpServerId &&
+              r.callKey === where.mcpServerId_callKey.callKey,
+        ) ?? null,
+      findMany: async () => rows,
+      update: async ({ where, data }: any) =>
+        Object.assign(
+          rows.find((r) => r.id === where.id),
+          data,
+        ),
+      delete: async ({ where }: any) =>
+        rows.splice(
+          rows.findIndex((r) => r.id === where.id),
+          1,
+        ),
+      deleteMany: async ({ where }: any) => {
+        const i = rows.findIndex((r) => r.id === where.id && r.status === where.status);
+        if (i >= 0) rows.splice(i, 1);
+      },
+    };
+  };
+
+  const build = (opts: { row?: any; on?: boolean; callsAddress?: string | null } = {}) => {
+    const x402Payment = payments();
+    const prisma: any = {
+      mcpServer: { findFirst: jest.fn().mockResolvedValue(opts.row ?? server()) },
+      mcpCall: { create: jest.fn().mockResolvedValue({ id: 'call-1' }) },
+      meteredFeature: { findUnique: jest.fn().mockResolvedValue({ creditsPerUnit: '3' }) },
+      paymentProvider: {
+        findUnique: jest.fn().mockResolvedValue({
+          isActive: true,
+          config: {
+            wallets: { BASE: WALLET },
+            x402: {
+              organizationId: 'org',
+              relayerAddress: RELAYER,
+              ...(opts.callsAddress === null ? {} : { callsAddress: opts.callsAddress ?? CALLS }),
+            },
+          },
+        }),
+      },
+      x402Payment,
+      $executeRaw: jest.fn(),
+    };
+    prisma.$transaction = async (fn: any) => fn(prisma);
+    const config: any = {
+      get: (k: string) =>
+        k === 'MCP_PAID_CALLS_ENABLED'
+          ? 'true'
+          : k === 'MCP_X402_CALLS_ENABLED'
+            ? String(opts.on ?? true)
+            : k === 'FRONTEND_URL'
+              ? 'https://billing.test'
+              : undefined,
+    };
+    const calls = new McpX402Calls(prisma, config);
+    (calls as any).settlements.relayer = async () => new Relayer(signer as any, client);
+    const credits = { getBalance: jest.fn(async () => ({ balance: 0 })), consume: jest.fn() };
+    const service = new McpProxyService(
+      prisma,
+      credits as any,
+      { getUserEntitlementsByUserId: jest.fn().mockResolvedValue([]) } as any,
+      { createSession: jest.fn().mockResolvedValue(null) } as any,
+      config,
+      undefined,
+      calls,
+    );
+    return { service, prisma, credits, rows: x402Payment.rows };
+  };
+
+  const caller = { userId: 'user-1', isService: false, roles: [] };
+  const declares = {
+    'io.modelcontextprotocol/clientCapabilities': {
+      extensions: { [PAID_CALLS]: { methods: ['x402', 'prepaid'] } },
+    },
+  };
+
+  const sign = async (overrides: Partial<Authorization> = {}) => {
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    const authorization: Authorization = {
+      from: payer.address,
+      to: CALLS,
+      value: 20_000n,
+      validAfter: now - 60n,
+      validBefore: now + 110n,
+      nonce: toHex(crypto.getRandomValues(new Uint8Array(32))),
+      ...overrides,
+    };
+    const signature = await payer.signTypedData(typedData(authorization));
+    const a = authorization;
+    return {
+      x402Version: 2,
+      accepted: { scheme: 'exact', network: 'eip155:8453', asset: usdcAddress(), payTo: CALLS },
+      payload: {
+        signature,
+        authorization: {
+          from: a.from,
+          to: a.to,
+          value: a.value.toString(),
+          validAfter: a.validAfter.toString(),
+          validBefore: a.validBefore.toString(),
+          nonce: a.nonce,
+        },
+      },
+      extensions: { 'payment-identifier': { info: { required: true, id: KEY } } },
+    };
+  };
+
+  const call = (
+    opts: { payment?: any; max?: string; key?: string; args?: any; method?: string } = {},
+  ) => ({
+    jsonrpc: '2.0',
+    id: 7,
+    method: 'tools/call',
+    params: {
+      name: 'forecast',
+      arguments: opts.args ?? { city: 'Lisbon' },
+      _meta: {
+        ...declares,
+        [PAID_CALLS]: {
+          max: { amount: opts.max ?? '20000', unit: usdcUnit() },
+          idempotencyKey: opts.key ?? KEY,
+          method: opts.method ?? 'x402',
+        },
+        ...(opts.payment ? { 'x402/payment': opts.payment } : {}),
+      },
+    },
+  });
+
+  const ok = () => ({
+    status: 200,
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 7,
+      result: { content: [{ type: 'text', text: 'sunny' }] },
+    }),
+    contentType: 'application/json',
+  });
+  const parse = (r: { body: string }) => JSON.parse(r.body);
+  const outcomes = (prisma: any) => prisma.mcpCall.create.mock.calls.map((c: any) => c[0].data);
+
+  beforeEach(() => {
+    forward.mockReset();
+    forward.mockImplementation(async () => ok());
+    chain.sent.length = 0;
+    chain.used.clear();
+    chain.balance = 10_000_000n;
+    receipt = 'success';
+  });
+
+  it('says it takes x402 and names its terms in a refusal', async () => {
+    const { service } = build();
+    forward.mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { capabilities: {} } }),
+      contentType: 'application/json',
+    });
+    const init = await service.handle(
+      'weather',
+      caller,
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { capabilities: { extensions: { [PAID_CALLS]: {} } } },
+      },
+      '{}',
+    );
+    expect(parse(init).result.capabilities.extensions[PAID_CALLS]).toEqual({
+      units: [CREDIT_UNIT, usdcUnit()],
+      methods: ['prepaid', 'x402'],
+    });
+
+    const bare = { ...call(), params: { name: 'forecast', _meta: declares } };
+    const refused = parse(await service.handle('weather', caller, bare, '{}'));
+    expect(refused.error.code).toBe(-32402);
+    expect(refused.error.data.accepts[1]).toMatchObject({
+      method: 'x402',
+      scheme: 'exact',
+      network: 'eip155:8453',
+      amount: '20000',
+      payTo: CALLS,
+    });
+    expect(forward).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers an unpaid call in x402 form, without calling the server', async () => {
+    const { service } = build();
+    const result = parse(await service.handle('weather', caller, call(), '{}')).result;
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.accepts[0]).toMatchObject({ amount: '20000', payTo: CALLS });
+    expect(result.structuredContent.extensions['payment-identifier'].info.required).toBe(true);
+    expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
+    expect(forward).not.toHaveBeenCalled();
+  });
+
+  it('runs the call, then settles the payment to the address for calls', async () => {
+    const { service, prisma, rows, credits } = build();
+    const result = parse(
+      await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+    ).result;
+
+    expect(result.content[0].text).toBe('sunny');
+    expect(chain.sent).toHaveLength(1);
+    expect(chain.sent[0].toLowerCase()).toContain(CALLS.slice(2).toLowerCase());
+    expect(chain.sent[0].toLowerCase()).not.toContain(WALLET.slice(2).toLowerCase());
+    expect(result._meta['x402/payment-response']).toMatchObject({
+      success: true,
+      network: 'eip155:8453',
+      payer: payer.address,
+      amount: '20000',
+    });
+    expect(result._meta[PAID_CALLS]).toMatchObject({
+      charged: { amount: '20000', unit: usdcUnit() },
+      method: 'x402',
+      replayed: false,
+      chargeId: 'call-1',
+      settlement: { transaction: keccak256(chain.sent[0]), payer: payer.address },
+    });
+    expect(result._meta[PAID_CALLS].settlement.status).toBeUndefined();
+    expect(rows[0]).toMatchObject({ status: 'mined', mcpServerId: server().id });
+    expect(rows[0].callKey).toBe(`user-1:${KEY}`);
+    expect(outcomes(prisma).at(-1).outcome).toBe('ok');
+    // The credit ledger is not part of it.
+    expect(credits.consume).not.toHaveBeenCalled();
+  });
+
+  it('does not call the server for a payment that does not pay this call', async () => {
+    const { service } = build();
+    const wrong = [
+      await sign({ value: 19_999n }),
+      await sign({ to: WALLET }),
+      await sign({ validBefore: BigInt(Math.floor(Date.now() / 1000)) + 5n }),
+    ];
+    for (const payment of wrong) {
+      const result = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent.error).not.toBe('Payment required');
+    }
+    const forged = await sign();
+    forged.payload.authorization.value = '20000';
+    forged.payload.signature = (await sign()).payload.signature;
+    const result = parse(
+      await service.handle('weather', caller, call({ payment: forged }), '{}'),
+    ).result;
+    expect(result.structuredContent.error).toMatch(/signature/);
+
+    chain.balance = 1n;
+    const poor = parse(
+      await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+    ).result;
+    expect(poor.structuredContent.error).toMatch(/enough USDC/);
+
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(0);
+  });
+
+  it('refuses a price above the ceiling, a ceiling in another unit, a short key', async () => {
+    const { service } = build();
+    const payment = await sign();
+
+    const over = parse(
+      await service.handle('weather', caller, call({ payment, max: '19999' }), '{}'),
+    );
+    expect(over.error.data.reason).toBe('over_max');
+    expect(over.error.data.price).toEqual({ amount: '20000', unit: usdcUnit() });
+
+    const body = call({ payment });
+    body.params._meta[PAID_CALLS].max.unit = CREDIT_UNIT;
+    expect(parse(await service.handle('weather', caller, body, '{}')).error.data.reason).toBe(
+      'unit_mismatch',
+    );
+
+    const short = parse(
+      await service.handle('weather', caller, call({ payment, key: 'k1' }), '{}'),
+    );
+    expect(short.error.data.reason).toBe('invalid_payment');
+
+    const fraction = parse(
+      await service.handle('weather', caller, call({ payment, max: '20000.5' }), '{}'),
+    );
+    expect(fraction.error.data.reason).toBe('invalid_payment');
+
+    expect(forward).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing to the chain for a call the server failed', async () => {
+    const { service, rows, prisma } = build();
+    forward.mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 7, error: { code: -32000, message: 'boom' } }),
+      contentType: 'application/json',
+    });
+    const payment = await sign();
+    const failed = parse(await service.handle('weather', caller, call({ payment }), '{}'));
+
+    expect(failed.error.message).toBe('boom');
+    expect(chain.sent).toHaveLength(0);
+    expect(rows).toHaveLength(0);
+    expect(outcomes(prisma).at(-1).outcome).toBe('upstream_error');
+
+    // The same payment and key still pay for the call once it works.
+    const again = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+    expect(again._meta[PAID_CALLS].replayed).toBe(false);
+    expect(chain.sent).toHaveLength(1);
+  });
+
+  it('settles a repeated call once and marks the repeat', async () => {
+    const { service } = build();
+    const payment = await sign();
+    await service.handle('weather', caller, call({ payment }), '{}');
+    chain.used.add(`${payer.address.toLowerCase()}:${payment.payload.authorization.nonce}`);
+
+    const repeat = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+
+    expect(chain.sent).toHaveLength(1);
+    expect(repeat._meta[PAID_CALLS]).toMatchObject({
+      replayed: true,
+      charged: { amount: '20000', unit: usdcUnit() },
+      settlement: { transaction: keccak256(chain.sent[0]) },
+    });
+  });
+
+  it('refuses a key that comes back with another call or another payment', async () => {
+    const { service } = build();
+    const payment = await sign();
+    await service.handle('weather', caller, call({ payment }), '{}');
+    forward.mockClear();
+
+    const otherArgs = parse(
+      await service.handle('weather', caller, call({ payment, args: { city: 'Porto' } }), '{}'),
+    );
+    expect(otherArgs.error.data).toMatchObject({ reason: 'invalid_payment' });
+    expect(otherArgs.error.data.detail).toMatch(/another call/);
+
+    const otherPayment = parse(
+      await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+    );
+    expect(otherPayment.error.data.detail).toMatch(/another payment/);
+
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(1);
+  });
+
+  it('does not let one payment pay for two calls', async () => {
+    const { service } = build();
+    const payment = await sign();
+    await service.handle('weather', caller, call({ payment }), '{}');
+    chain.used.add(`${payer.address.toLowerCase()}:${payment.payload.authorization.nonce}`);
+    forward.mockClear();
+
+    const second = parse(
+      await service.handle(
+        'weather',
+        caller,
+        call({ payment, key: 'call_another_key_0001', args: { city: 'Porto' } }),
+        '{}',
+      ),
+    );
+    expect(second.error?.data.reason ?? second.result.structuredContent.error).toBeTruthy();
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(1);
+  });
+
+  it('lets one of two simultaneous calls with the same payment through', async () => {
+    const { service } = build();
+    const payment = await sign();
+    forward.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      return ok();
+    });
+
+    const answers = await Promise.all([
+      service.handle('weather', caller, call({ payment }), '{}'),
+      service.handle('weather', caller, call({ payment }), '{}'),
+    ]);
+
+    expect(forward).toHaveBeenCalledTimes(1);
+    expect(chain.sent).toHaveLength(1);
+    expect(
+      answers.map(parse).filter((a) => a.error?.data.reason === 'invalid_payment'),
+    ).toHaveLength(1);
+  });
+
+  it('withholds the answer when the settlement fails after the call', async () => {
+    const { service, prisma } = build();
+    receipt = 'reverted';
+    const result = parse(
+      await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+    ).result;
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('sunny');
+    expect(result._meta['x402/payment-response']).toMatchObject({
+      success: false,
+      errorReason: 'settlement_reverted',
+    });
+    expect(outcomes(prisma).at(-1).outcome).toBe('unpaid');
+  });
+
+  it('is not offered while switched off, without an address, or without a price', async () => {
+    for (const opts of [
+      { on: false },
+      { callsAddress: null },
+      // An address invoices are paid to is not an address for calls.
+      { callsAddress: WALLET },
+      { row: server({ x402CreditPrice: null }) },
+      { row: server({ featureCode: 'chat' }) },
+    ]) {
+      const { service } = build(opts);
+      const refused = parse(
+        await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+      );
+      expect(refused.error?.data.reason ?? 'ran').toBe('unsupported_method');
+      expect(refused.error.data.accepts).toHaveLength(1);
+    }
+    expect(forward).not.toHaveBeenCalled();
+  });
+
+  it('drops an address for calls that is a receiving wallet', () => {
+    const parsed = (callsAddress: string) =>
+      parseCryptoSettings({
+        isActive: true,
+        config: { wallets: { EVM: WALLET }, x402: { callsAddress } },
+      })!.x402.callsAddress;
+    expect(parsed(WALLET.toLowerCase())).toBeUndefined();
+    expect(parsed(CALLS)).toBe(CALLS);
+    expect(parsed('0x12')).toBeUndefined();
+  });
+
+  it('fingerprints a call the same way whatever the order of its keys', () => {
+    expect(canonical({ b: 1, a: [true, null, 'x'], c: { z: 1, y: 2 } })).toBe(
+      '{"a":[true,null,"x"],"b":1,"c":{"y":2,"z":1}}',
+    );
+    const base = {
+      server: 'https://billing.test/mcp/s/weather',
+      tool: 'forecast',
+      payTo: CALLS,
+      asset: usdcUnit(),
+      max: '20000',
+      idempotencyKey: KEY,
+    };
+    const one = callFingerprint({ ...base, arguments: { a: 1, b: 2 } });
+    expect(callFingerprint({ ...base, arguments: { b: 2, a: 1 } })).toBe(one);
+    expect(callFingerprint({ ...base, arguments: { a: 1, b: 3 } })).not.toBe(one);
+    expect(callFingerprint({ ...base, tool: 'other', arguments: { a: 1, b: 2 } })).not.toBe(one);
+  });
+});

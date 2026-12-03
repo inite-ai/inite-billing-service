@@ -10,6 +10,7 @@ import { assertPublicUrl } from '../workers/ssrf-guard';
 import { postToPinnedAddress } from '../workers/pinned-post';
 import { McpCaller } from './mcp-tools.service';
 import * as paid from './paid-calls';
+import { McpX402Calls, Offer, X402_PAYMENT, usdcUnit, validCallKey } from './mcp-x402-calls';
 
 /** A proxied answer is a whole HTTP response to hand back unchanged. */
 export interface ProxiedResponse {
@@ -43,7 +44,17 @@ export class McpProxyService {
     private readonly checkout: CheckoutService,
     @Optional() private readonly config?: ConfigService,
     @Optional() private readonly x402?: X402Service,
+    @Optional() private readonly x402Calls?: McpX402Calls,
   ) {}
+
+  /** Whether a call of this server can be paid directly by x402 now. Never fails a call. */
+  private async x402Offer(server: any): Promise<Offer | null> {
+    if (!this.x402Calls) return null;
+    return this.x402Calls.offer(server).catch((error: any) => {
+      this.logger.warn(`x402 for ${server.slug} is unavailable: ${error?.message}`);
+      return null;
+    });
+  }
 
   /**
    * The paid-calls extension is answered only where an operator of this
@@ -133,7 +144,10 @@ export class McpProxyService {
         latencyMs: Date.now() - started,
       });
       if (speaksPaidCalls && response.status < 400) {
-        if (method === 'initialize') response.body = paid.advertise(response.body);
+        if (method === 'initialize') {
+          const offer = await this.x402Offer(server);
+          response.body = paid.advertise(response.body, offer ? usdcUnit() : null);
+        }
         if (method === 'tools/list') {
           const flat = await this.costOf(server, null);
           response.body = paid.priceTools(response.body, (tool) =>
@@ -331,16 +345,37 @@ export class McpProxyService {
     }
 
     if (cost > 0) {
-      if (!auth) return deny(paid.refusal(id, 'payment_required', { cost }), 'no authorization');
+      const offer = await this.x402Offer(server);
+      const x402 =
+        offer && this.x402Calls
+          ? {
+              unit: usdcUnit(),
+              accepts: this.x402Calls.accepts(offer, BigInt(cost) * offer.perCredit),
+            }
+          : null;
+      if (!auth) {
+        return deny(paid.refusal(id, 'payment_required', { cost, x402 }), 'no authorization');
+      }
+      if (auth.method === 'x402' && offer && call.toolName) {
+        return this.x402Call(server, caller, payload, rawBody, mcpHeaders, call, {
+          cost,
+          auth,
+          offer,
+          x402: x402!,
+        });
+      }
       if (auth.method !== 'prepaid') {
-        return deny(paid.refusal(id, 'unsupported_method', { cost }), `method ${auth.method}`);
+        return deny(
+          paid.refusal(id, 'unsupported_method', { cost, x402 }),
+          `method ${auth.method}`,
+        );
       }
       if (auth.unit !== paid.CREDIT_UNIT) {
-        return deny(paid.refusal(id, 'unit_mismatch', { cost }), `unit ${auth.unit}`);
+        return deny(paid.refusal(id, 'unit_mismatch', { cost, x402 }), `unit ${auth.unit}`);
       }
       if (auth.maxCredits < cost) {
         return deny(
-          paid.refusal(id, 'over_max', { cost }),
+          paid.refusal(id, 'over_max', { cost, x402 }),
           `price ${cost} over the caller's ceiling ${auth.maxCredits}`,
         );
       }
@@ -356,6 +391,7 @@ export class McpProxyService {
           return deny(
             paid.refusal(id, 'insufficient_funds', {
               cost,
+              x402,
               balance: taken.balance,
               ...(await this.topUp(server, caller)),
             }),
@@ -369,6 +405,7 @@ export class McpProxyService {
           return deny(
             paid.refusal(id, 'insufficient_funds', {
               cost,
+              x402,
               balance: balance.balance,
               ...(await this.topUp(server, caller)),
             }),
@@ -419,6 +456,160 @@ export class McpProxyService {
         replayed: Boolean(charged.replayed),
       });
     }
+    return response;
+  }
+
+  /**
+   * One tool call paid directly by x402 (see mcp-x402-calls.ts).
+   *
+   * Verify and claim the payment, call the operator's server, settle. A call
+   * that ends in an error gives the payment back unsent. If the settlement
+   * fails after the server answered, the answer is withheld: x402's transport
+   * says so, and a result handed out unpaid would make failing the
+   * settlement worth trying.
+   */
+  private async x402Call(
+    server: any,
+    caller: McpCaller,
+    payload: any,
+    rawBody: string,
+    mcpHeaders: Record<string, string>,
+    call: { method: string; toolName: string | null; started: number },
+    terms: { cost: number; auth: paid.Authorization; offer: Offer; x402: paid.X402Terms },
+  ): Promise<ProxiedResponse> {
+    const calls = this.x402Calls!;
+    const { cost, auth, offer, x402 } = terms;
+    const id = payload?.id ?? null;
+    const tool = call.toolName!;
+    const amount = BigInt(cost) * offer.perCredit;
+    const price = { amount: amount.toString(), unit: x402.unit };
+    const answer = (body: string): ProxiedResponse => ({
+      status: 200,
+      contentType: 'application/json',
+      body,
+    });
+    const log = (outcome: string, detail?: string) =>
+      this.record(server.id, caller.userId, call.method, tool, {
+        outcome,
+        detail,
+        latencyMs: Date.now() - call.started,
+      });
+    const deny = async (body: string, detail: string) => {
+      await log('denied', detail);
+      return answer(body);
+    };
+
+    if (auth.unit.toLowerCase() !== x402.unit) {
+      return deny(paid.refusal(id, 'unit_mismatch', { cost, x402, price }), `unit ${auth.unit}`);
+    }
+    if (!/^\d{1,78}$/.test(auth.max)) {
+      return deny(
+        paid.invalidPayment(id, "max.amount is a whole number of the asset's smallest unit."),
+        'invalid payment: fractional max',
+      );
+    }
+    if (BigInt(auth.max) < amount) {
+      return deny(
+        paid.refusal(id, 'over_max', { cost, x402, price }),
+        `price ${amount} over the caller's ceiling ${auth.max}`,
+      );
+    }
+    if (!validCallKey(auth.idempotencyKey)) {
+      return deny(
+        paid.invalidPayment(
+          id,
+          'With x402 the idempotencyKey is 16 to 128 letters, digits, hyphens or underscores.',
+        ),
+        'invalid payment: key',
+      );
+    }
+    const raw = payload?.params?._meta?.[X402_PAYMENT];
+    if (!raw) {
+      return deny(paid.x402Required(id, calls.required(offer, amount, tool)), 'no x402 payment');
+    }
+
+    const begun = await calls.begin({
+      server,
+      userId: caller.userId,
+      tool,
+      args: payload?.params?.arguments,
+      key: auth.idempotencyKey,
+      max: auth.max,
+      raw,
+      offer,
+      amount,
+    });
+    if (begun.kind === 'required') {
+      return deny(
+        paid.x402Required(id, calls.required(offer, amount, tool, begun.error)),
+        `x402 ${begun.reason}`,
+      );
+    }
+    if (begun.kind === 'invalid') {
+      return deny(paid.invalidPayment(id, begun.detail), `invalid payment: ${begun.detail}`);
+    }
+
+    const response = await this.forward(server, rawBody, mcpHeaders);
+    if (response.status >= 400 || paid.isJsonRpcError(response.body)) {
+      if (begun.kind === 'claimed') await calls.release(begun.row);
+      await log(
+        'upstream_error',
+        response.status >= 400 ? `upstream ${response.status}` : 'upstream JSON-RPC error',
+      );
+      return response;
+    }
+
+    if (begun.kind === 'replay') {
+      const chargeId = await log('ok', 'replayed');
+      response.body = paid.x402Statement(response.body, {
+        ...price,
+        chargeId,
+        replayed: true,
+        confirmed: begun.row.status === 'mined',
+        response: calls.response({
+          success: true,
+          payer: begun.row.payer,
+          amount: begun.row.valueRaw,
+          transaction: begun.row.txHash,
+        }),
+      });
+      return response;
+    }
+
+    const payer = begun.payment.authorization.from;
+    const settled = await calls.settle(offer, begun.payment, begun.row);
+    if (!settled.ok) {
+      await log('unpaid', `x402 settlement failed: ${settled.reason}`);
+      return answer(
+        paid.x402Required(
+          id,
+          calls.required(offer, amount, tool, 'Settlement failed'),
+          calls.response({
+            success: false,
+            payer,
+            amount: price.amount,
+            transaction: settled.transaction,
+            errorReason: settled.reason,
+          }),
+        ),
+      );
+    }
+    const chargeId = await log(
+      'ok',
+      `x402 ${price.amount} of USDC on Base, ${settled.transaction}`,
+    );
+    response.body = paid.x402Statement(response.body, {
+      ...price,
+      chargeId,
+      replayed: false,
+      confirmed: settled.confirmed,
+      response: calls.response({
+        success: true,
+        payer,
+        amount: price.amount,
+        transaction: settled.transaction,
+      }),
+    });
     return response;
   }
 

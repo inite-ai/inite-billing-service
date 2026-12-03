@@ -217,6 +217,41 @@ When the x402 rail is live, an `insufficient_funds` refusal also carries `x402Ur
 `topUpUrl`: the same top-up, payable in USDC on Base by a wallet with no person present. The
 payment buys credits through the checkout; the call is then made again and paid from the balance.
 
+### A call paid directly by x402
+
+With `MCP_X402_CALLS_ENABLED=true` on the billing service, a server that names what a credit
+costs in USDC can be paid for one call at a time, with no balance:
+
+```json
+{ "creditsPerCall": 2, "x402CreditPrice": "10000" }
+```
+
+`x402CreditPrice` is in USDC's smallest unit, as a string: `"10000"` is 0.01 USDC, so the call
+above costs 0.02 USDC. It needs `per_call` pricing in credits, not a `featureCode`.
+
+- The gateway then declares `"methods": ["prepaid", "x402"]`, and a refusal lists the x402 terms
+  under `accepts` beside the balance.
+- The client sends `"method": "x402"`, a `max` in the asset
+  (`eip155:8453/erc20:0x8335…2913`, smallest unit) and an `idempotencyKey` of 16 to 128 letters,
+  digits, hyphens or underscores, with the payment in `_meta["x402/payment"]` as
+  [x402's MCP transport](https://github.com/coinbase/x402/blob/main/specs/transports-v2/mcp.md)
+  has it. Without the payment the answer is x402's own: a result with `isError` and the
+  `PaymentRequired` object.
+- The order is verify, call, settle. A payment that does not pay this call (amount, recipient,
+  signature, funds, a window shorter than 30 seconds) never reaches your server. A call your
+  server failed sends nothing to the chain. If the settlement fails after your server answered,
+  the answer is withheld.
+- The key is bound to the call: the same key with another tool, other arguments or another
+  payment is refused. A repeat of the same call is answered again, marked `replayed`, until the
+  payment's validity ends, and settled once.
+- The result carries `_meta["x402/payment-response"]` and a statement with `"method": "x402"`,
+  the amount in USDC and the transaction.
+
+The money goes to an address set in admin, Crypto, x402 ("Address for MCP tool calls"). It must
+not be a wallet invoices are paid to: the rail matches a transfer into those to an open invoice
+by its amount. Calls paid this way do not touch the credit balance; they are in the call log
+with the amount and the transaction.
+
 ## Limits
 
 - Stateless: every request is a `POST`; `GET` and `DELETE` get `405`.

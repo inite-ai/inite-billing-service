@@ -166,7 +166,11 @@ describe('MCP gateway: paid calls', () => {
         '{}',
       );
 
-      const price = { price: { amount: '2', unit: CREDIT_UNIT }, basis: 'fixed' };
+      const price = {
+        price: { amount: '2', unit: CREDIT_UNIT },
+        basis: 'fixed',
+        chargesErrors: true,
+      };
       expect(JSON.parse(res.body).result.tools).toEqual([
         { name: 'forecast', _meta: { [PAID_CALLS]: price } },
         { name: 'radar', _meta: { theirs: 1, [PAID_CALLS]: price } },
