@@ -26,6 +26,7 @@ import {
   settledTransaction,
 } from './x402-client';
 import { PayeeDidError, isPayeeOf } from './payee-did';
+import { toolCallText, toolMeta, toolTerms, validToolKey } from './tool-payment';
 import {
   UptoPlan,
   planUpto,
@@ -39,6 +40,19 @@ import { X402_NETWORK } from '../adapters/crypto/x402/protocol';
 const SIGN_RAW_PAYLOAD_PATH = '/public/v1/submit/sign_raw_payload';
 /** Headers an agent may not set on the request billing makes for it. */
 const BLOCKED_HEADERS = /^(host|cookie|authorization|proxy-|x-payment|payment-|content-length)/i;
+
+export interface ToolPaymentInput {
+  /** The MCP server's URL, as the agent calls it. */
+  server: string;
+  tool: string;
+  arguments?: unknown;
+  /** What the server answered to the unpaid call: x402's PaymentRequired, or a paid-calls refusal's data. */
+  paymentRequired: unknown;
+  maxAmount: string;
+  /** The key of this call, also sent as the call's `idempotencyKey`. */
+  idempotencyKey: string;
+  payeeDid?: string;
+}
 
 export interface PayInput {
   url: string;
@@ -211,118 +225,16 @@ export class AgentPaymentsService {
       if (e instanceof X402ClientError) throw new PaymentRefused('unsupported_terms', e.message);
       throw e;
     }
-    const amount = formatUnits(terms.amount, 6);
-    // The agent's key signs only what its Turnkey policy allows, and a policy
-    // from before this was possible allows exact payments alone.
-    if (terms.scheme === 'upto' && limits.upto !== true) {
-      throw new PaymentRefused(
-        'upto_not_approved',
-        `${url.origin} prices this request as a maximum (up to ${amount} USDC). This agent was approved for exact payments only; the wallet owner approves it again at ${this.agents.accountUrl()}.`,
-        { amount, payTo: terms.payTo },
-      );
-    }
-    await assertPayee(input.payeeDid, terms.payTo, (reason, message) => {
-      throw new PaymentRefused(reason, message, { amount, payTo: terms.payTo });
-    });
-    // The origin says who asked; payTo says who is paid. A site on the list
-    // that names another address is refused when the person listed addresses.
-    if (limits.payees?.length && !limits.payees.includes(terms.payTo.toLowerCase())) {
-      throw new PaymentRefused(
-        'payee_not_allowed',
-        `${url.origin} asks to pay ${terms.payTo}, which is not among the addresses this agent may pay`,
-        { amount, payTo: terms.payTo },
-      );
-    }
-    if (terms.amount > max) {
-      throw new PaymentRefused(
-        'over_max_amount',
-        `The site asks ${amount} USDC, more than maxAmount`,
-        { amount },
-      );
-    }
-    if (terms.amount > usdc(limits.perPayment)) {
-      throw new PaymentRefused(
-        'over_payment_limit',
-        `${amount} USDC is over this agent's limit of ${limits.perPayment} per payment`,
-        { amount },
-      );
-    }
-    const balance = await this.usdcBalance(wallet.address as `0x${string}`);
-    if (balance < terms.amount) {
-      throw new PaymentRefused(
-        'insufficient_funds',
-        `The wallet holds ${formatUnits(balance, 6)} USDC; the site asks ${amount}. The owner can top it up at ${this.agents.accountUrl()}`,
-      );
-    }
-
-    const now = Math.floor(Date.now() / 1000);
-    const authorization: Authorization = {
-      from: wallet.address as `0x${string}`,
-      to: terms.payTo,
-      value: terms.amount,
-      validAfter: BigInt(now - 60),
-      validBefore: BigInt(now + terms.maxTimeoutSeconds),
-      nonce: input.idempotencyKey
-        ? boundNonce({
-            payer: agent.id,
-            from: wallet.address,
-            method: request.method,
-            url: url.toString(),
-            body: request.body,
-            asset: usdcAddress(),
-            payTo: terms.payTo,
-            value: terms.amount,
-            key: input.idempotencyKey,
-            ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
-          })
-        : randomNonce(),
-    };
-    // A price that is a maximum: the same nonce and window, signed as a
-    // Permit2 transfer, with the wallet's leave for Permit2 when the chain
-    // has none. The whole maximum counts against the limits.
-    let plan: UptoPlan | null = null;
-    if (terms.scheme === 'upto') {
-      try {
-        plan = await planUpto(await this.client(), {
-          from: authorization.from,
-          terms,
-          nonce: authorization.nonce,
-          validAfter: authorization.validAfter,
-          deadline: authorization.validBefore,
-        });
-      } catch (e) {
-        if (e instanceof X402ClientError) {
-          throw new PaymentRefused('permit2_not_approved', e.message, { amount });
-        }
-        throw e;
-      }
-    }
-    await this.reconcile(wallet, agent);
-    const { payment, replayed } = await this.reserve(agent, limits, {
-      url,
-      terms,
-      authorization,
-    });
-
-    let signature: `0x${string}`;
-    let permitSignature: `0x${string}` | undefined;
-    try {
-      if (plan) {
-        const payloads = uptoPayloads(plan);
-        signature = await this.signPayload(wallet, agent, payloads.payment);
-        if (payloads.permit) {
-          permitSignature = await this.signPayload(wallet, agent, payloads.permit);
-        }
-      } else {
-        signature = await this.sign(wallet, agent, authorization);
-      }
-    } catch (error: any) {
-      if (!replayed) {
-        await this.mark(payment.id, { status: 'failed', error: String(error?.message ?? error) });
-      }
-      this.logger.warn(`Agent ${agent.agentDid} could not sign: ${error?.message}`);
-      throw new PaymentRefused('signing_failed', 'The wallet refused to sign this payment');
-    }
+    const { amount, authorization, plan, payment, replayed, signature, permitSignature } =
+      await this.authorize(wallet, agent, limits, {
+        url,
+        terms,
+        max,
+        method: request.method,
+        body: request.body,
+        key: input.idempotencyKey,
+        payeeDid: input.payeeDid,
+      });
 
     const second = await callSeller(url, {
       ...request,
@@ -384,6 +296,229 @@ export class AgentPaymentsService {
           }),
       response: answer(second),
     };
+  }
+
+  /**
+   * Sign the payment for one MCP tool call the agent is about to make. The
+   * agent called the tool, was refused with x402 terms, and brings them here;
+   * it gets back what to put in the call's `_meta` and sends the call itself
+   * (see tool-payment.ts for why the wallet does not).
+   *
+   * Under the same limits as `pay`, and bound to the call: the nonce is a
+   * digest of the server, the tool, the arguments, the terms and the key, so
+   * the same call under the same key signs the same payment again and is
+   * counted once.
+   */
+  async signToolPayment(context: AgentContext, input: ToolPaymentInput) {
+    const { wallet, agent } = await this.agents.enter(context);
+    if (agent.status !== 'active') {
+      throw new PaymentRefused(
+        'needs_approval',
+        `The wallet owner has not approved this agent yet. They do it at ${this.agents.accountUrl()}; try again after.`,
+      );
+    }
+    const limits = agent.limits as unknown as AgentLimits;
+    let max: bigint;
+    try {
+      max = parseUnits(String(input.maxAmount ?? ''), 6);
+    } catch {
+      throw new PaymentRefused('invalid_max_amount', 'maxAmount is a USDC amount, e.g. "2.50"');
+    }
+    if (!validToolKey(input.idempotencyKey)) {
+      throw new PaymentRefused(
+        'invalid_idempotency_key',
+        'idempotencyKey is 16 to 128 letters, digits, hyphens or underscores, and a new one for each call',
+      );
+    }
+    if (typeof input.tool !== 'string' || !input.tool) {
+      throw new PaymentRefused('invalid_tool', 'tool is the name of the tool being called');
+    }
+    const url = await checkSellerUrl(input.server).catch((e: Error) => {
+      throw new PaymentRefused('invalid_url', e.message);
+    });
+    if (limits.merchants?.length && !limits.merchants.includes(url.origin)) {
+      throw new PaymentRefused(
+        'merchant_not_allowed',
+        `${url.origin} is not among the sites this agent may pay`,
+      );
+    }
+    let terms: PaymentTerms;
+    try {
+      terms = toolTerms(input.paymentRequired, { upto: walletUptoEnabled() });
+    } catch (e) {
+      if (e instanceof X402ClientError) throw new PaymentRefused('unsupported_terms', e.message);
+      throw e;
+    }
+    const signed = await this.authorize(wallet, agent, limits, {
+      url,
+      terms,
+      max,
+      method: 'MCP',
+      body: toolCallText(input.tool, input.arguments),
+      key: input.idempotencyKey,
+      payeeDid: input.payeeDid,
+    });
+    await this.prisma.walletAgent.update({
+      where: { id: agent.id },
+      data: { lastUsedAt: new Date() },
+    });
+    this.logger.log(
+      `Agent ${agent.agentDid} signed ${signed.amount} USDC for ${input.tool} at ${url.origin}`,
+    );
+    const header = signed.plan
+      ? uptoHeader(terms, signed.plan, signed.signature, signed.permitSignature)
+      : paymentHeader(terms, signed.authorization, signed.signature);
+    return {
+      // Goes into the call's `params._meta` as it is.
+      meta: toolMeta({ header, key: input.idempotencyKey, max: terms.amount }),
+      signed: {
+        amount: signed.amount,
+        currency: 'USDC',
+        payTo: terms.payTo,
+        ...(signed.plan ? { basis: 'max' } : {}),
+        validUntil: new Date(Number(signed.authorization.validBefore) * 1000).toISOString(),
+        ...(signed.replayed ? { replayed: true } : {}),
+      },
+      note: signed.replayed
+        ? 'This call was already paid for under this idempotencyKey. The same payment was signed again; it can be settled only once.'
+        : 'Signed, not yet paid: send the tool call again with `meta` merged into its params._meta. The amount counts against the limits until the server settles it or it expires.',
+    };
+  }
+
+  /**
+   * Everything between a seller's terms and a signature: the payee, the
+   * agent's limits, the wallet's balance, the record under the per-agent
+   * lock, and the signing. The same for a request the wallet makes itself
+   * and for a payment it signs for a call the agent makes.
+   */
+  private async authorize(
+    wallet: Wallet,
+    agent: WalletAgent,
+    limits: AgentLimits,
+    call: {
+      url: URL;
+      terms: PaymentTerms;
+      max: bigint;
+      method: string;
+      body?: string;
+      key?: string;
+      payeeDid?: string;
+    },
+  ) {
+    const { url, terms, max } = call;
+    const amount = formatUnits(terms.amount, 6);
+    // The agent's key signs only what its Turnkey policy allows, and a policy
+    // from before this was possible allows exact payments alone.
+    if (terms.scheme === 'upto' && limits.upto !== true) {
+      throw new PaymentRefused(
+        'upto_not_approved',
+        `${url.origin} prices this request as a maximum (up to ${amount} USDC). This agent was approved for exact payments only; the wallet owner approves it again at ${this.agents.accountUrl()}.`,
+        { amount, payTo: terms.payTo },
+      );
+    }
+    await assertPayee(call.payeeDid, terms.payTo, (reason, message) => {
+      throw new PaymentRefused(reason, message, { amount, payTo: terms.payTo });
+    });
+    // The origin says who asked; payTo says who is paid. A site on the list
+    // that names another address is refused when the person listed addresses.
+    if (limits.payees?.length && !limits.payees.includes(terms.payTo.toLowerCase())) {
+      throw new PaymentRefused(
+        'payee_not_allowed',
+        `${url.origin} asks to pay ${terms.payTo}, which is not among the addresses this agent may pay`,
+        { amount, payTo: terms.payTo },
+      );
+    }
+    if (terms.amount > max) {
+      throw new PaymentRefused(
+        'over_max_amount',
+        `The site asks ${amount} USDC, more than maxAmount`,
+        { amount },
+      );
+    }
+    if (terms.amount > usdc(limits.perPayment)) {
+      throw new PaymentRefused(
+        'over_payment_limit',
+        `${amount} USDC is over this agent's limit of ${limits.perPayment} per payment`,
+        { amount },
+      );
+    }
+    const balance = await this.usdcBalance(wallet.address as `0x${string}`);
+    if (balance < terms.amount) {
+      throw new PaymentRefused(
+        'insufficient_funds',
+        `The wallet holds ${formatUnits(balance, 6)} USDC; the site asks ${amount}. The owner can top it up at ${this.agents.accountUrl()}`,
+      );
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    const authorization: Authorization = {
+      from: wallet.address as `0x${string}`,
+      to: terms.payTo,
+      value: terms.amount,
+      validAfter: BigInt(now - 60),
+      validBefore: BigInt(now + terms.maxTimeoutSeconds),
+      nonce: call.key
+        ? boundNonce({
+            payer: agent.id,
+            from: wallet.address,
+            method: call.method,
+            url: url.toString(),
+            body: call.body,
+            asset: usdcAddress(),
+            payTo: terms.payTo,
+            value: terms.amount,
+            key: call.key,
+            ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
+          })
+        : randomNonce(),
+    };
+    // A price that is a maximum: the same nonce and window, signed as a
+    // Permit2 transfer, with the wallet's leave for Permit2 when the chain
+    // has none. The whole maximum counts against the limits.
+    let plan: UptoPlan | null = null;
+    if (terms.scheme === 'upto') {
+      try {
+        plan = await planUpto(await this.client(), {
+          from: authorization.from,
+          terms,
+          nonce: authorization.nonce,
+          validAfter: authorization.validAfter,
+          deadline: authorization.validBefore,
+        });
+      } catch (e) {
+        if (e instanceof X402ClientError) {
+          throw new PaymentRefused('permit2_not_approved', e.message, { amount });
+        }
+        throw e;
+      }
+    }
+    await this.reconcile(wallet, agent);
+    const { payment, replayed } = await this.reserve(agent, limits, {
+      url,
+      terms,
+      authorization,
+    });
+
+    let signature: `0x${string}`;
+    let permitSignature: `0x${string}` | undefined;
+    try {
+      if (plan) {
+        const payloads = uptoPayloads(plan);
+        signature = await this.signPayload(wallet, agent, payloads.payment);
+        if (payloads.permit) {
+          permitSignature = await this.signPayload(wallet, agent, payloads.permit);
+        }
+      } else {
+        signature = await this.sign(wallet, agent, authorization);
+      }
+    } catch (error: any) {
+      if (!replayed) {
+        await this.mark(payment.id, { status: 'failed', error: String(error?.message ?? error) });
+      }
+      this.logger.warn(`Agent ${agent.agentDid} could not sign: ${error?.message}`);
+      throw new PaymentRefused('signing_failed', 'The wallet refused to sign this payment');
+    }
+    return { amount, authorization, plan, payment, replayed, signature, permitSignature };
   }
 
   /**

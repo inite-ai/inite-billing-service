@@ -200,6 +200,41 @@ a payer looks.
 Without `payeeDid` nothing changes: the limits, the list of sites and the
 list of addresses a person set still apply.
 
+## Paying for an MCP tool call
+
+`pay` fetches a URL and pays what it asks: the wallet makes the request. A
+tool call on another MCP server is the agent's own to make. Its host holds
+the connection and the credentials, and x402 puts the payment inside the
+call, in `params._meta["x402/payment"]`. So for a tool call the wallet signs
+and the agent sends:
+
+1. The agent calls the tool and is refused with x402 terms: a result with
+   `isError` whose `structuredContent` is x402's `PaymentRequired`, or an
+   error `-32402` of `ai.inite/paid-calls` whose `data.accepts` has an x402
+   entry.
+2. It gives the terms to the wallet's tool `sign_tool_payment`, with the
+   server's URL, the tool, the arguments, `maxAmount` and an `idempotencyKey`
+   of 16 to 128 letters, digits, hyphens or underscores, new for each call.
+3. The wallet checks what `pay` checks (the site and payee lists, `maxAmount`,
+   the per-payment limit, the day and the month, the balance, `payeeDid`),
+   signs, and returns `meta`.
+4. The agent merges `meta` into the call's `params._meta` and sends the call
+   again. `meta` holds the payment, with the key as its `payment-identifier`,
+   and the paid-calls authorization (`max`, the key, `method: "x402"`).
+
+The payment is bound to the call: its nonce is a digest of the server, the
+tool, the arguments, the terms and the key. The same call under the same key
+signs the same payment again and is counted once.
+
+The wallet does not see the call, so it cannot say whether it was paid. The
+payment is recorded as signed, counts against the limits, and is settled from
+the chain once its authorization lapses: used is paid, unused is expired and
+counted no longer. Nothing of the agent's credentials for the other server
+passes through billing.
+
+This is for an agent in a person's wallet. An agent with a wallet and key of
+its own signs with that key.
+
 ## A price that is a maximum (`WALLET_UPTO_ENABLED`)
 
 Some sellers do not know what a request will cost until it is done, and name
