@@ -356,6 +356,7 @@ export class WalletAgentsService {
         turnkeyUserId,
         perPayment: limits.perPayment,
         name: agent.name ?? agent.clientId,
+        payees: limits.payees,
       });
     }
     return JSON.stringify({

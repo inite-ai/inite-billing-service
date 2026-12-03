@@ -10,11 +10,16 @@ export interface AgentLimits {
   monthly: string;
   /** Only these site origins, when set. */
   merchants?: string[];
+  /** Only these receiving addresses (lowercase), when set. */
+  payees?: string[];
 }
 
 export const DEFAULT_AGENT_LIMITS: AgentLimits = { perPayment: '10', daily: '20', monthly: '50' };
 const MAX = { perPayment: 1_000, daily: 2_000, monthly: 10_000 };
 const AMOUNT = /^\d{1,7}(\.\d{1,2})?$/;
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+/** Turnkey evaluates the list on every signature; keep it short. */
+const MAX_PAYEES = 10;
 
 export const WALLET_SCOPE = 'wallet:pay';
 export const WALLET_GRANT_TYPE = 'inite_wallet';
@@ -34,11 +39,18 @@ export function limitsFromGrant(details: Array<Record<string, unknown>> | undefi
   const merchants = Array.isArray(grant?.merchants)
     ? (grant!.merchants as unknown[]).filter((m): m is string => typeof m === 'string')
     : undefined;
+  const payees = Array.isArray(grant?.payees)
+    ? (grant!.payees as unknown[])
+        .filter((p): p is string => typeof p === 'string' && ADDRESS.test(p))
+        .slice(0, MAX_PAYEES)
+        .map((p) => p.toLowerCase())
+    : undefined;
   return {
     perPayment: pick(limits.per_payment, DEFAULT_AGENT_LIMITS.perPayment),
     daily: pick(limits.daily, DEFAULT_AGENT_LIMITS.daily),
     monthly: pick(limits.monthly, DEFAULT_AGENT_LIMITS.monthly),
     ...(merchants?.length ? { merchants } : {}),
+    ...(payees?.length ? { payees } : {}),
   };
 }
 
@@ -69,16 +81,33 @@ export function checkLimits(input: Partial<AgentLimits>): AgentLimits {
       return url.origin;
     });
   }
+  if (input.payees?.length) {
+    if (input.payees.length > MAX_PAYEES) {
+      throw new BadRequestException(`At most ${MAX_PAYEES} payee addresses`);
+    }
+    limits.payees = input.payees.map((p) => {
+      if (!ADDRESS.test(p)) throw new BadRequestException(`${p} is not an address`);
+      return p.toLowerCase();
+    });
+  }
   return limits;
 }
 
 /**
  * The Turnkey policy on an agent's user in the person's wallet: sign USDC
- * `TransferWithAuthorization` on Base, for at most the per-payment limit, and
- * nothing else. Enforced by Turnkey, so even billing cannot make the agent's
+ * `TransferWithAuthorization` on Base, for at most the per-payment limit, to
+ * the listed payees when the person listed any, and nothing else. Enforced by Turnkey, so even billing cannot make the agent's
  * key sign a larger payment, a transaction or any other message.
  */
-export function agentPolicy(input: { turnkeyUserId: string; perPayment: string; name: string }) {
+export function agentPolicy(input: {
+  turnkeyUserId: string;
+  perPayment: string;
+  name: string;
+  payees?: string[];
+}) {
+  const payees = (input.payees ?? []).map(
+    (p) => `eth.eip_712.message['to'] == '${p.toLowerCase()}'`,
+  );
   return {
     policyName: `INITE agent: ${input.name}`.slice(0, 100),
     effect: 'EFFECT_ALLOW',
@@ -91,6 +120,8 @@ export function agentPolicy(input: { turnkeyUserId: string; perPayment: string; 
       `eth.eip_712.domain.verifying_contract == '${usdcAddress().toLowerCase()}'`,
       "eth.eip_712.primary_type == 'TransferWithAuthorization'",
       `eth.eip_712.message['value'] <= ${usdc(input.perPayment)}`,
+      // With a list of payees the key itself cannot sign a transfer to anyone else.
+      ...(payees.length ? [`(${payees.join(' || ')})`] : []),
     ].join(' && '),
     notes: 'Made by INITE billing when the wallet owner approved this agent with their passkey.',
   };
