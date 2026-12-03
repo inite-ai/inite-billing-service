@@ -24,6 +24,8 @@ import {
   readTerms,
   settledTransaction,
 } from './x402-client';
+import { PayeeDidError, isPayeeOf } from './payee-did';
+import { X402_NETWORK } from '../adapters/crypto/x402/protocol';
 
 const SIGN_RAW_PAYLOAD_PATH = '/public/v1/submit/sign_raw_payload';
 /** Headers an agent may not set on the request billing makes for it. */
@@ -38,6 +40,39 @@ export interface PayInput {
   maxAmount: string;
   /** Repeating the call with the same key and the same request does not pay again. */
   idempotencyKey?: string;
+  /**
+   * The DID of the agent being paid. When given, the address the site names
+   * must be one that DID published, or nothing is paid.
+   */
+  payeeDid?: string;
+}
+
+/**
+ * The payer named who it means to pay: the address in the terms must be one
+ * that DID published. A DID that cannot be read refuses the payment too:
+ * the check was asked for, and an unreadable document proves nothing.
+ */
+export async function assertPayee(
+  payeeDid: string | undefined,
+  payTo: string,
+  refuse: (reason: string, message: string) => never,
+): Promise<void> {
+  if (payeeDid === undefined) return;
+  let listed: boolean;
+  try {
+    listed = await isPayeeOf(payeeDid, payTo, X402_NETWORK);
+  } catch (error) {
+    if (error instanceof PayeeDidError) {
+      return refuse('payee_unverified', `${payeeDid} could not be checked: ${error.message}`);
+    }
+    throw error;
+  }
+  if (!listed) {
+    refuse(
+      'payee_address_mismatch',
+      `The site asks to pay ${payTo}, which ${payeeDid} does not list among its payment addresses`,
+    );
+  }
 }
 
 /** Thrown with an answer for the agent: why nothing was paid. */
@@ -168,6 +203,9 @@ export class AgentPaymentsService {
       throw e;
     }
     const amount = formatUnits(terms.amount, 6);
+    await assertPayee(input.payeeDid, terms.payTo, (reason, message) => {
+      throw new PaymentRefused(reason, message, { amount, payTo: terms.payTo });
+    });
     // The origin says who asked; payTo says who is paid. A site on the list
     // that names another address is refused when the person listed addresses.
     if (limits.payees?.length && !limits.payees.includes(terms.payTo.toLowerCase())) {

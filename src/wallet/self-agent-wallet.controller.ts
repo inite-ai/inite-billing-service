@@ -1,7 +1,18 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { IsIn, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 import { RequestUser, User } from '../auth/decorators/user.decorator';
 import { SelfAgentGuard } from './self-agent.guard';
 import { SelfAgentWalletService } from './self-agent-wallet.service';
@@ -21,6 +32,12 @@ class PayDto {
   @IsOptional() @IsString() @MaxLength(65_536) body?: string;
   /** The same key with the same request is not paid twice. */
   @IsOptional() @IsString() @MaxLength(128) idempotencyKey?: string;
+  /** The DID of the agent being paid: nothing is paid to an address it did not publish. */
+  @IsOptional() @IsString() @MaxLength(500) payeeDid?: string;
+}
+
+class PublishDto {
+  @IsBoolean() published!: boolean;
 }
 
 class StampDto {
@@ -60,6 +77,16 @@ export class SelfAgentWalletController {
   })
   open(@User() user: RequestUser, @Body() body: OpenDto) {
     return this.agentWallets.open(user.userId, body?.custody);
+  }
+
+  @Put('published')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Publish, or stop publishing, the wallet’s address under the agent’s DID, so a payer can check whose it is',
+  })
+  publish(@User() user: RequestUser, @Body() body: PublishDto) {
+    return this.agentWallets.publish(user.userId, body.published);
   }
 
   @Post('payments')
@@ -102,5 +129,26 @@ export class SelfAgentWalletController {
     @Body() body: StampDto,
   ) {
     return this.wallets.confirmWithdrawal(user.userId, id, body.stamp);
+  }
+}
+
+/**
+ * Whose address is this? The addresses an agent chose to publish under its
+ * DID, for whoever is about to pay it. Public and unauthenticated on purpose:
+ * the payer is anyone. An agent's DID document at INITE Auth points here.
+ */
+@ApiTags('Agent wallet')
+@Controller('v1/agent-payment-addresses')
+export class AgentPaymentAddressesController {
+  constructor(private readonly agentWallets: SelfAgentWalletService) {}
+
+  @Get()
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @ApiOperation({ summary: 'The payment addresses an agent published, by its DID' })
+  async addresses(@Query('did') did: string) {
+    const found = await this.agentWallets.paymentAddresses(did);
+    // One answer for "no such agent", "no wallet" and "not published".
+    if (!found) throw new NotFoundException('This DID publishes no payment addresses here');
+    return found;
   }
 }
