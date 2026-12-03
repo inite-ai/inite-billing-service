@@ -1,0 +1,189 @@
+/**
+ * The `ai.inite/paid-calls` MCP extension, as the gateway speaks it: a tool
+ * states its price, the client authorises a spend with a ceiling, a call that
+ * is not paid for is refused with the terms, and the result says what was
+ * charged. Draft: github.com/inite-ai/mcp-metered-execution, seps/0000-paid-calls.md.
+ *
+ * WHY. Without it an agent's host has no common way to cap what a call may
+ * cost or to read back what it did cost: the limit lives in each wallet and
+ * the charge in each server's own log. The ceiling on the request and the
+ * statement on the result are things a host can enforce and total for any
+ * server.
+ *
+ * Only for a client that declared the extension on the request. Everyone else
+ * gets the gateway exactly as it was. This file holds the wire shapes and
+ * nothing that moves money; the order of operations is mcp-proxy.service.ts.
+ */
+
+export const PAID_CALLS = 'ai.inite/paid-calls';
+/** Credits have no currency: the unit is the gateway's own, under its own name. */
+export const CREDIT_UNIT = 'ai.inite/credit';
+export const PAYMENT_REQUIRED = -32402;
+const INVALID_PARAMS = -32602;
+const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
+
+export interface Amount {
+  amount: string;
+  unit: string;
+}
+
+export interface Authorization {
+  /** Whole credits: the ledger has no fractions, so a fractional ceiling is rounded down. */
+  maxCredits: number;
+  unit: string;
+  idempotencyKey: string;
+  method: string;
+}
+
+export type RefusalReason =
+  'payment_required' | 'over_max' | 'insufficient_funds' | 'unsupported_method' | 'unit_mismatch';
+
+const credits = (n: number): Amount => ({ amount: String(n), unit: CREDIT_UNIT });
+
+const record = (v: unknown): Record<string, any> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : null;
+
+/** What the gateway advertises for a server that charges per call. */
+export function capability(): Record<string, unknown> {
+  return { units: [CREDIT_UNIT], methods: ['prepaid'] };
+}
+
+/**
+ * Did the client say, on this request, that it speaks the extension?
+ * The gateway keeps no session, so a declaration made once at `initialize`
+ * (protocol 2025-11-25 and earlier) is not remembered: such a client gets the
+ * gateway as it was.
+ */
+export function declared(payload: any): boolean {
+  const meta = record(payload?.params?._meta);
+  const perRequest = record(record(meta?.[CLIENT_CAPABILITIES])?.extensions);
+  if (perRequest && PAID_CALLS in perRequest) return true;
+  if (payload?.method !== 'initialize') return false;
+  const atInitialize = record(record(payload?.params?.capabilities)?.extensions);
+  return Boolean(atInitialize && PAID_CALLS in atInitialize);
+}
+
+/**
+ * The spend the client authorised on this request: absent (null), malformed
+ * (a message), or usable. An amount is a decimal string; a number is refused
+ * rather than rounded, because a float is how a ceiling stops meaning what
+ * its writer meant.
+ */
+export function authorization(payload: any): Authorization | null | { invalid: string } {
+  const meta = record(payload?.params?._meta);
+  if (!meta || !(PAID_CALLS in meta)) return null;
+  const given = record(meta[PAID_CALLS]);
+  if (!given) return { invalid: `${PAID_CALLS} must be an object.` };
+  const max = record(given.max);
+  if (!max || typeof max.amount !== 'string' || !/^\d+(\.\d+)?$/.test(max.amount)) {
+    return { invalid: 'max.amount must be a decimal string.' };
+  }
+  if (typeof max.unit !== 'string' || !max.unit) return { invalid: 'max.unit is required.' };
+  const key = given.idempotencyKey;
+  if (typeof key !== 'string' || key.length < 1 || key.length > 128) {
+    return { invalid: 'idempotencyKey must be a string of 1 to 128 characters.' };
+  }
+  if (given.method !== undefined && typeof given.method !== 'string') {
+    return { invalid: 'method must be a string.' };
+  }
+  const whole = max.amount.split('.')[0];
+  return {
+    // Longer than any balance can be is still a valid ceiling, and still above every price.
+    maxCredits: whole.length > 15 ? Number.MAX_SAFE_INTEGER : parseInt(whole, 10),
+    unit: max.unit,
+    idempotencyKey: key,
+    method: given.method ?? 'prepaid',
+  };
+}
+
+function error(id: unknown, code: number, message: string, data: Record<string, unknown>): string {
+  return JSON.stringify({ jsonrpc: '2.0', id: id ?? null, error: { code, message, data } });
+}
+
+export function invalidPayment(id: unknown, why: string): string {
+  return error(id, INVALID_PARAMS, 'Invalid params', { reason: 'invalid_payment', detail: why });
+}
+
+/** The refusal: the terms in force now, and what would be accepted. */
+export function refusal(
+  id: unknown,
+  reason: RefusalReason,
+  terms: { cost: number; balance?: number; topUpUrl?: string | null },
+): string {
+  const prepaid: Record<string, unknown> = { method: 'prepaid' };
+  if (terms.balance !== undefined) prepaid.balance = credits(terms.balance);
+  if (terms.topUpUrl) prepaid.topUpUrl = terms.topUpUrl;
+  return error(id, PAYMENT_REQUIRED, 'Payment required', {
+    reason,
+    price: credits(terms.cost),
+    basis: 'fixed',
+    accepts: [prepaid],
+  });
+}
+
+/**
+ * Rewrite one JSON-RPC answer of the upstream, or leave it as it came.
+ * Anything that is not a single JSON message with a result (an SSE stream, a
+ * batch, an error) is returned untouched: the gateway adds its statement where
+ * it can do so without guessing at somebody else's bytes.
+ */
+function withResult(body: string, change: (result: Record<string, any>) => void): string {
+  let message: any;
+  try {
+    message = JSON.parse(body);
+  } catch {
+    return body;
+  }
+  const result = record(message?.result);
+  if (!result) return body;
+  change(result);
+  return JSON.stringify(message);
+}
+
+/** `initialize` / `server/discover`: the server charges, and says so. */
+export function advertise(body: string): string {
+  return withResult(body, (result) => {
+    const capabilities = record(result.capabilities) ?? (result.capabilities = {});
+    const extensions = record(capabilities.extensions) ?? (capabilities.extensions = {});
+    extensions[PAID_CALLS] = capability();
+  });
+}
+
+/** `tools/list`: every tool of a per-call server costs the server's price. */
+export function priceTools(body: string, cost: number): string {
+  return withResult(body, (result) => {
+    if (!Array.isArray(result.tools)) return;
+    for (const tool of result.tools) {
+      const t = record(tool);
+      if (!t) continue;
+      const meta = record(t._meta) ?? (t._meta = {});
+      meta[PAID_CALLS] = { price: credits(cost), basis: 'fixed' };
+    }
+  });
+}
+
+/** The charge statement on a result. */
+export function statement(
+  body: string,
+  charge: { credits: number; chargeId: string | null; replayed: boolean },
+): string {
+  return withResult(body, (result) => {
+    const meta = record(result._meta) ?? (result._meta = {});
+    meta[PAID_CALLS] = {
+      charged: credits(charge.credits),
+      ...(charge.chargeId ? { chargeId: charge.chargeId } : {}),
+      method: 'prepaid',
+      replayed: charge.replayed,
+    };
+  });
+}
+
+/** A 200 that carries a JSON-RPC error is a call that did not happen: it is not charged. */
+export function isJsonRpcError(body: string): boolean {
+  try {
+    const message = JSON.parse(body);
+    return Boolean(record(message)?.error);
+  } catch {
+    return false;
+  }
+}
