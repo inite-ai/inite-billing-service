@@ -10,6 +10,7 @@ import {
   X402_NETWORK_V1,
   usdcAddress,
 } from '../adapters/crypto/x402/protocol';
+import { EIP2612_GAS_SPONSORING } from '../adapters/crypto/x402/upto';
 
 /** The most of a seller's answer billing reads and hands back to the agent. */
 const MAX_BODY_BYTES = 256 * 1024;
@@ -17,9 +18,18 @@ const FETCH_TIMEOUT_MS = 20_000;
 
 export class X402ClientError extends Error {}
 
-/** What a seller asks for, in the one form billing pays: exact, USDC, Base. */
+/** What a seller asks for, in a form billing pays: USDC on Base, exact or (when allowed) upto. */
 export interface PaymentTerms {
   version: 1 | 2;
+  /**
+   * `exact`: this amount is paid. `upto`: this amount is the most that can
+   * be taken, and the seller settles what the request did cost.
+   */
+  scheme: 'exact' | 'upto';
+  /** `upto`: the one address the seller named as allowed to settle. */
+  facilitator?: `0x${string}`;
+  /** `upto`: the seller carries the payer's signed leave for Permit2 to the chain. */
+  sponsored?: boolean;
   amount: bigint;
   payTo: `0x${string}`;
   maxTimeoutSeconds: number;
@@ -165,10 +175,11 @@ function decodeBase64Json(value: string | undefined): any {
 
 /**
  * The terms in a 402: v2 from `PAYMENT-REQUIRED`, v1 from the JSON body. Only
- * the `exact` scheme in USDC on Base is taken; anything else is reported, not
- * paid.
+ * USDC on Base is taken, with the `exact` scheme, or with `upto` when the
+ * caller allows it and the seller offers no exact price. Anything else is
+ * reported, not paid.
  */
-export function readTerms(response: SellerResponse): PaymentTerms {
+export function readTerms(response: SellerResponse, allow: { upto?: boolean } = {}): PaymentTerms {
   const v2 = decodeBase64Json(response.headers[X402_HEADERS.required.toLowerCase()]);
   let v1: any = null;
   if (!v2) {
@@ -184,12 +195,22 @@ export function readTerms(response: SellerResponse): PaymentTerms {
     throw new X402ClientError('The site asked for payment but gave no x402 terms');
   }
   const usdc = usdcAddress().toLowerCase();
-  const entry = accepts.find(
-    (a) =>
-      a?.scheme === 'exact' &&
-      (a?.network === X402_NETWORK || a?.network === X402_NETWORK_V1) &&
-      String(a?.asset ?? '').toLowerCase() === usdc,
-  );
+  const offered = (scheme: string) =>
+    accepts.find(
+      (a) =>
+        a?.scheme === scheme &&
+        (a?.network === X402_NETWORK || a?.network === X402_NETWORK_V1) &&
+        String(a?.asset ?? '').toLowerCase() === usdc,
+    );
+  // An exact price is taken first: it is the one the payer can hold the seller to.
+  const exact = offered('exact');
+  const upto = !exact && v2 && allow.upto ? offered('upto') : undefined;
+  const entry = exact ?? upto;
+  if (!entry && v2 && offered('upto')) {
+    throw new X402ClientError(
+      'The site prices this request as a maximum (x402 "upto"), which this wallet does not pay',
+    );
+  }
   if (!entry) {
     throw new X402ClientError(
       'The site does not take USDC on Base, which is what the wallet holds',
@@ -203,8 +224,24 @@ export function readTerms(response: SellerResponse): PaymentTerms {
     throw new X402ClientError('The site named no valid recipient');
   }
   const timeout = Number(entry.maxTimeoutSeconds);
+  let settles: { facilitator: `0x${string}`; sponsored: boolean } | null = null;
+  if (upto) {
+    const facilitator = String(entry.extra?.facilitatorAddress ?? '');
+    if (!isAddress(facilitator, { strict: false })) {
+      throw new X402ClientError('The site did not say who settles its "upto" payment');
+    }
+    const named = entry.extra?.gasSponsoring;
+    settles = {
+      facilitator: getAddress(facilitator),
+      sponsored:
+        Boolean(v2?.extensions?.[EIP2612_GAS_SPONSORING]) ||
+        (Array.isArray(named) && named.includes(EIP2612_GAS_SPONSORING)),
+    };
+  }
   return {
     version,
+    scheme: settles ? 'upto' : 'exact',
+    ...(settles ?? {}),
     amount: BigInt(amount),
     payTo: getAddress(entry.payTo),
     maxTimeoutSeconds: Number.isFinite(timeout) && timeout > 0 ? Math.min(timeout, 3600) : 300,

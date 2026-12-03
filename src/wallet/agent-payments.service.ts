@@ -25,6 +25,14 @@ import {
   settledTransaction,
 } from './x402-client';
 import { PayeeDidError, isPayeeOf } from './payee-did';
+import {
+  UptoPlan,
+  planUpto,
+  uptoHeader,
+  uptoNonceUsed,
+  uptoPayloads,
+  walletUptoEnabled,
+} from './upto-pay';
 import { X402_NETWORK } from '../adapters/crypto/x402/protocol';
 
 const SIGN_RAW_PAYLOAD_PATH = '/public/v1/submit/sign_raw_payload';
@@ -197,12 +205,21 @@ export class AgentPaymentsService {
 
     let terms: PaymentTerms;
     try {
-      terms = readTerms(first);
+      terms = readTerms(first, { upto: walletUptoEnabled() });
     } catch (e) {
       if (e instanceof X402ClientError) throw new PaymentRefused('unsupported_terms', e.message);
       throw e;
     }
     const amount = formatUnits(terms.amount, 6);
+    // The agent's key signs only what its Turnkey policy allows, and a policy
+    // from before this was possible allows exact payments alone.
+    if (terms.scheme === 'upto' && limits.upto !== true) {
+      throw new PaymentRefused(
+        'upto_not_approved',
+        `${url.origin} prices this request as a maximum (up to ${amount} USDC). This agent was approved for exact payments only; the wallet owner approves it again at ${this.agents.accountUrl()}.`,
+        { amount, payTo: terms.payTo },
+      );
+    }
     await assertPayee(input.payeeDid, terms.payTo, (reason, message) => {
       throw new PaymentRefused(reason, message, { amount, payTo: terms.payTo });
     });
@@ -258,6 +275,26 @@ export class AgentPaymentsService {
           })
         : randomNonce(),
     };
+    // A price that is a maximum: the same nonce and window, signed as a
+    // Permit2 transfer, with the wallet's leave for Permit2 when the chain
+    // has none. The whole maximum counts against the limits.
+    let plan: UptoPlan | null = null;
+    if (terms.scheme === 'upto') {
+      try {
+        plan = await planUpto(await this.client(), {
+          from: authorization.from,
+          terms,
+          nonce: authorization.nonce,
+          validAfter: authorization.validAfter,
+          deadline: authorization.validBefore,
+        });
+      } catch (e) {
+        if (e instanceof X402ClientError) {
+          throw new PaymentRefused('permit2_not_approved', e.message, { amount });
+        }
+        throw e;
+      }
+    }
     await this.reconcile(wallet, agent);
     const { payment, replayed } = await this.reserve(agent, limits, {
       url,
@@ -266,8 +303,17 @@ export class AgentPaymentsService {
     });
 
     let signature: `0x${string}`;
+    let permitSignature: `0x${string}` | undefined;
     try {
-      signature = await this.sign(wallet, agent, authorization);
+      if (plan) {
+        const payloads = uptoPayloads(plan);
+        signature = await this.signPayload(wallet, agent, payloads.payment);
+        if (payloads.permit) {
+          permitSignature = await this.signPayload(wallet, agent, payloads.permit);
+        }
+      } else {
+        signature = await this.sign(wallet, agent, authorization);
+      }
     } catch (error: any) {
       if (!replayed) {
         await this.mark(payment.id, { status: 'failed', error: String(error?.message ?? error) });
@@ -278,7 +324,12 @@ export class AgentPaymentsService {
 
     const second = await callSeller(url, {
       ...request,
-      headers: { ...request.headers, ...paymentHeader(terms, authorization, signature) },
+      headers: {
+        ...request.headers,
+        ...(plan
+          ? uptoHeader(terms, plan, signature, permitSignature)
+          : paymentHeader(terms, authorization, signature)),
+      },
     }).catch((e: Error) => ({ status: 0, headers: {}, body: e.message, truncated: false }));
     const ok = second.status >= 200 && second.status < 300;
     const transaction = settledTransaction(second);
@@ -407,16 +458,20 @@ export class AgentPaymentsService {
       take: 10,
     });
     if (lapsed.length === 0) return;
-    const settings = await loadCryptoSettings(this.prisma);
-    const client = baseClient(settings?.rpcUrls[X402_CHAIN]);
+    const client = await this.client();
     for (const row of lapsed) {
-      const used = await client
-        .readContract({
+      // An exact payment spends a USDC nonce, one priced as a maximum a
+      // Permit2 nonce; the row's nonce is one or the other.
+      const used = await Promise.all([
+        client.readContract({
           address: usdcAddress(),
           abi: USDC_ABI,
           functionName: 'authorizationState',
           args: [wallet.address as `0x${string}`, row.nonce as `0x${string}`],
-        })
+        }),
+        uptoNonceUsed(client, wallet.address as `0x${string}`, row.nonce as `0x${string}`),
+      ])
+        .then(([exact, upto]) => exact || upto)
         .catch(() => null);
       if (used !== null) await this.mark(row.id, { status: used ? 'paid' : 'expired' });
     }
@@ -424,6 +479,16 @@ export class AgentPaymentsService {
 
   /** The agent's own key signs, in the person's wallet, under the agent's Turnkey policy. */
   async sign(wallet: Wallet, agent: WalletAgent, authorization: Authorization) {
+    return this.signPayload(wallet, agent, typedDataPayload(authorization));
+  }
+
+  private async client() {
+    const settings = await loadCryptoSettings(this.prisma);
+    return baseClient(settings?.rpcUrls[X402_CHAIN]);
+  }
+
+  /** EIP-712 text, signed by the agent's key; Turnkey refuses what the policy does not allow. */
+  private async signPayload(wallet: Wallet, agent: WalletAgent, payload: string) {
     if (!agent.apiPublicKey || !agent.apiPrivateKey) throw new Error('The agent has no key');
     const body = JSON.stringify({
       type: 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2',
@@ -431,7 +496,7 @@ export class AgentPaymentsService {
       organizationId: wallet.subOrganizationId,
       parameters: {
         signWith: wallet.address,
-        payload: typedDataPayload(authorization),
+        payload,
         encoding: 'PAYLOAD_ENCODING_EIP712',
         hashFunction: 'HASH_FUNCTION_NO_OP',
       },

@@ -200,6 +200,11 @@ export class WalletMcpController {
             .string()
             .max(4096)
             .describe('Turnkey X-Stamp value (ApiKeyStamper) over the exact request'),
+          permitStamp: z
+            .string()
+            .max(4096)
+            .optional()
+            .describe('The X-Stamp over `permitRequest`, when `pay` returned one'),
         },
         annotations: {
           readOnlyHint: false,
@@ -208,7 +213,8 @@ export class WalletMcpController {
           openWorldHint: true,
         },
       },
-      (args) => run(() => this.agentWallets.confirm(did, args.paymentId, args.stamp)),
+      (args) =>
+        run(() => this.agentWallets.confirm(did, args.paymentId, args.stamp, args.permitStamp)),
     );
     register(
       'withdraw',
