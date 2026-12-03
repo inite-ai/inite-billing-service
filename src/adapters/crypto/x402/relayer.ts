@@ -148,6 +148,15 @@ export class Relayer {
     });
     if (balance < a.value)
       throw new X402Error('insufficient_funds', 'The payer does not hold enough USDC');
+  }
+
+  /**
+   * {@link verify}, and the transfer run as the chain would run it. For a
+   * payment that is settled only after the work it pays for: an order or a
+   * withdrawal is sent at once, and learns the same from the send itself.
+   */
+  async verifyBeforeWork(payment: DecodedPayment): Promise<void> {
+    await this.verify(payment);
     await this.simulate(usdcAddress(), this.transferData(payment));
   }
 

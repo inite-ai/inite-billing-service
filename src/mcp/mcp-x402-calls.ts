@@ -359,7 +359,7 @@ export class McpX402Calls {
       // run and its answer be withheld.
       await this.settlements.assertCanSettle(input.offer.relayer);
       if (paid.scheme === 'upto') await input.offer.relayer.verifyUpto(paid.payment);
-      else await input.offer.relayer.verify(paid.payment);
+      else await input.offer.relayer.verifyBeforeWork(paid.payment);
     } catch (error) {
       if (error instanceof X402Error) {
         return { kind: 'required', error: error.message, reason: error.reason };
