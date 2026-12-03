@@ -1541,6 +1541,7 @@
         "organizationId": "ID da organização na Turnkey",
         "relayerAddress": "Carteira de taxas (conta Turnkey, 0x…)",
         "turnkeyUserId": "ID do usuário de API na Turnkey (para a política)",
+        "callsAddress": "Endereço para chamadas MCP pagas com x402 (0x…, não uma carteira recebedora)",
         "balance": "Saldo da carteira de taxas: {eth} ETH",
         "save": "Salvar",
         "saved": "Configurações do x402 salvas",

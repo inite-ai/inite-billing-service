@@ -1541,6 +1541,7 @@
         "organizationId": "ID de la organización en Turnkey",
         "relayerAddress": "Billetera de comisiones (cuenta Turnkey, 0x…)",
         "turnkeyUserId": "ID del usuario de API en Turnkey (para la política)",
+        "callsAddress": "Dirección para llamadas MCP pagadas con x402 (0x…, no una billetera receptora)",
         "balance": "Saldo de la billetera de comisiones: {eth} ETH",
         "save": "Guardar",
         "saved": "Configuración de x402 guardada",

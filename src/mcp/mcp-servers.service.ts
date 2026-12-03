@@ -13,6 +13,8 @@ export interface RegisterMcpServerInput {
   creditsPerCall?: number;
   /** Credits for a call of a named tool; a tool not named costs creditsPerCall. `null` clears it. */
   toolPrices?: Record<string, number> | null;
+  /** USDC smallest units for one credit when a call is paid by x402. `null`: not paid by x402. */
+  x402CreditPrice?: string | null;
   featureCode?: string;
   requiredEntitlement?: string;
   priceCode?: string;
@@ -105,6 +107,7 @@ export class McpServersService {
         pricingMode: input.pricingMode ?? 'per_call',
         creditsPerCall: input.creditsPerCall,
         ...(input.toolPrices ? { toolPrices: input.toolPrices } : {}),
+        ...(input.x402CreditPrice ? { x402CreditPrice: input.x402CreditPrice } : {}),
         featureCode: input.featureCode,
         requiredEntitlement: input.requiredEntitlement,
         priceCode: input.priceCode,
@@ -144,6 +147,7 @@ export class McpServersService {
         ...(input.toolPrices !== undefined
           ? { toolPrices: input.toolPrices === null ? Prisma.DbNull : input.toolPrices }
           : {}),
+        ...(input.x402CreditPrice !== undefined ? { x402CreditPrice: input.x402CreditPrice } : {}),
         ...(input.featureCode !== undefined ? { featureCode: input.featureCode } : {}),
         ...(input.requiredEntitlement !== undefined
           ? { requiredEntitlement: input.requiredEntitlement }
@@ -310,6 +314,21 @@ export class McpServersService {
       if (input.featureCode && entries.length > 0) {
         throw new BadRequestException(
           'toolPrices cannot be combined with featureCode: the feature sets the rate',
+        );
+      }
+    }
+
+    if (input.x402CreditPrice != null) {
+      // Money as a string of whole units of the smallest unit, never a float.
+      const price = input.x402CreditPrice as unknown;
+      if (typeof price !== 'string' || !/^[1-9]\d{0,19}$/.test(price)) {
+        throw new BadRequestException(
+          'x402CreditPrice is a positive whole number of USDC smallest units, as a string',
+        );
+      }
+      if (pricingMode !== 'per_call' || input.featureCode) {
+        throw new BadRequestException(
+          "x402CreditPrice needs per_call pricing in credits: a call paid directly would walk around a feature's quotas",
         );
       }
     }

@@ -12,8 +12,11 @@ const RELAYER_LOCK = 402_402;
 export const RECEIPT_WAIT_MS = 20_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** What an authorization is for: an x402 payment of an order, or a wallet withdrawal. */
-export type SettlementPurpose = { orderId: string; invoiceId: string } | { withdrawalId: string };
+/** What an authorization is for: an x402 payment of an order or of one MCP tool call, or a wallet withdrawal. */
+export type SettlementPurpose =
+  | { orderId: string; invoiceId: string }
+  | { withdrawalId: string }
+  | { mcpServerId: string; callKey: string; fingerprint: string };
 
 export type Claim =
   | { claimed: true; row: X402Payment }
@@ -78,6 +81,21 @@ export class Settlements {
         },
       },
     });
+  }
+
+  /** The payment taken for one MCP tool call, by the caller's key for it. */
+  findCall(mcpServerId: string, callKey: string): Promise<X402Payment | null> {
+    return this.prisma.x402Payment.findUnique({
+      where: { mcpServerId_callKey: { mcpServerId, callKey } },
+    });
+  }
+
+  /**
+   * Give up a claim nothing was sent for: the thing it was to pay for did not
+   * happen. Only a claim still `claimed` goes; one that reached the relayer stays.
+   */
+  async release(claimId: string): Promise<void> {
+    await this.prisma.x402Payment.deleteMany({ where: { id: claimId, status: 'claimed' } });
   }
 
   /**

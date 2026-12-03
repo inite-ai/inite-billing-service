@@ -63,6 +63,14 @@ export class RegisterMcpServerDto {
   toolPrices?: Record<string, number>;
 
   @ApiPropertyOptional({
+    description:
+      'What one credit costs a caller who pays a call directly by x402, in USDC smallest units (a string, "10000" is 0.01 USDC). Absent: the server is paid from the credit balance only.',
+  })
+  @IsOptional()
+  @IsString()
+  x402CreditPrice?: string;
+
+  @ApiPropertyOptional({
     description: 'Charge through an existing metered feature instead, bringing its quotas along.',
   })
   @IsOptional()
@@ -138,6 +146,11 @@ export class UpdateMcpServerDto {
   @IsOptional()
   @IsObject()
   toolPrices?: Record<string, number> | null;
+
+  @ApiPropertyOptional({ description: 'Price of a credit for x402, see above; null removes it.' })
+  @IsOptional()
+  @IsString()
+  x402CreditPrice?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

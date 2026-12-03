@@ -1541,6 +1541,7 @@
         "organizationId": "Turnkey organization ID",
         "relayerAddress": "Fee wallet (Turnkey account, 0x…)",
         "turnkeyUserId": "Turnkey API user ID (for the policy)",
+        "callsAddress": "Address for MCP tool calls paid by x402 (0x…, not a receiving wallet)",
         "balance": "Fee wallet balance: {eth} ETH",
         "save": "Save",
         "saved": "x402 settings saved",
