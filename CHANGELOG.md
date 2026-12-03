@@ -1,5 +1,46 @@
 # Changelog
 
+## [1.6.0](https://github.com/inite-ai/inite-billing-service/compare/inite-billing-service-v1.5.0...inite-billing-service-v1.6.0) (2026-12-03)
+
+
+### Features
+
+* **catalog:** the family's rules on a service's own catalogue path ([4a9fc73](https://github.com/inite-ai/inite-billing-service/commit/4a9fc737ce9363c21afa1b77efecc7cf328af815))
+* **mcp:** a price that is a ceiling, paid by use, and x402's upto scheme ([bf97b18](https://github.com/inite-ai/inite-billing-service/commit/bf97b18dfc5fffd1b930d5de2ae94cbbb0d3a516))
+* **mcp:** a price that is a ceiling, paid by use, and x402's upto scheme ([33ccec4](https://github.com/inite-ai/inite-billing-service/commit/33ccec4ad2c7b449b8d585683967d628677dfdac))
+* **mcp:** a refusal for lack of credits names where a wallet can top up by x402 ([bd0f39e](https://github.com/inite-ai/inite-billing-service/commit/bd0f39e3d52a14232c151885a51558ef9f89f494))
+* **mcp:** a refusal for lack of credits names where a wallet can top up by x402 ([4584a6d](https://github.com/inite-ai/inite-billing-service/commit/4584a6ddbff8590244b823fcdf055fc636f05acd))
+* **mcp:** credits are held before a gateway call and given back if it fails; a price per tool ([9a993a3](https://github.com/inite-ai/inite-billing-service/commit/9a993a3ba90606ef8c9f893d873203f09cdb2928))
+* **mcp:** credits are held before a gateway call and given back if it fails; a price per tool ([e9cac08](https://github.com/inite-ai/inite-billing-service/commit/e9cac082bc64202d8e5d66ccdb28b1445acaa848))
+* **mcp:** pay one tool call of the gateway directly by x402 ([284ace3](https://github.com/inite-ai/inite-billing-service/commit/284ace36b6d5d06279f132722d52dea9db0b5b04))
+* **mcp:** pay one tool call of the gateway directly by x402 ([2d2ceee](https://github.com/inite-ai/inite-billing-service/commit/2d2ceeee22e90af7720dceef2546f135479fcdc9))
+* **mcp:** the gateway speaks paid-calls: a ceiling per call, charged once, with a statement ([b2cc861](https://github.com/inite-ai/inite-billing-service/commit/b2cc8612641126ffce48f31ee8d43a428c5730fd))
+* **mcp:** the gateway speaks paid-calls: a ceiling per call, charged once, with a statement ([c6ee3c8](https://github.com/inite-ai/inite-billing-service/commit/c6ee3c854246d756c9827d890081551e22fc2de9))
+* **wallet:** a payment under a key is paid once, and an agent can be held to named payees ([20eed69](https://github.com/inite-ai/inite-billing-service/commit/20eed69c72ce49478b5311893a3a77a9ad481b09))
+* **wallet:** a payment under a key is paid once, and an agent can be held to named payees ([44b16db](https://github.com/inite-ai/inite-billing-service/commit/44b16db92848f8ded0fe17d95fbcd05d46e16e7e))
+* **wallet:** an agent publishes its payment address, a payer checks it by DID ([08958bf](https://github.com/inite-ai/inite-billing-service/commit/08958bfd822574f08ced33b03a4657e59b2dcc5e))
+* **wallet:** an agent publishes its payment address, a payer checks it by DID ([0454436](https://github.com/inite-ai/inite-billing-service/commit/04544368abf2d95d80449b38d860034607df0005))
+* **wallet:** INITE wallets pay a price that is a maximum (x402 upto) ([f2d3863](https://github.com/inite-ai/inite-billing-service/commit/f2d38633fa2e72c05e433526e11321927b54bf1d))
+* **wallet:** INITE wallets pay a price that is a maximum (x402 upto) ([72d769b](https://github.com/inite-ai/inite-billing-service/commit/72d769b1743b3ad25f03ac6cf85c5c85f3fa5202))
+* **wallet:** sign the payment for an MCP tool call ([a00d63d](https://github.com/inite-ai/inite-billing-service/commit/a00d63d12af695d30db01000c5b2d3365d32adcc))
+* **wallet:** sign the payment for an MCP tool call ([ee5acd3](https://github.com/inite-ai/inite-billing-service/commit/ee5acd30af1f57f57af222dbcc58d02a2666b1d9))
+* **x402:** carry a payer's signed Permit2 approval with an upto payment ([80cf356](https://github.com/inite-ai/inite-billing-service/commit/80cf356b9233816d56f1aa4dea06183c01364fc3))
+* **x402:** carry a payer's signed Permit2 approval with an upto payment ([8d95058](https://github.com/inite-ai/inite-billing-service/commit/8d95058ef226ee1b130f54c1be8afdf35c2a9044))
+
+
+### Bug Fixes
+
+* **deps:** cross-spawn 7.0.6 -&gt; 7.1.2 (GHSA-ghv9-86vm-4v8m) ([fd264da](https://github.com/inite-ai/inite-billing-service/commit/fd264da63405b360445f0f834e2bda349917c48a))
+* **deps:** cross-spawn 7.0.6 -&gt; 7.1.2 (GHSA-ghv9-86vm-4v8m) ([8b28cf5](https://github.com/inite-ai/inite-billing-service/commit/8b28cf54c91fcabd7d296870b70e066d5a3f24ee))
+* **deps:** ws 8.23 through an override, for the pong memory-exhaustion advisory ([#320](https://github.com/inite-ai/inite-billing-service/issues/320)) ([df1d325](https://github.com/inite-ai/inite-billing-service/commit/df1d325b544522b6a137e34022268e15679632b9))
+* **mcp:** a charged idempotencyKey answers for one call, for a day ([bb5903e](https://github.com/inite-ai/inite-billing-service/commit/bb5903e2fe318e8766741df1523aa94f5981adff))
+* **mcp:** a charged idempotencyKey answers for one call, for a day ([19a3ed0](https://github.com/inite-ai/inite-billing-service/commit/19a3ed0667a50013349ea12a29251882cdcae9d5))
+* **mcp:** close what a review of paid calls found in the gateway and x402 ([a366aff](https://github.com/inite-ai/inite-billing-service/commit/a366affec89b7a6b641809cabd998403fc73de14))
+* **mcp:** close what a review of paid calls found in the gateway and x402 ([f2c5bd5](https://github.com/inite-ai/inite-billing-service/commit/f2c5bd5416b8581fcdbb441ebdd62023104f620e))
+* **wallet:** close what a review found in how INITE wallets pay ([32f82a0](https://github.com/inite-ai/inite-billing-service/commit/32f82a0cbf6de46712dd75c4720f67900061ac56))
+* **wallet:** close what a review found in how INITE wallets pay ([ade66f5](https://github.com/inite-ai/inite-billing-service/commit/ade66f5c7314d8ed847fcef1d336b93f8c62552c))
+* **x402:** simulate before the work only where the work comes first ([56551bf](https://github.com/inite-ai/inite-billing-service/commit/56551bfb291dba41ed8252368d873d74f1b9368f))
+
 ## [1.5.0](https://github.com/inite-ai/inite-billing-service/compare/inite-billing-service-v1.4.0...inite-billing-service-v1.5.0) (2026-11-27)
 
 
