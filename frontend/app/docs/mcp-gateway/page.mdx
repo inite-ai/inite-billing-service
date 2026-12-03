@@ -267,9 +267,11 @@ above costs 0.02 USDC. It needs `per_call` pricing in credits, not a `featureCod
 A server with `usagePriced` is paid with x402's `upto` scheme instead of `exact`
 (`MCP_X402_UPTO_ENABLED`): the payer signs the price as a maximum, through Permit2, naming
 billing's relayer as the one who may settle, and what the call used is settled. A call that used
-nothing sends no transaction. The payer must have approved Permit2 for USDC once; billing does
-not sponsor that approval. Switch it on only after the relayer's Turnkey policy for upto is in
-place (admin, Crypto, x402 shows it).
+nothing sends no transaction. The payer must have let Permit2 spend their USDC. A payer that has
+not, and holds no ETH to send that approval, signs it (an EIP-2612 permit for Permit2, for exactly
+the maximum) and sends it with the payment as x402's `eip2612GasSponsoring` extension; billing's
+relayer puts it on chain together with the payment. Switch upto on only after the relayer's
+Turnkey policy for upto is in place (admin, Crypto, x402 shows it).
 
 The money goes to an address set in admin, Crypto, x402 ("Address for MCP tool calls"). It must
 not be a wallet invoices are paid to: the rail matches a transfer into those to an open invoice
