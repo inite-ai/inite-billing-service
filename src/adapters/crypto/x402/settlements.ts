@@ -186,8 +186,13 @@ export class Settlements {
    * Wait for the transaction and record what it cost. True mined, false
    * reverted, null still pending after the wait.
    */
-  async confirm(relayer: Relayer, hash: `0x${string}`, claimId: string): Promise<boolean | null> {
-    const receipt = await relayer.receipt(hash, RECEIPT_WAIT_MS);
+  async confirm(
+    relayer: Relayer,
+    hash: `0x${string}`,
+    claimId: string,
+    waitMs = RECEIPT_WAIT_MS,
+  ): Promise<boolean | null> {
+    const receipt = await relayer.receipt(hash, waitMs);
     if (!receipt) return null;
     const ok = receipt.status === 'success';
     await this.prisma.x402Payment.update({
@@ -198,6 +203,74 @@ export class Settlements {
       },
     });
     return ok;
+  }
+
+  /** Throws an {@link X402Error} when no settlement can go out now: fees, or the day's budget. */
+  async assertCanSettle(relayer: Relayer): Promise<void> {
+    await relayer.assertCanSend(await this.spentSince(new Date(Date.now() - DAY_MS)));
+  }
+
+  /**
+   * Bring the claims of MCP tool calls that were left unfinished to what the
+   * chain says. A claim is left so when the process died, the RPC did not
+   * answer or the transaction was slower than the wait:
+   *
+   * - `submitted`: the receipt decides, `mined` or `reverted`.
+   * - `claimed` or `failed`, nonce spent on chain: it was sent after all, `mined`.
+   * - `claimed`, nonce unspent, older than `staleMs`: nothing was sent, the
+   *   claim goes and the key with it.
+   *
+   * A `failed` claim whose nonce is unspent stays: its transaction may still
+   * be on its way until the authorization lapses, and the key is refused.
+   */
+  async reconcileCalls(relayer: Relayer, staleMs: number, now = new Date()): Promise<number> {
+    const rows = await this.prisma.x402Payment.findMany({
+      where: {
+        mcpServerId: { not: null },
+        status: { in: ['claimed', 'submitted', 'failed'] },
+        updatedAt: { lt: new Date(now.getTime() - staleMs) },
+        // A lapsed authorization can no longer change on chain; one look after it is enough.
+        validBefore: { gt: new Date(now.getTime() - DAY_MS) },
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 50,
+    });
+    let changed = 0;
+    for (const row of rows) {
+      try {
+        if (row.status === 'submitted' && row.txHash) {
+          const mined = await this.confirm(relayer, row.txHash as `0x${string}`, row.id, 2_000);
+          if (mined !== null) changed++;
+          else if (row.validBefore.getTime() < now.getTime()) {
+            // No receipt and the authorization has lapsed: it can no longer land.
+            await this.prisma.x402Payment.updateMany({
+              where: { id: row.id, status: 'submitted' },
+              data: { status: 'failed', error: 'not mined before the authorization lapsed' },
+            });
+            changed++;
+          }
+          continue;
+        }
+        const payer = row.payer as `0x${string}`;
+        const spent =
+          (await relayer.exactUsed(payer, row.nonce as `0x${string}`)) ||
+          (await relayer.uptoUsed(payer, BigInt(row.nonce)));
+        if (spent) {
+          await this.prisma.x402Payment.updateMany({
+            where: { id: row.id, status: row.status },
+            data: { status: 'mined', settledRaw: row.settledRaw ?? row.valueRaw },
+          });
+          changed++;
+        } else if (row.status === 'claimed') {
+          changed += (
+            await this.prisma.x402Payment.deleteMany({ where: { id: row.id, status: 'claimed' } })
+          ).count;
+        }
+      } catch {
+        // The chain did not answer for this one; the next sweep asks again.
+      }
+    }
+    return changed;
   }
 
   private async spentSince(since: Date): Promise<bigint> {

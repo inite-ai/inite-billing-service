@@ -63,6 +63,10 @@ describe('MCP gateway: a tool call paid by x402', () => {
     allowance: 10_000_000n,
     /** The payer's next EIP-2612 nonce in the token. */
     permitNonce: 0n,
+    /** Why the chain would refuse the settlement, when it would. */
+    refuses: null as string | null,
+    /** What was simulated, as calldata. */
+    simulated: [] as Hex[],
   };
   let receipt: 'success' | 'reverted' = 'success';
   const client = {
@@ -77,6 +81,12 @@ describe('MCP gateway: a tool call paid by x402', () => {
             : functionName === 'nonces'
               ? chain.permitNonce
               : chain.balance,
+    call: async ({ data }: any) => {
+      chain.simulated.push(data);
+      if (chain.refuses)
+        throw Object.assign(new Error(chain.refuses), { shortMessage: chain.refuses });
+      return { data: '0x' };
+    },
     estimateGas: async () => 80_000n,
     estimateFeesPerGas: async () => ({ maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1n }),
     getTransactionCount: async () => chain.sent.length,
@@ -124,7 +134,13 @@ describe('MCP gateway: a tool call paid by x402', () => {
       rows,
       create: async ({ data }: any) => {
         if (clash(data)) throw Object.assign(new Error('unique'), { code: 'P2002' });
-        const row = { id: `claim-${rows.length + 1}`, status: 'claimed', txHash: null, ...data };
+        const row = {
+          id: `claim-${rows.length + 1}`,
+          status: 'claimed',
+          txHash: null,
+          createdAt: new Date(),
+          ...data,
+        };
         rows.push(row);
         return row;
       },
@@ -288,6 +304,8 @@ describe('MCP gateway: a tool call paid by x402', () => {
     chain.balance = 10_000_000n;
     chain.allowance = 10_000_000n;
     chain.permitNonce = 0n;
+    chain.refuses = null;
+    chain.simulated.length = 0;
     receipt = 'success';
   });
 
@@ -450,20 +468,68 @@ describe('MCP gateway: a tool call paid by x402', () => {
     expect(chain.sent).toHaveLength(1);
   });
 
-  it('settles a repeated call once and marks the repeat', async () => {
+  it('does not run a paid call again under its key, and says what the key paid', async () => {
     const { service } = build();
     const payment = await sign();
     await service.handle('weather', caller, call({ payment }), '{}');
     chain.used.add(`${payer.address.toLowerCase()}:${payment.payload.authorization.nonce}`);
+    forward.mockClear();
 
-    const repeat = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+    const repeat = parse(await service.handle('weather', caller, call({ payment }), '{}'));
 
+    expect(forward).not.toHaveBeenCalled();
     expect(chain.sent).toHaveLength(1);
-    expect(repeat._meta[PAID_CALLS]).toMatchObject({
-      replayed: true,
+    expect(repeat.error.data).toMatchObject({
+      reason: 'key_used',
+      sameCall: true,
       charged: { amount: '20000', unit: usdcUnit() },
-      settlement: { transaction: keccak256(chain.sent[0]) },
     });
+  });
+
+  it('never passes the signed payment on to the operator’s server', async () => {
+    const { service } = build();
+    const payment = await sign();
+    const request = call({ payment });
+    await service.handle('weather', caller, request, JSON.stringify(request));
+
+    const body = forward.mock.calls[0][0].body as string;
+    const sent = JSON.parse(body);
+    expect(sent.params._meta['x402/payment']).toBeUndefined();
+    expect(body).not.toContain(payment.payload.signature);
+    // The rest of the request goes on as it came.
+    expect(sent.params.name).toBe(request.params.name);
+    expect(sent.params._meta[PAID_CALLS]).toBeDefined();
+  });
+
+  it('asks the chain before the work whether the payment would settle', async () => {
+    const { service } = build();
+    chain.refuses = 'Blacklistable: account is blacklisted';
+    const refused = parse(
+      await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+    ).result;
+
+    expect(refused.isError).toBe(true);
+    expect(refused.structuredContent.error).toMatch(/blacklisted/);
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(0);
+  });
+
+  it('does not start a call it could not settle: fees too high', async () => {
+    const { service } = build();
+    const fees = (client as any).estimateFeesPerGas;
+    (client as any).estimateFeesPerGas = async () => ({
+      maxFeePerGas: 10_000_000_000n,
+      maxPriorityFeePerGas: 1n,
+    });
+    try {
+      const refused = parse(
+        await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+      ).result;
+      expect(refused.structuredContent.error).toMatch(/fees/i);
+      expect(forward).not.toHaveBeenCalled();
+    } finally {
+      (client as any).estimateFeesPerGas = fees;
+    }
   });
 
   it('refuses a key that comes back with another call or another payment', async () => {
@@ -897,20 +963,31 @@ describe('MCP gateway: a tool call paid by x402', () => {
       });
     });
 
-    it('settles a repeat once, and reports what the first call used', async () => {
+    it('does not run a repeat, and reports what the first call used', async () => {
       const { service } = build({ row: metered(), upto: true });
       used('1');
       const payment = await signUpto();
       await service.handle('weather', caller, call({ payment }), '{}');
-      used('2');
+      forward.mockClear();
 
-      const repeat = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+      const repeat = parse(await service.handle('weather', caller, call({ payment }), '{}'));
 
+      expect(forward).not.toHaveBeenCalled();
       expect(chain.sent).toHaveLength(1);
-      expect(repeat._meta[PAID_CALLS]).toMatchObject({
-        replayed: true,
+      expect(repeat.error.data).toMatchObject({
+        reason: 'key_used',
         charged: { amount: '10000', unit: usdcUnit() },
       });
+    });
+
+    it('simulates the settlement for the whole maximum before the work', async () => {
+      const { service } = build({ row: metered(), upto: true });
+      used('1');
+      chain.simulated.length = 0;
+      await service.handle('weather', caller, call({ payment: await signUpto() }), '{}');
+      expect(chain.simulated).toHaveLength(1);
+      // settle(...) on the proxy, with the signed maximum as the amount.
+      expect(chain.simulated[0].slice(0, 10)).toBe(UPTO_SETTLE_SELECTOR);
     });
 
     it('is not offered until the upto switch is on, and an exact server stays exact', async () => {
