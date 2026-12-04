@@ -12,6 +12,7 @@ import {
   authorization,
   callDigest,
   declared,
+  termsHash,
 } from '../src/mcp/paid-calls';
 import { postToPinnedAddress } from '../src/workers/pinned-post';
 
@@ -229,6 +230,8 @@ describe('MCP gateway: paid calls', () => {
             chargeId: 'call-1',
             method: 'prepaid',
             replayed: false,
+            termsId: expect.stringMatching(/^t-[0-9a-f]{16}$/),
+            termsHash: expect.stringMatching(/^[0-9a-f]{64}$/),
           },
         },
       });
@@ -447,6 +450,106 @@ describe('MCP gateway: paid calls', () => {
         price: { amount: '2', unit: CREDIT_UNIT },
         basis: 'fixed',
         accepts: [{ method: 'prepaid' }],
+        terms: [
+          {
+            method: 'prepaid',
+            terms: {
+              tool: 'forecast',
+              argumentsHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+              amount: '2',
+              currency: CREDIT_UNIT,
+              payee: 'https://billing.inite.ai/mcp/s/weather',
+              termsId: expect.stringMatching(/^t-[0-9a-f]{16}$/),
+            },
+            termsHashAlg: 'sha-256-jcs',
+            termsHash: termsHash(error.data.terms[0].terms),
+          },
+        ],
+      });
+    });
+
+    describe('the terms have a hash the caller can pay under', () => {
+      const stated = async (opts: any = {}, meta: any = DECLARED) =>
+        (await refused(meta, opts)).error.data.terms[0];
+
+      it('reproduces the interest group’s four vectors', () => {
+        // financial-services-interest-group issue 22. Parsed, never retyped:
+        // vectors 2 and 3 differ only in Unicode normal form.
+        const one = (payee: string) =>
+          JSON.parse(
+            `{"amount": "10.00", "currency": "USDC", "payee": "${payee}", "termsId": "t-1", "tool": "paid_lookup"}`,
+          );
+        expect(termsHash(one('alice.example'))).toBe(
+          'fb8527c97ef028313b85610802fbbbd3fb6d766d218a9db4d3c2d2a95623bd6b',
+        );
+        expect(termsHash(one('Jos\\u00e9 Garc\\u00eda'))).toBe(
+          '2d5a490017115d98e58fc72a17a4343cdeb34c3fd280355ecc5033a2e62d9683',
+        );
+        expect(termsHash(one('Jose\\u0301 Garci\\u0301a'))).toBe(
+          '9848994c6dcd377b50791f1561aa567f5eb6656d02ef7a3fb517c87960d33b2f',
+        );
+        // Members sort by UTF-16 code units, not by code point.
+        expect(termsHash(JSON.parse('{"\\ufffd": "bmp", "\\ud800\\udc00": "astral"}'))).toBe(
+          '6323df20c5fd8bead9ae75c749749070c63f9c1f1f980486003305a9ca351e7a',
+        );
+      });
+
+      it('gives the same terms for the same call, and others for another call or price', async () => {
+        const first = await stated();
+        expect(await stated()).toEqual(first);
+        expect((await stated({ row: server({ creditsPerCall: 3 }) })).termsHash).not.toBe(
+          first.termsHash,
+        );
+
+        const built = build();
+        const other = await built.service.handle(
+          'weather',
+          caller,
+          {
+            ...call(DECLARED),
+            params: { name: 'forecast', arguments: { city: 'Porto' }, _meta: DECLARED },
+          },
+          '{}',
+        );
+        expect(errorOf(other).data.terms[0].termsHash).not.toBe(first.termsHash);
+      });
+
+      it('charges a caller that names the terms in force, and says which on the statement', async () => {
+        const { termsHash: named, terms } = await stated();
+        const { service, credits } = build();
+        upstream({ jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: 'sunny' }] } });
+        const res = await service.handle(
+          'weather',
+          caller,
+          call({ ...DECLARED, ...pay('5', 'key-1', { termsHash: named }) }),
+          '{}',
+        );
+        expect(credits.consume).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(res.body).result._meta[PAID_CALLS]).toMatchObject({
+          termsId: terms.termsId,
+          termsHash: named,
+        });
+      });
+
+      it('refuses a caller that names other terms: nothing runs and nothing is charged', async () => {
+        // It read the price as 2; the price is 3 now, still under its ceiling of 5.
+        const { termsHash: read } = await stated();
+        const { error, credits } = await refused(
+          { ...DECLARED, ...pay('5', 'key-1', { termsHash: read }) },
+          { row: server({ creditsPerCall: 3 }) },
+        );
+        expect(error.code).toBe(-32402);
+        expect(error.data.reason).toBe('terms_changed');
+        expect(error.data.terms[0].terms.amount).toBe('3');
+        expect(credits.consume).not.toHaveBeenCalled();
+      });
+
+      it('refuses a termsHash that is not a hash', async () => {
+        const { error } = await refused({
+          ...DECLARED,
+          ...pay('5', 'key-1', { termsHash: 'abc' }),
+        });
+        expect(error.data.reason).toBe('invalid_payment');
       });
     });
 
