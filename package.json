@@ -55,6 +55,7 @@
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts",
+    "demo:paid-call": "ts-node --transpile-only scripts/paid-call-demo.ts",
     "x402:check-upto": "ts-node --transpile-only scripts/x402-upto-onchain-check.ts"
   },
   "dependencies": {

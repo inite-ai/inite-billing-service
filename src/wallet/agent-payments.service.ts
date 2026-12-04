@@ -26,7 +26,14 @@ import {
   settledTransaction,
 } from './x402-client';
 import { PayeeDidError, isPayeeOf } from './payee-did';
-import { toolCallText, toolMeta, toolTerms, validToolKey } from './tool-payment';
+import {
+  TermsMismatch,
+  statedTermsHash,
+  toolCallText,
+  toolMeta,
+  toolTerms,
+  validToolKey,
+} from './tool-payment';
 import {
   UptoPlan,
   planUpto,
@@ -349,6 +356,17 @@ export class AgentPaymentsService {
       if (e instanceof X402ClientError) throw new PaymentRefused('unsupported_terms', e.message);
       throw e;
     }
+    let named: string | undefined;
+    try {
+      named = statedTermsHash(
+        input.paymentRequired,
+        { tool: input.tool, arguments: input.arguments },
+        terms,
+      );
+    } catch (e) {
+      if (e instanceof TermsMismatch) throw new PaymentRefused('terms_mismatch', e.message);
+      throw e;
+    }
     const signed = await this.authorize(wallet, agent, limits, {
       url,
       terms,
@@ -370,7 +388,12 @@ export class AgentPaymentsService {
       : paymentHeader(terms, signed.authorization, signed.signature);
     return {
       // Goes into the call's `params._meta` as it is.
-      meta: toolMeta({ header, key: input.idempotencyKey, max: terms.amount }),
+      meta: toolMeta({
+        header,
+        key: input.idempotencyKey,
+        max: terms.amount,
+        termsHash: named,
+      }),
       signed: {
         amount: signed.amount,
         currency: 'USDC',

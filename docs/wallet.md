@@ -222,6 +222,12 @@ and the agent sends:
    again. `meta` holds the payment, with the key as its `payment-identifier`,
    and the paid-calls authorization (`max`, the key, `method: "x402"`).
 
+When the server states its terms with a hash (`ai.inite/paid-calls`), the
+wallet checks them before it signs: the hash is the terms', the tool and the
+arguments are this call's, the amount and the payee are the ones in the
+payment. Otherwise it refuses with `terms_mismatch`. The hash goes back in
+`meta`, so the server charges under those terms or refuses.
+
 The payment is bound to the call: its nonce is a digest of the server, the
 tool, the arguments, the terms and the key. The same call under the same key
 signs the same payment again and is counted once.

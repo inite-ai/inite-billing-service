@@ -38,10 +38,17 @@ export interface Authorization {
   unit: string;
   idempotencyKey: string;
   method: string;
+  /** The terms the caller says it pays under, when it names them. */
+  termsHash?: string;
 }
 
 export type RefusalReason =
-  'payment_required' | 'over_max' | 'insufficient_funds' | 'unsupported_method' | 'unit_mismatch';
+  | 'payment_required'
+  | 'over_max'
+  | 'insufficient_funds'
+  | 'unsupported_method'
+  | 'unit_mismatch'
+  | 'terms_changed';
 
 const credits = (n: number): Amount => ({ amount: String(n), unit: CREDIT_UNIT });
 
@@ -67,8 +74,11 @@ export function capability(
 /** The least time a charged key is remembered and refused, unless configured. */
 export const KEY_LIFETIME_SECONDS = 24 * 3600;
 
-/** Keys sorted, no whitespace: the same value always gives the same text. */
-function canonical(value: unknown): string {
+/**
+ * Keys sorted by UTF-16 code units, no whitespace, strings and numbers as
+ * ECMAScript writes them: for a value parsed from JSON this is RFC 8785 (JCS).
+ */
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((v) => canonical(v ?? null)).join(',')}]`;
   if (value && typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>)
@@ -89,6 +99,70 @@ export function callDigest(call: { server: string; method: string; params: unkno
   return createHash('sha256')
     .update(canonical({ server: call.server, method: call.method, params: asked }))
     .digest('hex');
+}
+
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
+
+/**
+ * What one way of paying for one call costs, as an object the payer can name
+ * by its hash. Every member is a string.
+ *
+ * WHY. A ceiling says how much the caller will pay at most; it does not say
+ * for what. A caller that names the terms it read, by `termsHash`, is refused
+ * when the price, the payee or the call is no longer what it read, instead of
+ * being charged whatever is in force. The object and the hash are the ones
+ * the MCP Financial Services interest group is working out for proof of
+ * payment (financial-services-interest-group issue 22): SHA-256 over the JCS
+ * text of `terms`, so a host can check a server it was not built for.
+ *
+ * The gateway keeps no terms between requests. They hold no time and nothing
+ * random, so the same call at the same price gives the same terms again, and
+ * a changed price gives another hash.
+ */
+export interface Terms {
+  tool: string;
+  argumentsHash: string;
+  amount: string;
+  currency: string;
+  payee: string;
+  termsId: string;
+  /** Present, as `max`, when the amount is a ceiling and the charge is what the call used. */
+  basis?: 'max';
+}
+
+export interface Stated {
+  method: string;
+  terms: Terms;
+  termsHashAlg: 'sha-256-jcs';
+  termsHash: string;
+}
+
+export const termsHash = (terms: unknown) => sha256(canonical(terms));
+
+export function termsOf(call: {
+  method: string;
+  /** `prepaid` or `x402`. */
+  pays: string;
+  tool: string | null;
+  params: unknown;
+  price: Amount;
+  payee: string;
+  basis?: Basis;
+}): Stated {
+  const params = record(call.params) ?? {};
+  // A tool call is its tool and its arguments. Any other priced request is
+  // its method and everything it asked for.
+  const { _meta: _left, ...asked } = params;
+  const body = {
+    tool: call.tool ?? call.method,
+    argumentsHash: `sha256:${sha256(canonical(call.tool ? (params.arguments ?? {}) : asked))}`,
+    amount: call.price.amount,
+    currency: call.price.unit,
+    payee: call.payee,
+    ...(call.basis === 'max' ? { basis: 'max' as const } : {}),
+  };
+  const terms: Terms = { ...body, termsId: `t-${sha256(canonical(body)).slice(0, 16)}` };
+  return { method: call.pays, terms, termsHashAlg: 'sha-256-jcs', termsHash: termsHash(terms) };
 }
 
 /** A charge found under a key: what was recorded with it, how much, and when. */
@@ -153,6 +227,9 @@ export function authorization(payload: any): Authorization | null | { invalid: s
   if (given.method !== undefined && typeof given.method !== 'string') {
     return { invalid: 'method must be a string.' };
   }
+  if (given.termsHash !== undefined && !/^[0-9a-f]{64}$/.test(String(given.termsHash))) {
+    return { invalid: 'termsHash is 64 lowercase hexadecimal characters.' };
+  }
   const whole = max.amount.split('.')[0];
   return {
     // Longer than any balance can be is still a valid ceiling, and still above every price.
@@ -161,6 +238,7 @@ export function authorization(payload: any): Authorization | null | { invalid: s
     unit: max.unit,
     idempotencyKey: key,
     method: given.method ?? 'prepaid',
+    ...(given.termsHash ? { termsHash: given.termsHash as string } : {}),
   };
 }
 
@@ -187,6 +265,8 @@ export function refusal(
     price?: Amount;
     /** `max` when the price is a ceiling and the charge is what the call used. */
     basis?: Basis;
+    /** The same terms, one object for each way of paying, each with its hash. */
+    stated?: Stated[];
   },
 ): string {
   const prepaid: Record<string, unknown> = { method: 'prepaid' };
@@ -200,6 +280,7 @@ export function refusal(
     price: terms.price ?? credits(terms.cost),
     basis: terms.basis ?? 'fixed',
     accepts: terms.x402 ? [prepaid, { method: 'x402', ...terms.x402.accepts }] : [prepaid],
+    ...(terms.stated?.length ? { terms: terms.stated } : {}),
   });
 }
 
@@ -291,10 +372,14 @@ export function priceTools(
   });
 }
 
+/** Which terms a call was charged under, on its statement. */
+const under = (stated?: Stated) =>
+  stated ? { termsId: stated.terms.termsId, termsHash: stated.termsHash } : {};
+
 /** The charge statement on a result. */
 export function statement(
   body: string,
-  charge: { credits: number; chargeId: string | null; replayed: boolean },
+  charge: { credits: number; chargeId: string | null; replayed: boolean; under?: Stated },
 ): string {
   return withResult(body, (result) => {
     const meta = record(result._meta) ?? (result._meta = {});
@@ -303,6 +388,7 @@ export function statement(
       ...(charge.chargeId ? { chargeId: charge.chargeId } : {}),
       method: 'prepaid',
       replayed: charge.replayed,
+      ...under(charge.under),
     };
   });
 }
@@ -339,6 +425,7 @@ export function x402Statement(
     replayed: boolean;
     response: Record<string, any>;
     confirmed: boolean;
+    under?: Stated;
   },
 ): string {
   return withResult(body, (result) => {
@@ -349,6 +436,7 @@ export function x402Statement(
       ...(charge.chargeId ? { chargeId: charge.chargeId } : {}),
       method: 'x402',
       replayed: charge.replayed,
+      ...under(charge.under),
       settlement: {
         transaction: charge.response.transaction,
         network: charge.response.network,

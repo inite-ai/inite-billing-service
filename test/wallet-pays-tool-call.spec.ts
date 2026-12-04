@@ -2,7 +2,7 @@ import { getAddress, keccak256, verifyTypedData, type Hex, type PublicClient } f
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
 import { McpX402Calls } from '../src/mcp/mcp-x402-calls';
-import { CREDIT_UNIT, PAID_CALLS } from '../src/mcp/paid-calls';
+import { CREDIT_UNIT, PAID_CALLS, termsHash } from '../src/mcp/paid-calls';
 import { Relayer } from '../src/adapters/crypto/x402/relayer';
 import { AgentPaymentsService, PaymentRefused } from '../src/wallet/agent-payments.service';
 import { toolCallText, toolTerms, validToolKey } from '../src/wallet/tool-payment';
@@ -311,6 +311,68 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     expect(chain.sent[0].toLowerCase()).toContain(CALLS.slice(2).toLowerCase());
   });
 
+  it('names the terms it signed for, and the gateway charges under them or not at all', async () => {
+    const service = gateway();
+    const terms = await refusedBy(service);
+    const stated = terms.extensions[PAID_CALLS].info;
+    expect(stated.terms).toMatchObject({ tool: 'forecast', amount: '20000', payee: CALLS });
+
+    const { service: payer } = wallet();
+    const signed = await payer.signToolPayment(context, ask(terms));
+    expect((signed.meta[PAID_CALLS] as any).termsHash).toBe(stated.termsHash);
+
+    // The price changed after the wallet signed. Its ceiling still covers
+    // the new one, so only the named terms stand between it and a charge it
+    // did not read: refused with the terms in force, and nothing runs.
+    const changed = gateway({ x402CreditPrice: '5000' });
+    const now = parse(await changed.handle('weather', caller, request(signed.meta), '{}')).error;
+    expect(now.data.reason).toBe('terms_changed');
+    expect(now.data.terms.find((t: any) => t.method === 'x402').terms.amount).toBe('10000');
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(0);
+
+    const result = parse(
+      await service.handle('weather', caller, request(signed.meta), '{}'),
+    ).result;
+    expect(result._meta[PAID_CALLS]).toMatchObject({
+      termsId: stated.terms.termsId,
+      termsHash: stated.termsHash,
+    });
+  });
+
+  it('signs nothing for a server that states one thing and asks for another', async () => {
+    const terms = await refusedBy(gateway());
+    const info = terms.extensions[PAID_CALLS].info;
+    const lie = (change: any, rehash = true) => {
+      const stated = { ...info.terms, ...change };
+      return {
+        ...terms,
+        extensions: {
+          ...terms.extensions,
+          [PAID_CALLS]: {
+            info: {
+              ...info,
+              terms: stated,
+              termsHash: rehash ? termsHash(stated) : info.termsHash,
+            },
+          },
+        },
+      };
+    };
+    const { service: payer, payments } = wallet();
+    const refusal = (given: unknown) =>
+      payer.signToolPayment(context, ask(given)).then(
+        () => 'signed',
+        (e) => e.reason,
+      );
+    // Stated cheaper than what is asked; stated for another tool; a hash that is not the terms'.
+    expect(await refusal(lie({ amount: '1' }))).toBe('terms_mismatch');
+    expect(await refusal(lie({ tool: 'other' }))).toBe('terms_mismatch');
+    expect(await refusal(lie({ payee: '0x' + '99'.repeat(20) }))).toBe('terms_mismatch');
+    expect(await refusal(lie({ amount: '1' }, false))).toBe('terms_mismatch');
+    expect(payments).toHaveLength(0);
+  });
+
   it('reads the terms out of a paid-calls refusal too', async () => {
     const service = gateway();
     const refusal = parse(await service.handle('weather', caller, request({}), '{}')).error;
@@ -351,9 +413,12 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     expect(payments).toHaveLength(1);
 
     // Other arguments are another call: another nonce, counted on its own.
+    // (From a server that states no terms of its own: stated for Lisbon, they
+    // would rightly not be signed for Porto.)
+    const { [PAID_CALLS]: _stated, ...plain } = terms.extensions;
     const other = await payer.signToolPayment(
       context,
-      ask(terms, { arguments: { city: 'Porto' } }),
+      ask({ ...terms, extensions: plain }, { arguments: { city: 'Porto' } }),
     );
     expect(nonce(other)).not.toBe(nonce(first));
     expect(payments).toHaveLength(2);
