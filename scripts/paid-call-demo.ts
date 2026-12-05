@@ -68,7 +68,7 @@ const chain = {
 } as unknown as PublicClient;
 
 const claims: any[] = [];
-function gateway(creditPrice: string) {
+export function gateway(creditPrice: string) {
   const x402Payment = {
     create: async ({ data }: any) => {
       const taken = claims.some(
@@ -312,7 +312,8 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (require.main === module)
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
