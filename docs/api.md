@@ -136,6 +136,12 @@ https origin listed in the service's `metadata.allowedOrigins`.
 | `POST /v1/credits/consume` | JWT or service | **Two modes**: flat `{userId, amount}` (legacy, unchanged) or metered `{userId, featureCode, units, modelTier?}` — quota-enforced, returns `creditsCharged`; hard cap → `200 {success:false, error:"Quota exceeded", quota:{...}}` |
 | `POST /v1/credits/adjust` | service only | Signed adjustment |
 | `GET /v1/credits/:userId` | service | Balance lookup |
+| `POST /v1/credits/holds` | service (key or `billing:checkout` token) | Reserve before an LLM call: `{userId, featureCode+units \| amount, modelTier?, idempotencyKey, ttlSeconds?, metadata?}` → `201 {holdId, amount, expiresAt, balanceAfterHold}`; `402 INSUFFICIENT_CREDITS`, `403 QUOTA_EXCEEDED`. See docs/ai-features.md#reserve-before-an-llm-call-holds |
+| `POST /v1/credits/holds/:holdId/settle` | service | `{units? \| amount?, modelTier?}` → `{usageId, charged, released, capped?}`; never more than held; `409 HOLD_RELEASED \| HOLD_EXPIRED` |
+| `POST /v1/credits/holds/:holdId/release` | service | → `{status, released}`; idempotent; `409 HOLD_SETTLED` |
+| `GET /v1/credits/holds/:holdId` | service | The hold and its status |
+| `GET /v1/credits/balance?userId=` | service | `{balance, held, available, resetsAt}` with the calling service |
+| `GET /v1/credits/usage?userId=&from=&to=&groupBy=feature\|actor` | service | Settled usage; `actor` = `metadata.actorUserId` |
 
 ### Assistant & conversations
 

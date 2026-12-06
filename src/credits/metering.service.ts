@@ -448,4 +448,48 @@ export class MeteringService {
       }))
       .sort((a, b) => b.totalCredits - a.totalCredits);
   }
+
+  /**
+   * Settled usage by who did it: `metadata.actorUserId`, which a service
+   * charging an organisation's credits records for the person behind each
+   * call. Usage with no actor is one row with `actorUserId: null`.
+   */
+  async getUsageByActor(params: {
+    userId: string;
+    serviceId?: string;
+    featureCode?: string;
+    from?: Date;
+    to?: Date;
+  }) {
+    const from = params.from ?? new Date(Date.now() - 30 * 86_400_000);
+    const to = params.to ?? new Date();
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        actor: string | null;
+        total_credits: bigint;
+        total_units: bigint;
+        event_count: bigint;
+      }>
+    >(Prisma.sql`
+      SELECT cu.metadata->>'actorUserId' AS actor,
+             SUM(ABS(cu.amount))::bigint AS total_credits,
+             COALESCE(SUM(cu.units), 0)::bigint AS total_units,
+             COUNT(*)::bigint AS event_count
+      FROM billing.credit_usages cu
+      JOIN billing.credit_balances cb ON cb.id = cu.credit_balance_id
+      WHERE cu.type = 'consume'
+        AND cu.user_id = ${params.userId}
+        AND cb.service_id IS NOT DISTINCT FROM ${params.serviceId ?? null}::uuid
+        AND cu.created_at >= ${from} AND cu.created_at <= ${to}
+        ${params.featureCode ? Prisma.sql`AND cu.feature_code = ${params.featureCode}` : Prisma.empty}
+      GROUP BY 1
+      ORDER BY 2 DESC
+    `);
+    return rows.map((row) => ({
+      actorUserId: row.actor,
+      totalCredits: Number(row.total_credits),
+      totalUnits: Number(row.total_units),
+      eventCount: Number(row.event_count),
+    }));
+  }
 }
