@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { Loader2, Wallet } from 'lucide-react'
 import {
   WalletError,
+  canSendInstead,
   connect,
   discoverWallets,
   payBySignature,
@@ -53,8 +54,9 @@ export function PayFromWallet({
           await payBySignature({ provider: wallet.provider, from, url: signed.url, linkHeaders: signed.linkHeaders, invoice: { address: to, amountRaw: signed.amountRaw } })
           bySignature = true
         } catch (e) {
-          // Not offered for this order: the wallet sends the transfer itself.
-          if (!(e instanceof WalletError) || e.kind !== 'unavailable') throw e
+          // Not offered for this order, or this wallet's signature cannot be used:
+          // the wallet sends the transfer itself, and shows it before the person confirms.
+          if (!canSendInstead(e)) throw e
         }
       }
       if (!bySignature) {

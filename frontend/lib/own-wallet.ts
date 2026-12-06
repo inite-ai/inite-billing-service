@@ -38,6 +38,8 @@ export class WalletError extends Error {
   constructor(
     readonly kind: 'rejected' | 'wrong_terms' | 'refused' | 'unavailable' | 'failed',
     message: string,
+    /** Billing's machine-readable reason for a refusal, when it gave one. */
+    readonly reason?: string,
   ) {
     super(message)
   }
@@ -161,6 +163,18 @@ export function acceptFor(required: unknown, invoice: { address: string; amountR
   return a
 }
 
+/**
+ * A refusal after which the wallet may send the transfer itself: billing sent
+ * nothing, and the reason is about the signature or the relayer, not about the
+ * person's money. A contract wallet that is not deployed yet signs in a form
+ * the token cannot check; such a wallet can still send.
+ */
+export function canSendInstead(error: unknown): boolean {
+  if (!(error instanceof WalletError)) return false
+  if (error.kind === 'unavailable') return true
+  return error.kind === 'refused' && ['invalid_signature', 'settlement_would_fail', 'fee_budget_exhausted'].includes(error.reason ?? '')
+}
+
 /** What the wallet shows and signs: USDC's own `TransferWithAuthorization`, EIP-712. */
 export function typedData(accept: Accept, authorization: Authorization) {
   return {
@@ -198,7 +212,8 @@ const base64 = {
  * network fee.
  *
  * `unavailable` means this order is not offered that way (no link token, the
- * relayer is off): the caller falls back to {@link sendUsdc}.
+ * relayer is off): the caller falls back to {@link sendUsdc}. So does a
+ * refusal that {@link canSendInstead}.
  */
 export async function payBySignature(options: {
   provider: Eip1193
@@ -243,7 +258,7 @@ export async function payBySignature(options: {
     headers: { ...options.linkHeaders, 'PAYMENT-SIGNATURE': base64.encode(JSON.stringify({ x402Version: 2, accepted: accept, payload: { signature, authorization } })) },
     cache: 'no-store',
   })
-  const body = (await paid.json().catch(() => ({}))) as { status?: string; error?: string }
+  const body = (await paid.json().catch(() => ({}))) as { status?: string; error?: string; errorReason?: string }
   if (paid.status !== 200) {
     // A refusal is the terms again, with the reason in them.
     let why = body.error
@@ -252,7 +267,8 @@ export async function payBySignature(options: {
     } catch {
       // No terms in the answer: the body's own message stands.
     }
-    throw new WalletError('refused', why ?? 'The payment was not accepted')
+    // Only a 402 says for certain that nothing was sent; any other answer may have been.
+    throw new WalletError('refused', why ?? 'The payment was not accepted', paid.status === 402 ? body.errorReason : undefined)
   }
   return { status: body.status ?? 'confirming' }
 }

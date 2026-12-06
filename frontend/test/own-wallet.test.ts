@@ -3,6 +3,7 @@ import {
   BASE_USDC,
   WalletError,
   acceptFor,
+  canSendInstead,
   connect,
   discoverWallets,
   ensureBase,
@@ -219,6 +220,21 @@ describe('paying by signature', () => {
     const w = wallet()
     const s = server({ status: 402, required: { error: 'The payer does not hold enough USDC', accepts: [accept] } })
     await expect(run(w, s)).rejects.toMatchObject({ kind: 'refused', message: 'The payer does not hold enough USDC' })
+  })
+
+  it('lets the wallet send instead only when billing sent nothing and the reason is not the person\'s money', async () => {
+    const refusal = async (status: number, errorReason?: string) =>
+      run(wallet(), server({ status, body: { errorReason } })).catch((e) => e)
+    for (const reason of ['invalid_signature', 'settlement_would_fail', 'fee_budget_exhausted'])
+      expect(canSendInstead(await refusal(402, reason))).toBe(true)
+    expect(canSendInstead(await refusal(402, 'insufficient_funds'))).toBe(false)
+    expect(canSendInstead(await refusal(402))).toBe(false)
+    // 409 and 502: the payment may be on its way. Sending again could pay twice.
+    expect(canSendInstead(await refusal(409, 'invalid_signature'))).toBe(false)
+    expect(canSendInstead(await refusal(502, 'unexpected_settle_error'))).toBe(false)
+    expect(canSendInstead(new WalletError('unavailable', 'x'))).toBe(true)
+    expect(canSendInstead(new WalletError('rejected', 'x'))).toBe(false)
+    expect(canSendInstead(new Error('x'))).toBe(false)
   })
 
   it('stops without a second request when the person declines to sign', async () => {
