@@ -1726,5 +1726,18 @@
     "cardButton": "Pay ${amount} by card",
     "cardNote": "After payment, {amount} USDC arrives in this wallet within a couple of minutes.",
     "cardFailed": "The card payment could not be started"
+  },
+  "ownWallet": {
+    "button": "Pay from a wallet in this browser",
+    "confirmInWallet": "Confirm in your wallet",
+    "choose": "Which wallet?",
+    "none": "No wallet extension answered in this browser. Send the amount to the address above from any wallet.",
+    "sent": "Sent. Waiting for the network to confirm it.",
+    "failed": "The payment did not go through. Nothing was sent.",
+    "wrongTerms": "The payment request did not match this invoice, so the wallet was not asked to sign. Reload the page and try again.",
+    "badAmount": "Enter an amount in USDC.",
+    "hintSigned": "USDC on Base. Your wallet signs this exact amount and we send it: no network fee for you.",
+    "hintSent": "USDC on Base. Your wallet sends the transfer and shows the network fee before you confirm.",
+    "fundAmount": "Amount, USDC"
   }
 }
