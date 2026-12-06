@@ -333,6 +333,7 @@ describe('affiliate ledger', () => {
       jest.useFakeTimers().setSystemTime(new Date('2026-08-20T00:00:00Z'));
       try {
         const tx: any = {
+          $queryRaw: jest.fn().mockResolvedValue([{ id: 'aff-1' }]),
           affiliatePayout: {
             findFirst: jest.fn().mockResolvedValue(null),
             create: jest.fn().mockResolvedValue({ id: 'payout-1' }),

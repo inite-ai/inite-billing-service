@@ -34,6 +34,26 @@ const SIGN_RAW_PAYLOAD_PATH = '/public/v1/submit/sign_raw_payload';
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The product a card top-up is an order for; one price per amount. */
 export const TOPUP_PRODUCT = 'inite-wallet-topup';
+
+/**
+ * USDC a paid top-up order is owed, in base units: the amount the order was
+ * paid at, and never above its list price. Nothing for an order that is not
+ * in dollars or was paid nothing.
+ */
+export function payoutValue(order: {
+  amount: unknown;
+  currency?: string | null;
+  price: { amount: unknown };
+}): bigint {
+  if (order.currency && order.currency.toUpperCase() !== 'USD') return 0n;
+  const units = (v: unknown) => {
+    const text = String(v ?? '');
+    return /^\d+(\.\d{1,6})?$/.test(text) ? parseUnits(text, 6) : 0n;
+  };
+  const paid = units(order.amount);
+  const listed = units(order.price.amount);
+  return paid < listed ? paid : listed;
+}
 export const TOPUP_AMOUNTS = ['10', '25', '50', '100'] as const;
 const topupPrice = (amount: string) => `${TOPUP_PRODUCT}-usd-${amount}`;
 
@@ -288,12 +308,11 @@ export class TreasuryService {
     for (const order of paid) {
       const to = (order.metadata as any)?.walletTopup?.address;
       if (!to || !isAddress(to, { strict: false })) continue;
-      const payout = await this.open(
-        t,
-        order.id,
-        getAddress(to),
-        parseUnits(String(order.price.amount), 6),
-      );
+      // What the buyer paid, never the list price: an order whose amount was
+      // lowered after it was priced must not be paid out in full.
+      const value = payoutValue(order);
+      if (value <= 0n) continue;
+      const payout = await this.open(t, order.id, getAddress(to), value);
       if (payout?.status === 'signing') await this.attempt(t, payout.id);
     }
   }
