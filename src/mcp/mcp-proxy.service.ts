@@ -11,6 +11,7 @@ import { postToPinnedAddress } from '../workers/pinned-post';
 import { McpCaller } from './mcp-tools.service';
 import * as paid from './paid-calls';
 import { McpX402Calls, Offer, X402_PAYMENT, usdcUnit, validCallKey } from './mcp-x402-calls';
+import { gatewayResource } from './mcp-gateway-resource';
 
 /** A proxied answer is a whole HTTP response to hand back unchanged. */
 export interface ProxiedResponse {
@@ -388,6 +389,7 @@ export class McpProxyService {
     // servers is two calls, and one caller's key never meets another's.
     const key = auth && !('invalid' in auth) ? `mcp:${server.id}:${auth.idempotencyKey}` : null;
     let hold: { credits: number } | null = null;
+    let under: paid.Stated | undefined;
     // A key stands for one call. What that call is goes into the ledger row
     // with the charge, and a repeat is checked against it before any work.
     const digest = paid.callDigest({
@@ -409,9 +411,36 @@ export class McpProxyService {
             }
           : null;
       const basis = this.basis(server);
+      // The terms of each way to pay for this call, with the hash a caller
+      // names them by. Credits are paid to the gateway; x402 to its address.
+      const state = (pays: string, price: paid.Amount, payee: string) =>
+        paid.termsOf({
+          method: call.method,
+          pays,
+          tool: call.toolName,
+          params: payload?.params,
+          price,
+          payee,
+          basis,
+        });
+      const prepaidTerms = state(
+        'prepaid',
+        { amount: String(cost), unit: paid.CREDIT_UNIT },
+        this.config ? gatewayResource(this.config, server.slug) : server.slug,
+      );
+      const x402Terms =
+        offer && x402
+          ? state(
+              'x402',
+              { amount: (BigInt(cost) * offer.perCredit).toString(), unit: x402.unit },
+              offer.payTo,
+            )
+          : null;
+      const stated = x402Terms ? [prepaidTerms, x402Terms] : [prepaidTerms];
+      under = prepaidTerms;
       if (!auth) {
         return deny(
-          paid.refusal(id, 'payment_required', { cost, x402, basis }),
+          paid.refusal(id, 'payment_required', { cost, x402, basis, stated }),
           'no authorization',
         );
       }
@@ -421,21 +450,34 @@ export class McpProxyService {
           auth,
           offer,
           x402: x402!,
+          stated,
+          under: x402Terms!,
         });
       }
       if (auth.method !== 'prepaid') {
         return deny(
-          paid.refusal(id, 'unsupported_method', { cost, x402, basis }),
+          paid.refusal(id, 'unsupported_method', { cost, x402, basis, stated }),
           `method ${auth.method}`,
         );
       }
       if (auth.unit !== paid.CREDIT_UNIT) {
-        return deny(paid.refusal(id, 'unit_mismatch', { cost, x402, basis }), `unit ${auth.unit}`);
+        return deny(
+          paid.refusal(id, 'unit_mismatch', { cost, x402, basis, stated }),
+          `unit ${auth.unit}`,
+        );
       }
       if (auth.maxCredits < cost) {
         return deny(
-          paid.refusal(id, 'over_max', { cost, x402, basis }),
+          paid.refusal(id, 'over_max', { cost, x402, basis, stated }),
           `price ${cost} over the caller's ceiling ${auth.maxCredits}`,
+        );
+      }
+      // The caller named the terms it read, and they are not these: the price
+      // or the call changed since. Refused with the terms in force, uncharged.
+      if (auth.termsHash && auth.termsHash !== prepaidTerms.termsHash) {
+        return deny(
+          paid.refusal(id, 'terms_changed', { cost, x402, basis, stated }),
+          'terms changed',
         );
       }
       const earlier = await this.credits.chargeByKey(caller.userId, key!);
@@ -454,6 +496,7 @@ export class McpProxyService {
               cost,
               x402,
               basis,
+              stated,
               balance: taken.balance,
               ...(await this.topUp(server, caller)),
             }),
@@ -477,6 +520,7 @@ export class McpProxyService {
               cost,
               x402,
               basis,
+              stated,
               balance: balance.balance,
               ...(await this.topUp(server, caller)),
             }),
@@ -548,6 +592,7 @@ export class McpProxyService {
         credits: charged.ok ? charged.credits : 0,
         chargeId,
         replayed: false,
+        under,
       });
     }
     return response;
@@ -569,10 +614,17 @@ export class McpProxyService {
     rawBody: string,
     mcpHeaders: Record<string, string>,
     call: { method: string; toolName: string | null; started: number },
-    terms: { cost: number; auth: paid.Authorization; offer: Offer; x402: paid.X402Terms },
+    terms: {
+      cost: number;
+      auth: paid.Authorization;
+      offer: Offer;
+      x402: paid.X402Terms;
+      stated: paid.Stated[];
+      under: paid.Stated;
+    },
   ): Promise<ProxiedResponse> {
     const calls = this.x402Calls!;
-    const { cost, auth, offer, x402 } = terms;
+    const { cost, auth, offer, x402, stated, under } = terms;
     const id = payload?.id ?? null;
     const tool = call.toolName!;
     const amount = BigInt(cost) * offer.perCredit;
@@ -596,7 +648,7 @@ export class McpProxyService {
 
     if (auth.unit.toLowerCase() !== x402.unit) {
       return deny(
-        paid.refusal(id, 'unit_mismatch', { cost, x402, price, basis }),
+        paid.refusal(id, 'unit_mismatch', { cost, x402, price, basis, stated }),
         `unit ${auth.unit}`,
       );
     }
@@ -608,7 +660,7 @@ export class McpProxyService {
     }
     if (BigInt(auth.max) < amount) {
       return deny(
-        paid.refusal(id, 'over_max', { cost, x402, price, basis }),
+        paid.refusal(id, 'over_max', { cost, x402, price, basis, stated }),
         `price ${amount} over the caller's ceiling ${auth.max}`,
       );
     }
@@ -621,9 +673,29 @@ export class McpProxyService {
         'invalid payment: key',
       );
     }
+    if (auth.termsHash && auth.termsHash !== under.termsHash) {
+      return deny(
+        paid.refusal(id, 'terms_changed', { cost, x402, price, basis, stated }),
+        'terms changed',
+      );
+    }
+    // x402's own refusal carries the same terms, as an extension of its own.
+    const required = (error?: string) => ({
+      ...calls.required(offer, amount, tool, error),
+      extensions: {
+        ...calls.required(offer, amount, tool, error).extensions,
+        [paid.PAID_CALLS]: {
+          info: {
+            terms: under.terms,
+            termsHashAlg: under.termsHashAlg,
+            termsHash: under.termsHash,
+          },
+        },
+      },
+    });
     const raw = payload?.params?._meta?.[X402_PAYMENT];
     if (!raw) {
-      return deny(paid.x402Required(id, calls.required(offer, amount, tool)), 'no x402 payment');
+      return deny(paid.x402Required(id, required()), 'no x402 payment');
     }
 
     const begun = await calls.begin({
@@ -638,10 +710,7 @@ export class McpProxyService {
       amount,
     });
     if (begun.kind === 'required') {
-      return deny(
-        paid.x402Required(id, calls.required(offer, amount, tool, begun.error)),
-        `x402 ${begun.reason}`,
-      );
+      return deny(paid.x402Required(id, required(begun.error)), `x402 ${begun.reason}`);
     }
     if (begun.kind === 'invalid') {
       return deny(paid.invalidPayment(id, begun.detail), `invalid payment: ${begun.detail}`);
@@ -683,7 +752,7 @@ export class McpProxyService {
       return answer(
         paid.x402Required(
           id,
-          calls.required(offer, amount, tool, 'Settlement failed'),
+          required('Settlement failed'),
           calls.response({
             success: false,
             payer,
@@ -703,6 +772,7 @@ export class McpProxyService {
       unit: x402.unit,
       chargeId,
       replayed: false,
+      under,
       confirmed: settled.confirmed,
       response: calls.response({
         success: true,

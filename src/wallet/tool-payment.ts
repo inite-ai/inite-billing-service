@@ -1,4 +1,6 @@
 import { X402_NETWORK, usdcAddress } from '../adapters/crypto/x402/protocol';
+import { createHash } from 'node:crypto';
+import { PAID_CALLS, canonical, termsHash } from '../mcp/paid-calls';
 import { PaymentTerms, SellerResponse, X402ClientError, readTerms } from './x402-client';
 
 /**
@@ -57,17 +59,45 @@ export function toolTerms(given: unknown, allow: { upto?: boolean }): PaymentTer
   return readTerms(asHttp, allow);
 }
 
-/** Keys sorted, no whitespace: the same call always gives the same text. */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map((v) => canonical(v ?? null)).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+/**
+ * The terms the server states for paying this call by x402, when it states
+ * them (`ai.inite/paid-calls`: an object and its hash, `termsHash`), checked
+ * against what the wallet is about to sign. The hash goes back with the
+ * payment, so the server runs the call under these terms or not at all.
+ *
+ * Stated terms that are not this call, or not this payment, are a server
+ * saying one thing and asking for another: nothing is signed.
+ */
+export function statedTermsHash(
+  given: unknown,
+  call: { tool: string; arguments: unknown },
+  signing: PaymentTerms,
+): string | undefined {
+  const g = given as any;
+  const stated = Array.isArray(g?.terms)
+    ? g.terms.find((t: any) => t?.method === 'x402')
+    : g?.extensions?.[PAID_CALLS]?.info;
+  if (!stated || typeof stated !== 'object') return undefined;
+  const terms = stated.terms;
+  const wrong = (what: string) =>
+    new TermsMismatch(`The terms the server states do not match ${what}`);
+  if (!terms || typeof terms !== 'object' || termsHash(terms) !== stated.termsHash) {
+    throw wrong('their own hash');
   }
-  return JSON.stringify(value ?? null);
+  const args = `sha256:${createHash('sha256')
+    .update(canonical(call.arguments ?? {}), 'utf8')
+    .digest('hex')}`;
+  if (terms.tool !== call.tool || terms.argumentsHash !== args) throw wrong('this call');
+  if (
+    terms.amount !== signing.amount.toString() ||
+    String(terms.payee).toLowerCase() !== signing.payTo.toLowerCase()
+  ) {
+    throw wrong('the payment it asks for');
+  }
+  return stated.termsHash;
 }
+
+export class TermsMismatch extends Error {}
 
 /** What the call is, as the text the payment's nonce is bound to. */
 export const toolCallText = (tool: string, args: unknown) =>
@@ -82,6 +112,7 @@ export function toolMeta(input: {
   header: Record<string, string>;
   key: string;
   max: bigint;
+  termsHash?: string;
 }): Record<string, unknown> {
   const encoded = Object.values(input.header)[0]!;
   const payment = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
@@ -93,10 +124,11 @@ export function toolMeta(input: {
         'payment-identifier': { info: { required: true, id: input.key } },
       },
     },
-    'ai.inite/paid-calls': {
+    [PAID_CALLS]: {
       max: { amount: input.max.toString(), unit: usdcUnit() },
       idempotencyKey: input.key,
       method: 'x402',
+      ...(input.termsHash ? { termsHash: input.termsHash } : {}),
     },
   };
 }

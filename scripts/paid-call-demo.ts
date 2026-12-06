@@ -1,0 +1,318 @@
+/**
+ * One paid MCP tool call, start to finish, on this repository's own code:
+ * the gateway refuses an unpaid call with its terms, an INITE wallet signs a
+ * payment for exactly those terms, the gateway takes it, runs the tool and
+ * says what it charged; then the same key is refused, and a changed price is
+ * refused.
+ *
+ *   npm run demo:paid-call
+ *
+ * The gateway (`McpProxyService`), the x402 checks and the wallet
+ * (`AgentPaymentsService`) are the real ones. Three things are stand-ins, so
+ * that it runs with no database, no Turnkey and no money: the tables are in
+ * memory, the wallet's key is a local one, and the chain accepts whatever it
+ * is sent. The operator's tool is a function that answers "sunny".
+ */
+import { getAddress, keccak256, verifyTypedData, type Hex, type PublicClient } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import * as ssrf from '../src/workers/ssrf-guard';
+import * as pinned from '../src/workers/pinned-post';
+
+const toolRuns: string[] = [];
+(ssrf as any).assertPublicUrl = async () => ({ ok: true, addresses: ['203.0.113.10'] });
+(pinned as any).postToPinnedAddress = async (request: { body: string }) => {
+  const asked = JSON.parse(request.body);
+  toolRuns.push(JSON.stringify(asked.params?.arguments ?? {}));
+  return {
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: asked.id,
+      result: { content: [{ type: 'text', text: 'sunny' }] },
+    }),
+  };
+};
+
+/* eslint-disable @typescript-eslint/no-var-requires */
+const { McpProxyService } = require('../src/mcp/mcp-proxy.service');
+const { McpX402Calls } = require('../src/mcp/mcp-x402-calls');
+const { PAID_CALLS } = require('../src/mcp/paid-calls');
+const { Relayer } = require('../src/adapters/crypto/x402/relayer');
+const { AgentPaymentsService } = require('../src/wallet/agent-payments.service');
+/* eslint-enable @typescript-eslint/no-var-requires */
+
+const CALLS = getAddress('0x4444444444444444444444444444444444444444');
+const RELAYER = getAddress('0x3333333333333333333333333333333333333333');
+const owner = privateKeyToAccount(generatePrivateKey());
+const sent: Hex[] = [];
+
+const chain = {
+  verifyTypedData: (args: any) => verifyTypedData(args),
+  readContract: async ({ functionName }: any) =>
+    functionName === 'authorizationState' ? false : functionName === 'nonces' ? 0n : 10_000_000n,
+  call: async () => ({ data: '0x' }),
+  estimateGas: async () => 80_000n,
+  estimateFeesPerGas: async () => ({ maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1n }),
+  getTransactionCount: async () => sent.length,
+  sendRawTransaction: async ({ serializedTransaction }: any) => {
+    sent.push(serializedTransaction);
+    return keccak256(serializedTransaction);
+  },
+  waitForTransactionReceipt: async ({ hash }: any) => ({
+    status: 'success',
+    transactionHash: hash,
+    gasUsed: 70_000n,
+    effectiveGasPrice: 10_000_000n,
+  }),
+} as unknown as PublicClient;
+
+const claims: any[] = [];
+function gateway(creditPrice: string) {
+  const x402Payment = {
+    create: async ({ data }: any) => {
+      const taken = claims.some(
+        (r) =>
+          (r.payer === data.payer && r.nonce === data.nonce) ||
+          (r.mcpServerId === data.mcpServerId && r.callKey === data.callKey),
+      );
+      if (taken) throw Object.assign(new Error('unique'), { code: 'P2002' });
+      const made = {
+        id: `claim-${claims.length + 1}`,
+        status: 'claimed',
+        txHash: null,
+        createdAt: new Date(),
+        ...data,
+      };
+      claims.push(made);
+      return made;
+    },
+    findUnique: async ({ where }: any) =>
+      claims.find((r) =>
+        where.payer_nonce
+          ? r.payer === where.payer_nonce.payer && r.nonce === where.payer_nonce.nonce
+          : r.mcpServerId === where.mcpServerId_callKey.mcpServerId &&
+            r.callKey === where.mcpServerId_callKey.callKey,
+      ) ?? null,
+    findMany: async () => claims,
+    update: async ({ where, data }: any) =>
+      Object.assign(
+        claims.find((r) => r.id === where.id),
+        data,
+      ),
+    delete: async () => undefined,
+    deleteMany: async () => ({ count: 0 }),
+  };
+  const prisma: any = {
+    mcpServer: {
+      findFirst: async () => ({
+        id: '11111111-1111-4111-8111-111111111111',
+        serviceId: 'svc-a',
+        slug: 'weather',
+        name: 'Weather tools',
+        upstreamUrl: 'https://tools.example.com/mcp',
+        upstreamHeaders: {},
+        isActive: true,
+        pricingMode: 'per_call',
+        creditsPerCall: 2,
+        toolPrices: null,
+        x402CreditPrice: creditPrice,
+        featureCode: null,
+        requiredEntitlement: null,
+        priceCode: null,
+      }),
+    },
+    mcpCall: { create: async () => ({ id: `call-${Date.now()}` }) },
+    paymentProvider: {
+      findUnique: async () => ({
+        isActive: true,
+        config: {
+          wallets: { BASE: getAddress('0x2222222222222222222222222222222222222222') },
+          x402: { organizationId: 'org', relayerAddress: RELAYER, callsAddress: CALLS },
+        },
+      }),
+    },
+    x402Payment,
+    $executeRaw: async () => undefined,
+  };
+  prisma.$transaction = async (fn: any) => fn(prisma);
+  const config: any = {
+    get: (k: string) =>
+      k === 'MCP_PAID_CALLS_ENABLED' || k === 'MCP_X402_CALLS_ENABLED'
+        ? 'true'
+        : k === 'FRONTEND_URL'
+          ? 'https://billing.example'
+          : undefined,
+  };
+  const calls = new McpX402Calls(prisma, config);
+  const signer = { address: RELAYER, signTransaction: async (unsigned: Hex) => unsigned };
+  (calls as any).settlements.relayer = async () => new Relayer(signer as any, chain);
+  const none = async () => null;
+  return new McpProxyService(
+    prisma,
+    { getBalance: async () => ({ balance: 0 }), chargeByKey: none, consume: none } as any,
+    { getUserEntitlementsByUserId: async () => [] } as any,
+    { createSession: none } as any,
+    config,
+    undefined,
+    calls,
+  );
+}
+
+function wallet() {
+  const payments: any[] = [];
+  const prisma: any = {
+    walletAgentPayment: {
+      findFirst: async ({ where }: any) =>
+        payments.find((p) => p.agentId === where.agentId && p.nonce === where.nonce) ?? null,
+      findMany: async () => [],
+      create: async ({ data }: any) => {
+        const made = { id: `pay-${payments.length + 1}`, status: 'signing', txHash: null, ...data };
+        payments.push(made);
+        return made;
+      },
+      update: async ({ where, data }: any) =>
+        Object.assign(
+          payments.find((p) => p.id === where.id),
+          data,
+        ),
+    },
+    walletAgent: { update: async () => undefined },
+    $executeRaw: async () => undefined,
+  };
+  prisma.$transaction = async (fn: any) => fn(prisma);
+  const agents: any = {
+    enter: async () => ({
+      wallet: { id: 'w-1', address: owner.address, subOrganizationId: 'sub-1' },
+      agent: {
+        id: 'agent-1',
+        agentDid: 'did:web:auth.example:agents:a',
+        status: 'active',
+        limits: { perPayment: '2', daily: '3', monthly: '50' },
+      },
+    }),
+    spentSince: async () => payments.reduce((sum, p) => sum + BigInt(p.valueRaw), 0n),
+    accountUrl: () => 'https://auth.example/account',
+  };
+  const service = new AgentPaymentsService(prisma, agents);
+  (service as any).signPayload = async (_w: unknown, _a: unknown, text: string) => {
+    const td = JSON.parse(text);
+    const { EIP712Domain: _domain, ...types } = td.types;
+    return owner.signTypedData({
+      domain: td.domain,
+      types,
+      primaryType: td.primaryType,
+      message: td.message,
+    });
+  };
+  (service as any).usdcBalance = async () => 10_000_000n;
+  (service as any).client = async () => chain;
+  return service;
+}
+
+const short = (value: unknown): unknown =>
+  typeof value === 'string' && value.length > 90
+    ? `${value.slice(0, 40)}…(${value.length} characters)`
+    : Array.isArray(value)
+      ? value.map(short)
+      : value && typeof value === 'object'
+        ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, short(v)]))
+        : value;
+const show = (title: string, value: unknown) =>
+  console.log(`\n── ${title}\n${JSON.stringify(short(value), null, 2)}`);
+
+async function main() {
+  const caller = { userId: 'user-1', isService: false, roles: [] };
+  const declares = {
+    'io.modelcontextprotocol/clientCapabilities': {
+      extensions: { [PAID_CALLS]: { methods: ['x402', 'prepaid'] } },
+    },
+  };
+  const request = (meta: Record<string, unknown> = {}) => ({
+    jsonrpc: '2.0',
+    id: 7,
+    method: 'tools/call',
+    params: { name: 'forecast', arguments: { city: 'Lisbon' }, _meta: { ...declares, ...meta } },
+  });
+  const send = async (service: any, meta?: Record<string, unknown>) =>
+    JSON.parse((await service.handle('weather', caller, request(meta), '{}')).body);
+
+  console.log('A paid MCP tool call. Gateway and wallet are the real code; the database, the');
+  console.log('wallet key and the chain are stand-ins (see the top of this file).');
+
+  const service = gateway('10000');
+  const refused = await send(service);
+  show(
+    '1. The agent calls the tool with no payment. The gateway refuses, with its terms',
+    refused.error,
+  );
+  console.log(`\n   the operator's tool has run ${toolRuns.length} times`);
+
+  const key = 'call_0123456789abcdef';
+  const signed = await wallet().signToolPayment(
+    { ownerDid: 'did:owner', agentDid: 'did:web:auth.example:agents:a' },
+    {
+      server: 'https://93.184.216.34/mcp/s/weather',
+      tool: 'forecast',
+      arguments: { city: 'Lisbon' },
+      paymentRequired: refused.error.data,
+      maxAmount: '0.05',
+      idempotencyKey: key,
+    },
+  );
+  show(
+    '2. The wallet checks the terms against the agent’s limits and signs. What it hands back',
+    signed,
+  );
+
+  const paid = await send(service, signed.meta);
+  show(
+    '3. The agent sends the call again with that in _meta. The result, with the statement',
+    paid.result,
+  );
+  console.log(
+    `\n   the operator's tool has run ${toolRuns.length} time; transactions sent: ${sent.length}`,
+  );
+
+  const again = await send(service, signed.meta);
+  show('4. The same call under the same key again. Refused: a key pays once', again.error);
+  console.log(
+    `\n   the operator's tool has run ${toolRuns.length} time; transactions sent: ${sent.length}`,
+  );
+
+  const fresh = await wallet().signToolPayment(
+    { ownerDid: 'did:owner', agentDid: 'did:web:auth.example:agents:a' },
+    {
+      server: 'https://93.184.216.34/mcp/s/weather',
+      tool: 'forecast',
+      arguments: { city: 'Lisbon' },
+      paymentRequired: refused.error.data,
+      maxAmount: '0.05',
+      idempotencyKey: 'call_fedcba9876543210',
+    },
+  );
+  const changed = await send(gateway('5000'), fresh.meta);
+  show(
+    '5. The price changes between the terms and the payment. Refused, with the terms in force',
+    changed.error,
+  );
+  console.log(
+    `\n   the operator's tool has run ${toolRuns.length} time; transactions sent: ${sent.length}`,
+  );
+
+  if (
+    toolRuns.length !== 1 ||
+    sent.length !== 1 ||
+    !paid.result ||
+    again.error?.data?.reason !== 'key_used' ||
+    changed.error?.data?.reason !== 'terms_changed'
+  ) {
+    console.error('\nNot what was expected.');
+    process.exit(1);
+  }
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
