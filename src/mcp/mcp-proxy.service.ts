@@ -10,6 +10,7 @@ import { assertPublicUrl } from '../workers/ssrf-guard';
 import { postToPinnedAddress } from '../workers/pinned-post';
 import { McpCaller } from './mcp-tools.service';
 import * as paid from './paid-calls';
+import { KeptAnswers } from './kept-answers';
 import { McpX402Calls, Offer, X402_PAYMENT, usdcUnit, validCallKey } from './mcp-x402-calls';
 import { gatewayResource } from './mcp-gateway-resource';
 
@@ -98,6 +99,53 @@ export class McpProxyService {
   private keyLifetime(): number {
     const set = Number(this.config?.get('MCP_KEY_LIFETIME_SECONDS'));
     return Number.isInteger(set) && set >= 60 ? set : paid.KEY_LIFETIME_SECONDS;
+  }
+
+  private keptAnswers?: KeptAnswers;
+
+  /**
+   * The answer of a charged call, if it was kept: given again to the caller
+   * who repeats that call under its key. Nothing runs and nothing is charged.
+   * Null with MCP_KEEP_ANSWERS_ENABLED off, and when there is no such answer.
+   */
+  private async keptAnswer(
+    server: any,
+    caller: McpCaller,
+    call: { method: string; toolName: string | null; started: number },
+    key: string,
+    digest: string,
+    id: unknown,
+  ): Promise<ProxiedResponse | null> {
+    if (this.config?.get('MCP_KEEP_ANSWERS_ENABLED') !== 'true') return null;
+    this.keptAnswers ??= new KeptAnswers(this.prisma as any);
+    const kept = await this.keptAnswers.find(
+      { serverId: server.id, userId: caller.userId, key, digest },
+      id,
+    );
+    if (!kept) return null;
+    await this.record(server.id, caller.userId, call.method, call.toolName, {
+      outcome: 'replayed',
+      detail: 'kept answer given again',
+      latencyMs: Date.now() - call.started,
+    });
+    return kept;
+  }
+
+  /** Keep the answer a caller was just charged for. Never fails the call. */
+  private async keepAnswer(
+    server: any,
+    caller: McpCaller,
+    key: string,
+    digest: string,
+    response: ProxiedResponse,
+  ): Promise<void> {
+    if (this.config?.get('MCP_KEEP_ANSWERS_ENABLED') !== 'true') return;
+    this.keptAnswers ??= new KeptAnswers(this.prisma as any);
+    await this.keptAnswers.keep(
+      { serverId: server.id, userId: caller.userId, key, digest },
+      { body: response.body, contentType: response.contentType },
+      this.keyLifetime(),
+    );
   }
 
   /**
@@ -499,7 +547,15 @@ export class McpProxyService {
         );
       }
       const earlier = await this.credits.chargeByKey(caller.userId, key!);
-      if (earlier) return deny(paid.keyUsed(id, earlier, digest), 'key already charged');
+      if (earlier) {
+        // The same call again under a key that paid for it: the caller lost
+        // the answer. It gets the one it paid for, if that was kept.
+        if (earlier.metadata?.callDigest === digest) {
+          const kept = await this.keptAnswer(server, caller, call, key!, digest, id);
+          if (kept) return kept;
+        }
+        return deny(paid.keyUsed(id, earlier, digest), 'key already charged');
+      }
       if (reserve) {
         const taken = await this.hold(server, caller, key!, cost, digest);
         if (!taken.ok && taken.pending) {
@@ -612,6 +668,9 @@ export class McpProxyService {
         replayed: false,
         under,
       });
+      if (cost > 0 && key && charged.ok) {
+        await this.keepAnswer(server, caller, key, digest, response);
+      }
     }
     return response;
   }
@@ -735,6 +794,19 @@ export class McpProxyService {
     }
 
     if (begun.kind === 'used') {
+      // The same call, the same payment, already settled: the answer it
+      // bought, if that was kept. `begin` has checked all three.
+      const kept = begun.row.fingerprint
+        ? await this.keptAnswer(
+            server,
+            caller,
+            call,
+            auth.idempotencyKey,
+            begun.row.fingerprint,
+            id,
+          )
+        : null;
+      if (kept) return kept;
       return deny(
         paid.keyUsed(
           id,
@@ -799,6 +871,9 @@ export class McpProxyService {
         transaction: settled.transaction,
       }),
     });
+    if (begun.row.fingerprint) {
+      await this.keepAnswer(server, caller, auth.idempotencyKey, begun.row.fingerprint, response);
+    }
     return response;
   }
 

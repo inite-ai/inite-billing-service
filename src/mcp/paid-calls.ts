@@ -340,6 +340,21 @@ function withResult(body: string, change: (result: Record<string, any>) => void)
   return found.put(found.message);
 }
 
+/**
+ * A kept answer given again: the same bytes, under the id of the request that
+ * asks now, with its statement marked `replayed`. Null if the body holds no
+ * result to mark, which a kept answer always does.
+ */
+export function replay(body: string, id: unknown): string | null {
+  const found = locate(body);
+  const result = record(found?.message?.result);
+  const statement = record(record(result?._meta)?.[PAID_CALLS]);
+  if (!found || !statement) return null;
+  statement.replayed = true;
+  found.message.id = id ?? null;
+  return found.put(found.message);
+}
+
 /** `initialize` / `server/discover`: the server charges, and says so. */
 export function advertise(body: string, x402Unit?: string | null, keyLifetime?: number): string {
   return withResult(body, (result) => {

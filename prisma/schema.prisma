@@ -428,8 +428,9 @@ model McpServer {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  service Service   @relation(fields: [serviceId], references: [id], onDelete: Cascade)
-  calls   McpCall[]
+  service     Service         @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  calls       McpCall[]
+  keptAnswers McpKeptAnswer[]
 
   @@index([serviceId, isActive])
   @@map("mcp_servers")
@@ -444,7 +445,7 @@ model McpCall {
   /// JSON-RPC method: tools/call, tools/list, initialize.
   method         String   @db.VarChar(60)
   toolName       String?  @map("tool_name") @db.VarChar(120)
-  /// ok | free | denied | upstream_error | unpaid
+  /// ok | free | denied | upstream_error | unpaid | replayed (a kept answer given again)
   outcome        String   @db.VarChar(20)
   creditsCharged Int      @default(0) @map("credits_charged")
   latencyMs      Int?     @map("latency_ms")
@@ -457,6 +458,30 @@ model McpCall {
   @@index([userId, createdAt(sort: Desc)])
   @@index([mcpServerId, outcome, createdAt])
   @@map("mcp_calls")
+  @@schema("billing")
+}
+
+/// The answer of one paid tool call, kept sealed for as long as its key is
+/// remembered, so that a caller who lost the answer can ask for it again under
+/// the same key instead of paying for the call a second time.
+model McpKeptAnswer {
+  id             String   @id @default(uuid()) @db.Uuid
+  mcpServerId    String   @map("mcp_server_id") @db.Uuid
+  userId         String   @map("user_id") @db.VarChar(255)
+  idempotencyKey String   @map("idempotency_key") @db.VarChar(255)
+  /// What the call was, hex SHA-256: the answer is given only for that call.
+  callDigest     String   @map("call_digest") @db.VarChar(64)
+  contentType    String   @map("content_type") @db.VarChar(120)
+  /// The response body as the caller got it, sealed (see common/key-seal.ts).
+  sealed         String   @db.Text
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  mcpServer McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
+
+  @@unique([mcpServerId, userId, idempotencyKey])
+  @@index([expiresAt])
+  @@map("mcp_kept_answers")
   @@schema("billing")
 }
 
@@ -727,8 +752,8 @@ model CreditBalance {
   /// rest is purchased and does not.
   periodBalance Int @default(0) @map("period_balance")
 
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   service Service?      @relation(fields: [serviceId], references: [id])
   usages  CreditUsage[]
@@ -1481,18 +1506,18 @@ model WalletMerchant {
 /// setup; the only key billing holds is a signer whose Turnkey policy lets it
 /// sign USDC transfers on Base of at most `per_transfer`, nothing else.
 model Treasury {
-  id                String    @id @default(uuid()) @db.Uuid
-  subOrganizationId String    @unique @map("sub_organization_id") @db.VarChar(64)
-  address           String    @unique @db.VarChar(42)
-  turnkeyUserId     String    @map("turnkey_user_id") @db.VarChar(64)
-  signerPublicKey   String    @map("signer_public_key") @db.VarChar(130)
-  signerPrivateKey  String    @map("signer_private_key") @db.VarChar(64)
+  id                String           @id @default(uuid()) @db.Uuid
+  subOrganizationId String           @unique @map("sub_organization_id") @db.VarChar(64)
+  address           String           @unique @db.VarChar(42)
+  turnkeyUserId     String           @map("turnkey_user_id") @db.VarChar(64)
+  signerPublicKey   String           @map("signer_public_key") @db.VarChar(130)
+  signerPrivateKey  String           @map("signer_private_key") @db.VarChar(64)
   /// USDC, decimal string; enforced by Turnkey per transfer.
-  perTransfer       String    @map("per_transfer") @db.VarChar(20)
+  perTransfer       String           @map("per_transfer") @db.VarChar(20)
   /// USDC per rolling 24 h; enforced by billing.
-  dailyLimit        String    @map("daily_limit") @db.VarChar(20)
-  retiredAt         DateTime? @map("retired_at") @db.Timestamptz(6)
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  dailyLimit        String           @map("daily_limit") @db.VarChar(20)
+  retiredAt         DateTime?        @map("retired_at") @db.Timestamptz(6)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   payouts           TreasuryPayout[]
 
   @@map("treasury")
@@ -1501,24 +1526,24 @@ model Treasury {
 
 /// USDC sent from the treasury to an INITE wallet for a paid card top-up order.
 model TreasuryPayout {
-  id          String   @id @default(uuid()) @db.Uuid
-  treasuryId  String   @map("treasury_id") @db.Uuid
-  treasury    Treasury @relation(fields: [treasuryId], references: [id])
-  orderId     String   @unique @map("order_id") @db.Uuid
-  to          String   @db.VarChar(42)
-  valueRaw    String   @map("value_raw") @db.VarChar(78)
+  id          String    @id @default(uuid()) @db.Uuid
+  treasuryId  String    @map("treasury_id") @db.Uuid
+  treasury    Treasury  @relation(fields: [treasuryId], references: [id])
+  orderId     String    @unique @map("order_id") @db.Uuid
+  to          String    @db.VarChar(42)
+  valueRaw    String    @map("value_raw") @db.VarChar(78)
   /// signing | submitted | mined | failed | held. A failed or stuck payout is
   /// retried only once the chain says its nonce was never used and its
   /// authorization has expired, so it can't be paid twice.
-  status      String   @default("signing") @db.VarChar(20)
+  status      String    @default("signing") @db.VarChar(20)
   /// The EIP-3009 nonce of the current attempt, saved before it is signed.
-  nonce       String?  @unique @db.VarChar(66)
+  nonce       String?   @unique @db.VarChar(66)
   validBefore DateTime? @map("valid_before") @db.Timestamptz(6)
-  attempts    Int      @default(0)
-  txHash      String?  @map("tx_hash") @db.VarChar(66)
-  error       String?  @db.Text
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  attempts    Int       @default(0)
+  txHash      String?   @map("tx_hash") @db.VarChar(66)
+  error       String?   @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@index([treasuryId, createdAt])
   @@map("treasury_payouts")

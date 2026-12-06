@@ -134,10 +134,14 @@ async function main() {
   if (tx) console.log(`\nhttps://basescan.org/tx/${tx}`);
 
   const again = await send(meta);
+  const replayed = again.result?._meta?.['ai.inite/paid-calls']?.replayed === true;
   console.log(
-    `\nThe same key again: ${again.error?.data?.reason ?? 'NOT REFUSED'}` +
-      (again.error?.data?.charged ? `, charged ${again.error.data.charged.amount} once` : ''),
+    replayed
+      ? '\nThe same key again: the kept answer, replayed; nothing more was charged'
+      : `\nThe same key again: ${again.error?.data?.reason ?? 'NOT REFUSED'}` +
+          (again.error?.data?.charged ? `, charged ${again.error.data.charged.amount} once` : ''),
   );
+  if (!replayed && again.error?.data?.reason !== 'key_used') process.exitCode = 1;
 }
 
 main().catch((e) => {

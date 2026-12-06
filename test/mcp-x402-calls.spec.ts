@@ -24,6 +24,7 @@ import {
   turnkeyUptoPolicy,
 } from '../src/adapters/crypto/x402/policy';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { keptAnswerRows } from './support/kept-answers';
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
 import { McpX402Calls, callFingerprint, canonical, usdcUnit } from '../src/mcp/mcp-x402-calls';
 import { CREDIT_UNIT, PAID_CALLS } from '../src/mcp/paid-calls';
@@ -170,7 +171,13 @@ describe('MCP gateway: a tool call paid by x402', () => {
   };
 
   const build = (
-    opts: { row?: any; on?: boolean; upto?: boolean; callsAddress?: string | null } = {},
+    opts: {
+      row?: any;
+      on?: boolean;
+      upto?: boolean;
+      keep?: boolean;
+      callsAddress?: string | null;
+    } = {},
   ) => {
     const x402Payment = payments();
     const prisma: any = {
@@ -191,6 +198,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
         }),
       },
       x402Payment,
+      mcpKeptAnswer: keptAnswerRows(),
       $executeRaw: jest.fn(),
     };
     prisma.$transaction = async (fn: any) => fn(prisma);
@@ -200,11 +208,13 @@ describe('MCP gateway: a tool call paid by x402', () => {
           ? 'true'
           : k === 'MCP_X402_CALLS_ENABLED'
             ? String(opts.on ?? true)
-            : k === 'MCP_X402_UPTO_ENABLED'
-              ? String(opts.upto ?? false)
-              : k === 'FRONTEND_URL'
-                ? 'https://billing.test'
-                : undefined,
+            : k === 'MCP_KEEP_ANSWERS_ENABLED'
+              ? String(opts.keep ?? false)
+              : k === 'MCP_X402_UPTO_ENABLED'
+                ? String(opts.upto ?? false)
+                : k === 'FRONTEND_URL'
+                  ? 'https://billing.test'
+                  : undefined,
     };
     const calls = new McpX402Calls(prisma, config);
     (calls as any).settlements.relayer = async () => new Relayer(signer as any, client);
@@ -484,6 +494,43 @@ describe('MCP gateway: a tool call paid by x402', () => {
       sameCall: true,
       charged: { amount: '20000', unit: usdcUnit() },
     });
+  });
+
+  /**
+   * The case measured on agents: paid, the answer lost, the seller says only
+   * "used". With the answer kept, sending the same payment again returns what
+   * it bought, and there is nothing to pay a second time for.
+   */
+  it('gives the kept answer again for the same payment and key, and settles nothing more', async () => {
+    const { service, prisma } = build({ keep: true });
+    const payment = await sign();
+    const first = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+    chain.used.add(`${payer.address.toLowerCase()}:${payment.payload.authorization.nonce}`);
+    forward.mockClear();
+
+    const again = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(1);
+    expect(again.content).toEqual(first.content);
+    expect(again._meta[PAID_CALLS]).toEqual({ ...first._meta[PAID_CALLS], replayed: true });
+    expect(again._meta['x402/payment-response']).toEqual(first._meta['x402/payment-response']);
+    expect(outcomes(prisma).at(-1).outcome).toBe('replayed');
+    expect(prisma.mcpKeptAnswer.rows[0].sealed).not.toContain(payment.payload.signature);
+  });
+
+  it('does not give the kept answer to another payment under the key', async () => {
+    const { service } = build({ keep: true });
+    await service.handle('weather', caller, call({ payment: await sign() }), '{}');
+    forward.mockClear();
+
+    const other = parse(
+      await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+    );
+
+    expect(forward).not.toHaveBeenCalled();
+    expect(other.result).toBeUndefined();
+    expect(chain.sent).toHaveLength(1);
   });
 
   it('never passes the signed payment on to the operator’s server', async () => {

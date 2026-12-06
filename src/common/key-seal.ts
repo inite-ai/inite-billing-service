@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 
 /**
  * Private keys at rest: sealed with AES-256-GCM under KEY_SEAL_SECRET, so a
@@ -67,6 +67,43 @@ export function openKey(stored: string, publicKey: string): string {
   if (!iv || !tag || !body) throw new Error('A sealed key is malformed');
   const decipher = createDecipheriv('aes-256-gcm', secret(), iv);
   decipher.setAAD(Buffer.from(publicKey));
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
+}
+
+const TEXT_PREFIX = 'sealed:t1:';
+
+/** A key of its own for each kind of text, so none of them is the key that seals private keys. */
+function textKey(purpose: string): Buffer {
+  return Buffer.from(hkdfSync('sha256', secret(), Buffer.alloc(0), `text:${purpose}`, 32));
+}
+
+/**
+ * Seal text that is not a key but should not sit readable in a dump: under a
+ * key derived for `purpose`, bound to `context` (the row it belongs to), so it
+ * opens only there.
+ */
+export function sealText(text: string, purpose: string, context: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', textKey(purpose), iv);
+  cipher.setAAD(Buffer.from(context));
+  const body = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+  return (
+    TEXT_PREFIX +
+    [iv, cipher.getAuthTag(), body].map((part) => part.toString('base64url')).join(':')
+  );
+}
+
+/** The text `sealText` sealed for this purpose and context. Throws on anything else. */
+export function openText(stored: string, purpose: string, context: string): string {
+  if (!stored.startsWith(TEXT_PREFIX)) throw new Error('Sealed text is malformed');
+  const [iv, tag, body] = stored
+    .slice(TEXT_PREFIX.length)
+    .split(':')
+    .map((part) => Buffer.from(part, 'base64url'));
+  if (!iv || !tag || !body) throw new Error('Sealed text is malformed');
+  const decipher = createDecipheriv('aes-256-gcm', textKey(purpose), iv);
+  decipher.setAAD(Buffer.from(context));
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
 }

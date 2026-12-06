@@ -3,7 +3,7 @@ export const metadata = {
   description:
     'Put your own MCP server behind the billing gateway: per-call credits or an entitlement, a checkout link on refusal, and a call log — without writing billing code.',
   alternates: { canonical: '/docs/mcp-gateway' },
-}
+};
 
 # Charge for your MCP server
 
@@ -51,19 +51,19 @@ curl -X POST https://billing.inite.ai/v1/mcp/servers \
   }'
 ```
 
-| Field | |
-|---|---|
-| `slug` | The path agents call: `/mcp/s/<slug>`. 3–64 lowercase letters, digits and hyphens. Shared namespace, first come first served. |
-| `upstreamUrl` | Your server. Must be publicly reachable — private, loopback and metadata addresses are refused at registration, and checked again on every call because DNS can change. |
-| `upstreamHeaders` | Sent to your server with every call, for your own auth. **Written, never returned** — reads show only the header names. On update, headers are merged; send `null` for a key to remove it. |
-| `pricingMode` | `per_call` (default), `entitlement` or `free`. |
-| `creditsPerCall` | Flat price for `per_call`. |
-| `toolPrices` | Price of a named tool, where it differs. |
-| `usagePriced` | The prices are ceilings: your server says what each call used, and that is charged. |
-| `x402CreditPrice` | What one credit costs a caller who pays a call directly by x402. |
-| `featureCode` | Charge through a [metered feature](/docs/metering-credits) instead: one call is one unit, and the feature's rate, quotas and soft caps apply. |
-| `requiredEntitlement` | For `entitlement` pricing: the key a caller must hold. |
-| `priceCode` | What to sell a caller who can't pay. The refusal carries a checkout link for it. |
+| Field                 |                                                                                                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `slug`                | The path agents call: `/mcp/s/<slug>`. 3–64 lowercase letters, digits and hyphens. Shared namespace, first come first served.                                                              |
+| `upstreamUrl`         | Your server. Must be publicly reachable — private, loopback and metadata addresses are refused at registration, and checked again on every call because DNS can change.                    |
+| `upstreamHeaders`     | Sent to your server with every call, for your own auth. **Written, never returned** — reads show only the header names. On update, headers are merged; send `null` for a key to remove it. |
+| `pricingMode`         | `per_call` (default), `entitlement` or `free`.                                                                                                                                             |
+| `creditsPerCall`      | Flat price for `per_call`.                                                                                                                                                                 |
+| `toolPrices`          | Price of a named tool, where it differs.                                                                                                                                                   |
+| `usagePriced`         | The prices are ceilings: your server says what each call used, and that is charged.                                                                                                        |
+| `x402CreditPrice`     | What one credit costs a caller who pays a call directly by x402.                                                                                                                           |
+| `featureCode`         | Charge through a [metered feature](/docs/metering-credits) instead: one call is one unit, and the feature's rate, quotas and soft caps apply.                                              |
+| `requiredEntitlement` | For `entitlement` pricing: the key a caller must hold.                                                                                                                                     |
+| `priceCode`           | What to sell a caller who can't pay. The refusal carries a checkout link for it.                                                                                                           |
 
 List, read, change and remove with `GET`, `GET /:id`, `PATCH /:id` and `DELETE /:id` on the same
 path. Everything that would otherwise fail on the first call — a bad slug, a private URL, a
@@ -76,9 +76,9 @@ path. Everything that would otherwise fail on the first call — a bad slug, a p
   "mcpServers": {
     "weather": {
       "url": "https://billing.inite.ai/mcp/s/weather",
-      "headers": { "Authorization": "Bearer <user token>" }
-    }
-  }
+      "headers": { "Authorization": "Bearer <user token>" },
+    },
+  },
 }
 ```
 
@@ -135,7 +135,12 @@ When a caller can't pay, the answer is a JSON-RPC **result** with `isError`, not
   "id": 7,
   "result": {
     "isError": true,
-    "content": [{ "type": "text", "text": "This call costs 2 credit(s) and the account has 0.\n\nTop up here, then call again: https://…/checkout/…" }],
+    "content": [
+      {
+        "type": "text",
+        "text": "This call costs 2 credit(s) and the account has 0.\n\nTop up here, then call again: https://…/checkout/…"
+      }
+    ],
     "structuredContent": { "payment_required": true, "checkoutUrl": "https://…/checkout/…" }
   }
 }
@@ -148,24 +153,35 @@ Without a `priceCode` the refusal carries the explanation and no link.
 Every call is recorded — including the ones nobody paid for, because you can't tell a pricing
 mistake from a quiet week without them.
 
-| Outcome | Meaning |
-|---|---|
-| `ok` | Answered and charged. |
-| `free` | A discovery call, or a `free` server. |
-| `denied` | The caller couldn't pay and was turned away before your server was called. |
-| `upstream_error` | Your server failed or timed out. Nobody was charged. |
-| `unpaid` | Your server answered, and the charge failed afterwards. |
+| Outcome          | Meaning                                                                    |
+| ---------------- | -------------------------------------------------------------------------- |
+| `ok`             | Answered and charged.                                                      |
+| `free`           | A discovery call, or a `free` server.                                      |
+| `denied`         | The caller couldn't pay and was turned away before your server was called. |
+| `upstream_error` | Your server failed or timed out. Nobody was charged.                       |
+| `unpaid`         | Your server answered, and the charge failed afterwards.                    |
 
 ```bash
 curl "https://billing.inite.ai/v1/mcp/servers/<id>/usage?days=30" -H "x-api-key: <service.apiKey>"
 ```
 
 ```json
-{ "slug": "weather", "since": "2026-08-26T00:00:00.000Z",
+{
+  "slug": "weather",
+  "since": "2026-08-26T00:00:00.000Z",
   "calls": { "ok": 412, "free": 96, "denied": 17, "unpaid": 2 },
   "creditsCharged": 824,
-  "recent": [{ "userId": "user-123", "method": "tools/call", "toolName": "forecast",
-               "outcome": "ok", "creditsCharged": 2, "latencyMs": 184 }] }
+  "recent": [
+    {
+      "userId": "user-123",
+      "method": "tools/call",
+      "toolName": "forecast",
+      "outcome": "ok",
+      "creditsCharged": 2,
+      "latencyMs": 184
+    }
+  ]
+}
 ```
 
 Platform admins see every operator's servers, their traffic and the latest calls under
@@ -185,8 +201,15 @@ servers.
 A client that declares the extension sees the price on every tool in `tools/list`:
 
 ```json
-{ "name": "forecast",
-  "_meta": { "ai.inite/paid-calls": { "price": { "amount": "2", "unit": "ai.inite/credit" }, "basis": "fixed" } } }
+{
+  "name": "forecast",
+  "_meta": {
+    "ai.inite/paid-calls": {
+      "price": { "amount": "2", "unit": "ai.inite/credit" },
+      "basis": "fixed"
+    }
+  }
+}
 ```
 
 and authorises each call in the request's `_meta`:
@@ -204,8 +227,12 @@ and authorises each call in the request's `_meta`:
   before your server is called, whether it comes back with the same call or another one:
   `-32602` with `data.reason: "key_used"`. For the same call `data` also has `sameCall: true` and
   what the key was charged (`charged`, `chargedAt`), so a client that lost the first answer knows
-  it paid once. The gateway does not keep answers and does not run a tool twice for one charge: a
-  new call takes a new key. A call that failed was not charged, and its key is still good. The
+  it paid once. The gateway does not run a tool twice for one charge: a new call takes a new key.
+  With `MCP_KEEP_ANSWERS_ENABLED` the gateway keeps the answer of a charged call for the key's
+  lifetime and gives it again to the same caller repeating the same call under the same key: the
+  same result, the same statement with `replayed: true`, nothing run and nothing charged. The
+  answer is stored sealed (it needs `KEY_SEAL_SECRET`), answers over 256 KiB are not kept, and
+  with x402 the repeat has to carry the same payment. A call that failed was not charged, and its key is still good. The
   capability's `keyLifetime` is the least time, in seconds, a charged key is remembered.
 - An answer your server sends as an event stream (`text/event-stream`) is read like a JSON one:
   an error inside it is not charged, and the statement is added to the event that carries the
@@ -308,8 +335,8 @@ above costs 0.02 USDC. It needs `per_call` pricing in credits, not a `featureCod
 - The signed payment stays with the gateway: `_meta["x402/payment"]` is removed from the request
   before it goes to your server.
 - The key is bound to the call and pays for it once: the same key with another tool, other
-  arguments or another payment is refused, and so is a repeat of a call that was paid
-  (`key_used`, with what it paid).
+  arguments or another payment is refused. A repeat of a call that was paid gets the kept answer
+  again if answers are kept (`replayed: true`), and otherwise `key_used` with what it paid.
 - A payment whose settlement was left unfinished (the transaction was slow, the RPC did not
   answer, the process stopped) is brought to what the chain says by a sweep every minute.
 - The result carries `_meta["x402/payment-response"]` and a statement with `"method": "x402"`,
