@@ -24,12 +24,14 @@ there is no way in but the passkey.
   Ethereum account. Turnkey is not told who the person is.
 - **Top up.**
   - From any wallet or exchange: USDC on Base to the address.
+  - From a wallet extension in the browser: the funding page finds it
+    (EIP-6963) and asks it for an ordinary USDC transfer on Base to the
+    address (`frontend/lib/own-wallet.ts`). Billing is not involved.
   - By PIX: billing opens a Hodle deposit with `asset: USDC, network: base`
     and the wallet's address. Hodle converts the reais and delivers USDC to
     the address. Its webhooks (`externalId` starting with `wallet-`) are only
     recorded; there is no order to settle.
-  - Card top-ups come later, through an on-ramp that also delivers to the
-    address.
+  - By card: an order paid out of the treasury, see "Card top-ups" below.
 - **Withdraw.** Billing prepares a USDC `transferWithAuthorization` from the
   wallet and the Turnkey request that signs it. The browser stamps that exact
   request with the passkey; billing passes it to Turnkey unchanged, gets the

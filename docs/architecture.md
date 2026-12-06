@@ -41,7 +41,7 @@ flowchart LR
 | Module | Responsibility |
 |---|---|
 | `payment-orchestrator/` | The core state machine. `applyStateTransition(intent, status)` drives every side effect: order status, subscription creation/renewal, entitlement grant/revoke, credit grants, invoices, funnel events, outbox emits. All money movement goes through it. |
-| `adapters/` | `PaymentRailAdapter` implementations: `one`, `stripe`, `lava`, `crypto` (ETH/SOL/TON/TRON), `apple-iap`, `google-play`. Registered in `main.ts`; credentials live in `payment_providers.config` (DB), not env. |
+| `adapters/` | `PaymentRailAdapter` implementations: `one`, `stripe`, `lava`, `crypto` (TRON, TON, Solana, Ethereum and six more EVM networks), `apple-iap`, `google-play`. Registered in `main.ts`; credentials live in `payment_providers.config` (DB), not env. |
 | `catalog/` | Products/prices per service; semantic search endpoint (`/v1/products/search`). |
 | `checkout/` | Two-phase checkout: `createSession` (order `created`, risk-scored) → `paySession` (payment intent via adapter; promo application happens **only** inside this transaction). |
 | `webhooks/` + `workers/webhook.processor.ts` | Provider webhooks land in `webhook_events` (unique per `(rail, webhook_id)`), processed via BullMQ with amount/currency validation before the state transition. |
