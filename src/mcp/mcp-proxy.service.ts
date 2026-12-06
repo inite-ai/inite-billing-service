@@ -142,6 +142,24 @@ export class McpProxyService {
       };
     }
 
+    // One request per call. A JSON-RPC batch would be priced as one message
+    // of no method while the operator's server ran every call in it, and MCP
+    // took batches out of its HTTP transport (2025-06-18).
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return {
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: {
+            code: -32600,
+            message: 'Invalid Request: send one JSON-RPC message, not a batch.',
+          },
+        }),
+      };
+    }
+
     // A signed x402 payment is for the gateway alone. Whoever holds one can
     // put it on chain, so it is never passed on to the operator's server.
     const meta = payload?.params?._meta;

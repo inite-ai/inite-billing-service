@@ -269,40 +269,45 @@ export class SubscriptionsService {
       throw new BadRequestException('Price does not belong to this service');
     }
 
-    // Check for existing trial or active subscription on the same product
-    const existingSubscription = await this.prisma.subscription.findFirst({
-      where: {
-        userId,
-        price: { productId: price.productId },
-        status: { in: ['trialing', 'active', 'past_due'] },
-      },
-    });
-
-    if (existingSubscription) {
-      throw new ConflictException(
-        'User already has an active subscription or trial for this product',
-      );
-    }
-
-    // Check if user already had a trial for this product (prevent trial abuse)
-    const pastTrial = await this.prisma.subscription.findFirst({
-      where: {
-        userId,
-        price: { productId: price.productId },
-        status: { in: ['canceled', 'ended'] },
-      },
-    });
-
-    if (pastTrial) {
-      throw new ConflictException('User has already used a trial for this product');
-    }
-
     const now = new Date();
     const trialEnd = new Date(now.getTime() + price.trialDays * 24 * 60 * 60 * 1000);
     const graceDays = price.graceDays || 0;
     const entitlementExpiry = new Date(trialEnd.getTime() + graceDays * 24 * 60 * 60 * 1000);
 
     return this.prisma.$transaction(async (tx) => {
+      // One trial of a product per person. The checks sit behind a lock held
+      // to the end of the transaction: outside it, requests sent together all
+      // found no trial and each was granted one, with its credits.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`trial:${userId}:${price.productId}`}))`;
+
+      // Check for existing trial or active subscription on the same product
+      const existingSubscription = await tx.subscription.findFirst({
+        where: {
+          userId,
+          price: { productId: price.productId },
+          status: { in: ['trialing', 'active', 'past_due'] },
+        },
+      });
+
+      if (existingSubscription) {
+        throw new ConflictException(
+          'User already has an active subscription or trial for this product',
+        );
+      }
+
+      // Check if user already had a trial for this product (prevent trial abuse)
+      const pastTrial = await tx.subscription.findFirst({
+        where: {
+          userId,
+          price: { productId: price.productId },
+          status: { in: ['canceled', 'ended'] },
+        },
+      });
+
+      if (pastTrial) {
+        throw new ConflictException('User has already used a trial for this product');
+      }
+
       // Create subscription with trialing status
       const subscription = await tx.subscription.create({
         data: {
