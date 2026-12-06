@@ -13,6 +13,7 @@
  * memory, the wallet's key is a local one, and the chain accepts whatever it
  * is sent. The operator's tool is a function that answers "sunny".
  */
+import { randomBytes } from 'node:crypto';
 import { getAddress, keccak256, verifyTypedData, type Hex, type PublicClient } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import * as ssrf from '../src/workers/ssrf-guard';
@@ -68,6 +69,26 @@ const chain = {
 } as unknown as PublicClient;
 
 const claims: any[] = [];
+/** The kept-answers table, in memory. Answers are sealed under a key made for this run. */
+function keptAnswers() {
+  process.env.KEY_SEAL_SECRET ||= randomBytes(32).toString('base64');
+  const rows: any[] = [];
+  const at = (where: any) => {
+    const k = where.mcpServerId_userId_idempotencyKey;
+    return rows.find(
+      (r) =>
+        r.mcpServerId === k.mcpServerId &&
+        r.userId === k.userId &&
+        r.idempotencyKey === k.idempotencyKey,
+    );
+  };
+  return {
+    findUnique: async ({ where }: any) => at(where) ?? null,
+    upsert: async ({ where, create }: any) => at(where) ?? (rows.push(create), create),
+    deleteMany: async () => ({ count: 0 }),
+  };
+}
+
 export function gateway(creditPrice: string) {
   const x402Payment = {
     create: async ({ data }: any) => {
@@ -133,12 +154,15 @@ export function gateway(creditPrice: string) {
       }),
     },
     x402Payment,
+    mcpKeptAnswer: keptAnswers(),
     $executeRaw: async () => undefined,
   };
   prisma.$transaction = async (fn: any) => fn(prisma);
   const config: any = {
     get: (k: string) =>
-      k === 'MCP_PAID_CALLS_ENABLED' || k === 'MCP_X402_CALLS_ENABLED'
+      k === 'MCP_PAID_CALLS_ENABLED' ||
+      k === 'MCP_X402_CALLS_ENABLED' ||
+      k === 'MCP_KEEP_ANSWERS_ENABLED'
         ? 'true'
         : k === 'FRONTEND_URL'
           ? 'https://billing.example'
@@ -275,7 +299,10 @@ async function main() {
   );
 
   const again = await send(service, signed.meta);
-  show('4. The same call under the same key again. Refused: a key pays once', again.error);
+  show(
+    '4. The answer is lost and the agent sends the same call under the same key. It gets the answer it paid for, marked replayed',
+    again.result ?? again.error,
+  );
   console.log(
     `\n   the operator's tool has run ${toolRuns.length} time; transactions sent: ${sent.length}`,
   );
@@ -304,7 +331,7 @@ async function main() {
     toolRuns.length !== 1 ||
     sent.length !== 1 ||
     !paid.result ||
-    again.error?.data?.reason !== 'key_used' ||
+    again.result?._meta?.['ai.inite/paid-calls']?.replayed !== true ||
     changed.error?.data?.reason !== 'terms_changed'
   ) {
     console.error('\nNot what was expected.');

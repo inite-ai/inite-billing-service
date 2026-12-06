@@ -51,13 +51,13 @@
     "db:seed": "prisma db seed",
     "postinstall": "prisma generate",
     "prepare": "husky || true",
-    "mcp:build": "npm --prefix mcp run build"
-  },
-  "prisma": {
-    "seed": "ts-node prisma/seed.ts",
+    "mcp:build": "npm --prefix mcp run build",
     "demo:paid-call": "ts-node --transpile-only scripts/paid-call-demo.ts",
     "paid-call:live": "ts-node --transpile-only scripts/paid-call-live.ts",
     "x402:check-upto": "ts-node --transpile-only scripts/x402-upto-onchain-check.ts"
+  },
+  "prisma": {
+    "seed": "ts-node prisma/seed.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",
