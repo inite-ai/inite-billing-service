@@ -1061,6 +1061,10 @@ export class CheckoutService {
       await this.prisma.$transaction(async (tx) => {
         // Re-check per-user limit INSIDE transaction to prevent TOCTOU race
         if (promoValidation.promoCode.maxUsagePerUser !== null) {
+          // One buyer's uses of one code are counted one at a time: without
+          // the lock two of their orders paid at once both read the same
+          // count and both pass.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`promo:${promoValidation.promoCode.id}:${userId}`}))`;
           const userUsageCount = await tx.promoCodeUsage.count({
             where: {
               promoCodeId: promoValidation.promoCode.id,

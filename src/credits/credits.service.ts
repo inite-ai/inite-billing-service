@@ -219,6 +219,12 @@ export class CreditsService {
      * decides to call again — and without this every retry is a second debit.
      */
     idempotencyKey?: string;
+    /**
+     * Take the credits now and decide later: the row is written as a `hold`,
+     * to be turned into a charge by `settleHold` or given back by
+     * `releaseHold`. Needs an idempotency key, which is how the hold is found.
+     */
+    hold?: boolean;
   }): Promise<{
     success: boolean;
     remainingBalance: number;
@@ -227,7 +233,14 @@ export class CreditsService {
     quota?: Record<string, any>;
     /** True when an idempotency key matched an earlier charge and nothing moved. */
     replayed?: boolean;
+    /** True when the key matched a hold that is still open: the first call has not finished. */
+    pending?: boolean;
+    /** With `replayed`: the charge the key matched, for a caller that binds a key to one call. */
+    earlier?: { metadata: Record<string, any>; createdAt: Date };
   }> {
+    if (data.hold && !data.idempotencyKey) {
+      throw new BadRequestException('A hold needs an idempotencyKey');
+    }
     const isMetered = !!data.featureCode;
     if (isMetered) {
       if (!this.meteringService) {
@@ -278,10 +291,25 @@ export class CreditsService {
           const current = await tx.creditBalance.findFirst({
             where: { userId: data.userId, serviceId: data.serviceId ?? null },
           });
+          // An open hold is not a charge yet: it may still be given back, so
+          // it must not be reported as one a retry can ride on.
+          if (already.type === 'hold') {
+            return {
+              success: false,
+              remainingBalance: current?.balance ?? 0,
+              error: 'A call with this key is in progress',
+              pending: true,
+            };
+          }
           return {
             success: true,
             remainingBalance: current?.balance ?? 0,
             replayed: true,
+            earlier: {
+              metadata: (already.metadata as Record<string, any> | null) ?? {},
+              createdAt: already.createdAt,
+              amount: Math.abs(already.amount),
+            },
             ...(isMetered ? { creditsCharged: Math.abs(already.amount) } : {}),
           };
         }
@@ -354,7 +382,7 @@ export class CreditsService {
           creditBalanceId: balance.id,
           userId: data.userId,
           amount: -chargeAmount,
-          type: 'consume',
+          type: data.hold ? 'hold' : 'consume',
           description: data.description ?? (feature ? `${feature.name} usage` : 'Credits consumed'),
           ...(isMetered
             ? {
@@ -364,12 +392,15 @@ export class CreditsService {
               }
             : {}),
           idempotencyKey: data.idempotencyKey ?? null,
-          metadata: data.metadata ?? {},
+          // What a release has to put back into the bucket that expires.
+          metadata: data.hold
+            ? { ...(data.metadata ?? {}), heldFromPeriod: fromPeriod }
+            : (data.metadata ?? {}),
         },
       });
 
       this.logger.log(
-        `Consumed ${chargeAmount} credits from user ${data.userId} (service: ${data.serviceId ?? 'global'}${
+        `${data.hold ? 'Held' : 'Consumed'} ${chargeAmount} credits from user ${data.userId} (service: ${data.serviceId ?? 'global'}${
           isMetered ? `, feature: ${data.featureCode}, units: ${data.units}` : ''
         })`,
       );
@@ -377,7 +408,7 @@ export class CreditsService {
       return {
         success: true,
         remainingBalance: updated.balance,
-        ...(isMetered ? { creditsCharged: chargeAmount } : {}),
+        ...(isMetered || data.hold ? { creditsCharged: chargeAmount } : {}),
       };
     });
 
@@ -397,6 +428,197 @@ export class CreditsService {
    * find what this period granted. Without it the subscription grant was
    * anonymous, and refunding a subscription payment took back nothing at all.
    */
+  /**
+   * The work a hold was taken for was done: the hold becomes the charge.
+   * Nothing moves, the credits left the balance when the hold was made.
+   * False when there is no open hold under this key (already settled, or
+   * released by the sweep).
+   */
+  async settleHold(data: {
+    userId: string;
+    idempotencyKey: string;
+    /** What the work did cost, when that is less than was held. Whole credits. */
+    amount?: number;
+  }): Promise<boolean> {
+    if (data.amount !== undefined) return this.settleHoldFor(data.amount, data);
+    const settled = await this.prisma.creditUsage.updateMany({
+      where: { userId: data.userId, idempotencyKey: data.idempotencyKey, type: 'hold' },
+      data: { type: 'consume' },
+    });
+    return settled.count > 0;
+  }
+
+  /**
+   * The work cost less than was held: the hold becomes a charge of `actual`
+   * and the rest goes back.
+   *
+   * Not a grant either: what goes back is the difference between one open
+   * hold and its charge, once, behind the balance's row lock. `actual` is
+   * clamped to what was held, so this can never charge more than the hold or
+   * give back more than it took. The hold took from the period's credits
+   * first, so the charge is counted against those first, and what returns to
+   * the period is what the charge left of them, unless the period has turned
+   * over since (the same rule as releaseHold).
+   */
+  private async settleHoldFor(
+    actual: number,
+    data: { userId: string; idempotencyKey: string },
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const found = await tx.creditUsage.findFirst({
+        where: { userId: data.userId, idempotencyKey: data.idempotencyKey, type: 'hold' },
+      });
+      if (!found) return false;
+      await tx.$queryRaw(Prisma.sql`
+        SELECT id FROM billing.credit_balances WHERE id = ${found.creditBalanceId}::uuid FOR UPDATE
+      `);
+      const held = Math.abs(found.amount);
+      const charge = Number.isInteger(actual) ? Math.min(Math.max(actual, 0), held) : held;
+      // Read again behind the lock: a release or another settle may have won.
+      const settled = await tx.creditUsage.updateMany({
+        where: { id: found.id, type: 'hold' },
+        data: { type: 'consume', amount: found.amount < 0 ? -charge : charge },
+      });
+      if (settled.count === 0) return false;
+      const back = held - charge;
+      if (back === 0) return true;
+
+      const heldFromPeriod = Number((found.metadata as any)?.heldFromPeriod ?? 0);
+      const fromPeriod = Number.isInteger(heldFromPeriod)
+        ? Math.min(Math.max(heldFromPeriod, 0), held)
+        : 0;
+      const periodBack = fromPeriod - Math.min(charge, fromPeriod);
+      const turnedOver =
+        periodBack > 0
+          ? await tx.creditUsage.findFirst({
+              where: {
+                creditBalanceId: found.creditBalanceId,
+                type: 'reset',
+                createdAt: { gt: found.createdAt },
+              },
+              select: { id: true },
+            })
+          : null;
+      const give = turnedOver ? back - periodBack : back;
+      const toPeriod = turnedOver ? 0 : periodBack;
+      await tx.creditBalance.update({
+        where: { id: found.creditBalanceId },
+        data: {
+          balance: { increment: give },
+          totalUsed: { decrement: back },
+          ...(toPeriod > 0 ? { periodBalance: { increment: toPeriod } } : {}),
+        },
+      });
+      this.logger.log(
+        `Settled a hold of ${held} credits for ${charge} for user ${data.userId}, ${give} back`,
+      );
+      return true;
+    });
+  }
+
+  /**
+   * The charge made under a key, if there is one. For a caller that has to
+   * decide before it does any work whether a repeat is the call it charged
+   * for: the key alone does not say, what was recorded with it does. An open
+   * hold is not a charge and is not returned.
+   */
+  async chargeByKey(
+    userId: string,
+    idempotencyKey: string,
+  ): Promise<{ metadata: Record<string, any>; createdAt: Date; amount: number } | null> {
+    const row = await this.prisma.creditUsage.findFirst({
+      where: { userId, idempotencyKey, type: { not: 'hold' } },
+      select: { metadata: true, createdAt: true, amount: true },
+    });
+    if (!row) return null;
+    return {
+      metadata: (row.metadata as Record<string, any> | null) ?? {},
+      createdAt: row.createdAt,
+      amount: Math.abs(row.amount),
+    };
+  }
+
+  /**
+   * The work a hold was taken for was not done: put its credits back.
+   *
+   * This is not a grant. It can only undo one open hold, for exactly what
+   * that hold took, once: the row is deleted in the same transaction that
+   * restores the balance, behind the balance's row lock, so a second release
+   * or a release racing a settle finds nothing to undo.
+   */
+  async releaseHold(data: { userId: string; idempotencyKey: string }): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const found = await tx.creditUsage.findFirst({
+        where: { userId: data.userId, idempotencyKey: data.idempotencyKey, type: 'hold' },
+      });
+      if (!found) return false;
+      await tx.$queryRaw(Prisma.sql`
+        SELECT id FROM billing.credit_balances WHERE id = ${found.creditBalanceId}::uuid FOR UPDATE
+      `);
+      // Read again behind the lock: a settle may have won.
+      const removed = await tx.creditUsage.deleteMany({ where: { id: found.id, type: 'hold' } });
+      if (removed.count === 0) return false;
+      const amount = Math.abs(found.amount);
+      const heldFromPeriod = Number((found.metadata as any)?.heldFromPeriod ?? 0);
+      const fromPeriod = Number.isInteger(heldFromPeriod)
+        ? Math.min(Math.max(heldFromPeriod, 0), amount)
+        : 0;
+      // If the period turned over while the hold was open, the part taken
+      // from the expiring bucket expired with it and is not put back: giving
+      // it back would hand out credits of a period that has ended.
+      const turnedOver =
+        fromPeriod > 0
+          ? await tx.creditUsage.findFirst({
+              where: {
+                creditBalanceId: found.creditBalanceId,
+                type: 'reset',
+                createdAt: { gt: found.createdAt },
+              },
+              select: { id: true },
+            })
+          : null;
+      const back = turnedOver ? amount - fromPeriod : amount;
+      const toPeriod = turnedOver ? 0 : fromPeriod;
+      await tx.creditBalance.update({
+        where: { id: found.creditBalanceId },
+        data: {
+          balance: { increment: back },
+          totalUsed: { decrement: amount },
+          ...(toPeriod > 0 ? { periodBalance: { increment: toPeriod } } : {}),
+        },
+      });
+      this.logger.log(`Released a hold of ${amount} credits for user ${data.userId}`);
+      return true;
+    });
+  }
+
+  /**
+   * Holds nobody settled or released: the process that took them died between
+   * the hold and the answer. Older than `olderThanMs` they are given back.
+   * The age has to exceed the longest a held call can run, or a call still in
+   * flight would be answered unpaid.
+   */
+  async releaseStaleHolds(olderThanMs: number, limit = 200): Promise<number> {
+    const stale = await this.prisma.creditUsage.findMany({
+      where: {
+        type: 'hold',
+        createdAt: { lt: new Date(Date.now() - olderThanMs) },
+        idempotencyKey: { not: null },
+      },
+      select: { userId: true, idempotencyKey: true },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+    });
+    let released = 0;
+    for (const hold of stale) {
+      if (await this.releaseHold({ userId: hold.userId, idempotencyKey: hold.idempotencyKey! })) {
+        released += 1;
+      }
+    }
+    if (released > 0) this.logger.warn(`Released ${released} stale credit hold(s)`);
+    return released;
+  }
+
   async resetForPeriod(
     data: {
       userId: string;

@@ -103,6 +103,7 @@ describe('IDOR — Subscription Trial', () => {
   beforeEach(() => {
     mockPrisma = {
       $transaction: jest.fn((cb: any) => cb(mockPrisma)),
+      $executeRaw: jest.fn(),
       price: { findUnique: jest.fn() },
       subscription: { findFirst: jest.fn(), create: jest.fn() },
       entitlement: { create: jest.fn() },

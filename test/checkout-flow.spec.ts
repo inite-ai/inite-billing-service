@@ -61,6 +61,7 @@ describe('CheckoutService', () => {
   beforeEach(() => {
     mockPrisma = {
       $transaction: jest.fn((cb: any) => cb(mockPrisma)),
+      $executeRaw: jest.fn(),
       order: {
         create: jest.fn().mockResolvedValue(mockOrder),
         findUnique: jest.fn(),

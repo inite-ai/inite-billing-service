@@ -51,7 +51,10 @@
     "db:seed": "prisma db seed",
     "postinstall": "prisma generate",
     "prepare": "husky || true",
-    "mcp:build": "npm --prefix mcp run build"
+    "mcp:build": "npm --prefix mcp run build",
+    "demo:paid-call": "ts-node --transpile-only scripts/paid-call-demo.ts",
+    "paid-call:live": "ts-node --transpile-only scripts/paid-call-live.ts",
+    "x402:check-upto": "ts-node --transpile-only scripts/x402-upto-onchain-check.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
@@ -199,6 +202,7 @@
     }
   },
   "overrides": {
-    "multer": "^2.5.0"
+    "multer": "^2.5.0",
+    "ws": "^8.23.0"
   }
 }

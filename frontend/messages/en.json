@@ -1541,6 +1541,7 @@
         "organizationId": "Turnkey organization ID",
         "relayerAddress": "Fee wallet (Turnkey account, 0x…)",
         "turnkeyUserId": "Turnkey API user ID (for the policy)",
+        "callsAddress": "Address for MCP tool calls paid by x402 (0x…, not a receiving wallet)",
         "balance": "Fee wallet balance: {eth} ETH",
         "save": "Save",
         "saved": "x402 settings saved",
@@ -1557,7 +1558,9 @@
         "policyTitle": "Turnkey policy: relaying",
         "policyHint": "Create this policy in Turnkey. It lets the API user sign only USDC transfer authorizations on Base: x402 payments into our wallet and withdrawals from INITE wallets, with a fee cap. The payer’s signature fixes the recipient and the amount.",
         "walletsPolicyTitle": "Turnkey policy: INITE wallets",
-        "walletsPolicyHint": "Create this policy for the same API user. It lets billing open INITE wallets, each a sub-organization whose only root user is the person’s passkey. Billing cannot sign inside them. Wallets open: {count}."
+        "walletsPolicyHint": "Create this policy for the same API user. It lets billing open INITE wallets, each a sub-organization whose only root user is the person’s passkey. Billing cannot sign inside them. Wallets open: {count}.",
+        "uptoPolicyTitle": "Turnkey policy: x402 upto",
+        "uptoPolicyHint": "Needed only for MCP servers priced by use and paid with x402’s upto scheme (MCP_X402_UPTO_ENABLED). It lets the API user call settle on x402’s upto proxy on Base, with a fee cap. The payer’s signature fixes the recipient and the maximum; this wallet chooses the amount up to it."
       }
     }
   },

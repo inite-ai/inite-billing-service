@@ -170,7 +170,9 @@ export class MeteringService {
         where: {
           userId: input.userId,
           creditBalanceId: input.balanceId,
-          type: 'consume',
+          // A hold is spending in progress: left out, a burst of gateway
+          // calls would pass the quota the way it used to pass the balance.
+          type: { in: ['consume', 'hold'] },
           createdAt: { gte: windowStart },
           ...(quota.featureId ? { featureCode: input.featureCode } : {}),
         },

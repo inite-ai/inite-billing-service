@@ -1541,6 +1541,7 @@
         "organizationId": "ID de la organización en Turnkey",
         "relayerAddress": "Billetera de comisiones (cuenta Turnkey, 0x…)",
         "turnkeyUserId": "ID del usuario de API en Turnkey (para la política)",
+        "callsAddress": "Dirección para llamadas MCP pagadas con x402 (0x…, no una billetera receptora)",
         "balance": "Saldo de la billetera de comisiones: {eth} ETH",
         "save": "Guardar",
         "saved": "Configuración de x402 guardada",
@@ -1557,7 +1558,9 @@
         "policyTitle": "Política de Turnkey: liquidación",
         "policyHint": "Cree esta política en Turnkey. Permite al usuario de API firmar solo la liquidación de autorizaciones de USDC en Base: pagos x402 hacia nuestra billetera y retiros de billeteras INITE, con límite de comisión. El destinatario y el monto los fija la firma del pagador.",
         "walletsPolicyTitle": "Política de Turnkey: billeteras INITE",
-        "walletsPolicyHint": "Cree esta política para el mismo usuario de API. Permite a billing abrir billeteras INITE, cada una en una suborganización cuyo único usuario root es la passkey de la persona. Billing no puede firmar dentro de ellas. Billeteras abiertas: {count}."
+        "walletsPolicyHint": "Cree esta política para el mismo usuario de API. Permite a billing abrir billeteras INITE, cada una en una suborganización cuyo único usuario root es la passkey de la persona. Billing no puede firmar dentro de ellas. Billeteras abiertas: {count}.",
+        "uptoPolicyTitle": "Política de Turnkey: x402 upto",
+        "uptoPolicyHint": "Solo hace falta para servidores MCP con precio por uso pagados con el esquema upto de x402 (MCP_X402_UPTO_ENABLED). Permite al usuario de API llamar a settle en el proxy upto de x402 en Base, con un tope de comisión. La firma del pagador fija el destinatario y el máximo; esta billetera elige el importe hasta ese máximo."
       }
     }
   },

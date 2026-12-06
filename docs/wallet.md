@@ -104,7 +104,9 @@ An agent pays from the wallet only after two approvals by the person:
 3. It checks:
    - `maxAmount`;
    - the per-payment limit;
-   - the allowed sites;
+   - the allowed sites (the URL's origin);
+   - the allowed payees (the address the terms name), when the person listed
+     any: the origin says who asked, `payTo` says who is paid;
    - the balance;
    - and, under a per-agent lock, the day (rolling 24 h) and month (calendar
      month, UTC) limits.
@@ -116,6 +118,10 @@ An agent pays from the wallet only after two approvals by the person:
    (v1) and returns the site's answer. The seller settles on chain.
 
 A payment the site refused stays counted until its authorization expires. After that, billing asks the chain whether it was used and marks it `paid` or `expired`.
+
+**Repeating a payment.** Without `idempotencyKey` the authorization's nonce is random, so every `pay` is a new authorization and a retried call pays again. With a key (16 to 128 characters) the nonce is a digest of the agent, the wallet, the method, the URL, the body, the asset, the payee, the amount and the key (`src/wallet/payment-binding.ts`). The same request under the same key signs the same nonce, which USDC settles once; billing finds the first payment's row, counts it once, and answers `paid.replayed: true` when it was already paid. Anything that differs is another nonce, so a key cannot be carried over to a different purchase. An agent that may retry sends a key.
+
+**Payees.** With `payees` in the approval, the agent's Turnkey policy also requires `message['to']` to be one of them (at most 10), so the key cannot sign a transfer to another address whatever billing does.
 
 ### Stopping an agent
 
@@ -130,7 +136,7 @@ A payment the site refused stays counted until its authorization expires. After 
 |---|---|
 | `wallet_balance` | Balance, limits, spent and left today and this month; while pending, where the person approves |
 | `wallet_address` | Address on Base for top-ups |
-| `pay` | `{ url, method?, headers?, body?, maxAmount }` |
+| `pay` | `{ url, method?, headers?, body?, maxAmount, idempotencyKey? }` |
 | `payments` | The agent's last 20 payments |
 
 `GET /.well-known/oauth-protected-resource/mcp/wallet` is the RFC 9728
@@ -141,7 +147,7 @@ metadata: INITE Auth as the authorization server, scope `wallet:pay`.
 | Request | |
 |---|---|
 | `GET /v1/wallet/agents` | Agents, their requested and approved limits, spending |
-| `POST /v1/wallet/agents/:id/approve` | `{ perPayment, daily, monthly, merchants? }` → the next request to stamp |
+| `POST /v1/wallet/agents/:id/approve` | `{ perPayment, daily, monthly, merchants?, payees? }` → the next request to stamp |
 | `POST /v1/wallet/agents/:id/approve/confirm` | `{ stamp }` → the policy request next, then the active agent |
 | `POST /v1/wallet/agents/:id/revoke` | Erase the agent's key |
 
@@ -151,7 +157,7 @@ An AI agent with no person behind it can hold money too.
 
 - **Identity.** It registers with INITE Auth on its own (RFC 7591, `private_key_jwt` with an inline P-256 `jwks`, grant `client_credentials`). Its tokens carry `sub = did:web:<auth host>:agents:dcr_<id>`, and the DID document at `<issuer>/agents/dcr_<id>/did.json` publishes its key. Auth never reaps such clients as unused.
 - **Wallet.** `POST /v1/agent-wallet` with a token for `<billing>/v1/agent-wallet` (aud) and no `act`. Billing reads the key from the DID document (from the issuer only) and opens a sub-organization whose only root user is that key as a Turnkey API key (`API_KEY_CURVE_P256`). `wallets.owner_key` holds it; `credential_id` is null.
-- **Paying.** `POST /v1/agent-wallet/payments { url, maxAmount, method?, headers?, body? }` asks the seller, reads its x402 terms (exact, USDC on Base), checks `maxAmount` and the balance, and stores a `wallet_payments` row with the exact `SIGN_RAW_PAYLOAD_V2` body. The agent stamps it (X-Stamp, `SIGNATURE_SCHEME_TK_API_P256`); `…/confirm { stamp }` checks the stamp's key is the owner key, submits it unchanged, and repeats the seller's request with the signed payment. One prepared payment at a time; it expires with the authorization (≤10 min).
+- **Paying.** `POST /v1/agent-wallet/payments { url, maxAmount, method?, headers?, body?, idempotencyKey? }` asks the seller, reads its x402 terms (exact, USDC on Base), checks `maxAmount` and the balance, and stores a `wallet_payments` row with the exact `SIGN_RAW_PAYLOAD_V2` body. The agent stamps it (X-Stamp, `SIGNATURE_SCHEME_TK_API_P256`); `…/confirm { stamp }` checks the stamp's key is the owner key, submits it unchanged, and repeats the seller's request with the signed payment. One prepared payment at a time; it expires with the authorization (≤10 min).
 - **Withdrawals** use the same endpoints as a person's (`/v1/agent-wallet/withdrawals`), with the key stamp instead of the passkey's.
 - Billing holds no key to these wallets, unless the agent asks INITE to keep it: `POST /v1/agent-wallet { custody: "inite" }`, or by default for an agent whose DID document has no P-256 key (registered with a client secret). Then billing makes the owner key (`wallets.owner_private_key`, kept like the agents' Turnkey keys and the relayer key) and stamps the agent's payments and withdrawals itself; `POST /payments` and `/withdrawals` are one call. No limits apply beyond the balance.
 - MCP: `/mcp/wallet` takes a self-agent's token too (aud = the wallet resource, no `act`, no scope needed) and serves `wallet` (opens on first call), `pay`, `pay_confirm`, `withdraw`.
@@ -159,6 +165,135 @@ An AI agent with no person behind it can hold money too.
 - UI: `wallet_balance`, `wallet_address` and `wallet` declare `_meta.ui.resourceUri` and `openai/outputTemplate` = `ui://inite-wallet/wallet-v1.html` (`text/html;profile=mcp-app`, `wallet-widget.ts`), and return the data as `structuredContent` (with an SVG QR) plus text without it.
 - Every wallet MCP tool is published with a title and all four behaviour hints.
 - Card top-ups: product `inite-wallet-topup` (prices `inite-wallet-topup-usd-{10,25,50,100}`, grants nothing). `POST /v1/public/fund/:address/card { amount }` opens the order for the wallet's owner with `metadata.walletTopup.address`; a cron (every minute) pays paid ones out of the **treasury** (`treasury`, `treasury_payouts`, one payout per order): an EIP-3009 transfer signed by the treasury signer and relayed like a withdrawal. Setup (`POST /v1/admin/treasury`, admin): a sub-organization with a one-off root key that creates the signer user and its policy (USDC `TransferWithAuthorization` on Base, value ≤ `perTransfer`) and is never stored. `dailyLimit` (rolling 24 h) is billing's, counted under a per-treasury lock; over it a payout is `held`. Exactly once: one payout per order; each attempt's nonce and expiry are saved before signing; a failed, stuck or dropped attempt is retried only when USDC's `authorizationState` says its nonce was never used and its authorization has expired (so it can never execute); a used nonce marks it mined; after 5 attempts it is `held`. Fund the treasury address with USDC.
+
+### An agent that is paid
+
+x402 terms name an address (`payTo`), and nothing in x402 says whose it is:
+anyone who can answer for an agent's URL can name any address. The agent's
+DID document is the one thing only its key holder controls, so that is where
+a payer looks.
+
+- **The agent publishes.** `PUT /v1/agent-wallet/published` with
+  `{ "published": true }` lets anyone look the wallet's address up by the
+  agent's DID; `false` takes it back. Off until the agent says so: the link
+  from a DID to a wallet is public once published, and it is the agent's to
+  publish. `GET /v1/agent-wallet` shows the current choice.
+- **Anyone reads.** `GET /v1/agent-payment-addresses?did=<did>` answers
+  `{ did, addresses: [{ network, asset, address }] }`, with no sign-in. It
+  answers 404 alike for an agent that published nothing, one with no wallet
+  and a DID that is not an INITE agent's, so it does not say who holds a
+  wallet.
+- **The DID document points here.** INITE Auth adds a service entry of type
+  `PaymentAddresses` to an agent's DID document, whose endpoint is that URL
+  (when Auth is configured with billing's address).
+- **The payer checks.** `pay` (the MCP tool, and `POST
+  /v1/agent-wallet/payments`) takes `payeeDid`. With it, billing resolves the
+  DID (did:web only), reads its `PaymentAddresses` entry, and pays only if the
+  address in the terms is listed there for Base. Otherwise the answer is
+  `payee_address_mismatch`, or `payee_unverified` when the DID could not be
+  read; nothing is signed. The DID's host and the endpoint it names are
+  fetched like a seller's URL: https, a public address, no redirects. A list
+  must name the DID it is for, so an endpoint cannot vouch for another DID.
+  Any agent can be checked this way, not only INITE's: the entry may also
+  hold the list itself.
+
+Without `payeeDid` nothing changes: the limits, the list of sites and the
+list of addresses a person set still apply.
+
+## Paying for an MCP tool call
+
+`pay` fetches a URL and pays what it asks: the wallet makes the request. A
+tool call on another MCP server is the agent's own to make. Its host holds
+the connection and the credentials, and x402 puts the payment inside the
+call, in `params._meta["x402/payment"]`. So for a tool call the wallet signs
+and the agent sends:
+
+1. The agent calls the tool and is refused with x402 terms: a result with
+   `isError` whose `structuredContent` is x402's `PaymentRequired`, or an
+   error `-32402` of `ai.inite/paid-calls` whose `data.accepts` has an x402
+   entry.
+2. It gives the terms to the wallet's tool `sign_tool_payment`, with the
+   server's URL, the tool, the arguments, `maxAmount` and an `idempotencyKey`
+   of 16 to 128 letters, digits, hyphens or underscores, new for each call.
+3. The wallet checks what `pay` checks (the site and payee lists, `maxAmount`,
+   the per-payment limit, the day and the month, the balance, `payeeDid`),
+   signs, and returns `meta`.
+4. The agent merges `meta` into the call's `params._meta` and sends the call
+   again. `meta` holds the payment, with the key as its `payment-identifier`,
+   and the paid-calls authorization (`max`, the key, `method: "x402"`).
+
+When the server states its terms with a hash (`ai.inite/paid-calls`), the
+wallet checks them before it signs: the hash is the terms', the tool and the
+arguments are this call's, the amount and the payee are the ones in the
+payment. Otherwise it refuses with `terms_mismatch`. The hash goes back in
+`meta`, so the server charges under those terms or refuses.
+
+The payment is bound to the call: its nonce is a digest of the server, the
+tool, the arguments, the terms and the key. The same call under the same key
+signs the same payment again and is counted once.
+
+The wallet does not see the call, so it cannot say whether it was paid. The
+payment is recorded as signed, counts against the limits, and is settled from
+the chain once its authorization lapses: used is paid, unused is expired and
+counted no longer. Nothing of the agent's credentials for the other server
+passes through billing.
+
+This is for an agent in a person's wallet. An agent with a wallet and key of
+its own signs with that key.
+
+## A price that is a maximum (`WALLET_UPTO_ENABLED`)
+
+Some sellers do not know what a request will cost until it is done, and name
+the most it can cost (x402's `upto` scheme). With the switch on, an INITE
+wallet pays such a seller: it signs the maximum, and the seller settles what
+the request did cost, never more. Off, such a price is reported to the agent
+and not paid. A seller that offers an exact price as well is paid the exact
+price.
+
+- **What is signed.** A Permit2 transfer of USDC of at most the named amount,
+  which only x402's proxy can move, to the seller's address, settled by the
+  one address the seller named. A seller that names none is not paid.
+- **The approval Permit2 needs.** Permit2 moves USDC only with the wallet's
+  leave, and giving it is a transaction; an INITE wallet holds no ETH to
+  send one. When the chain has no leave that covers the payment, the wallet
+  signs one (an EIP-2612 permit) for exactly the payment's maximum, and the
+  seller carries it to the chain (x402's `eip2612GasSponsoring`). A seller
+  that does not say it will is refused: `permit2_not_approved`.
+- **Limits.** `maxAmount`, the per-payment limit and the day and month are
+  checked against the maximum, and the whole maximum counts against the day
+  and month, whatever the seller settles. The answer to `pay` says
+  `basis: "max"` and, when the seller reports it, `settled`: what it took.
+- **One key, one payment of each kind.** Under an `idempotencyKey` the nonce
+  is the request's own digest, and the scheme is part of it. An exact payment
+  and one priced as a maximum spend nonces in different contracts, so the
+  same request paid both ways is two payments, each recorded and counted
+  against the limits.
+- **An agent in a person's wallet** signs with a key whose Turnkey policy
+  the person approved. A policy from an approval made while the switch was
+  off allows exact payments only; the agent is told `upto_not_approved` and
+  the person approves it again. With the switch on an approval makes three
+  policies, one for each thing the key signs: the exact payment; a Permit2
+  transfer of USDC under the same per-payment cap, through x402's proxy
+  only, to the listed payees when there are any; and leave for Permit2, and
+  nobody else, of at most that cap. Three and not one with an "or": Turnkey
+  evaluates every clause of a policy, and one that reads a field the message
+  at hand does not have is an error that voids the whole policy.
+- **Approving again** first removes the policies of the earlier approval
+  (one more passkey stamp, step `retire`), then makes the new ones. Policies
+  only allow, and Turnkey allows what any one of them allows: an approval
+  with a lower limit that left the old policy in place would lower nothing
+  there.
+- **An agent with its own wallet and key** gets `scheme: "upto"` in what
+  `pay` prepares, and a second request, `permitRequest`, when the leave is
+  needed. It stamps both and sends `stamp` and `permitStamp` to confirm. With
+  an INITE-kept key `pay` does all of it in one call.
+
+The policies for `upto` are written from Turnkey's policy language
+reference and have not been run against Turnkey. If Turnkey refuses one,
+approving an agent fails at the policy step while the switch is on; if it
+accepts them and one does not match, that kind of payment fails with
+`signing_failed` and the others are unaffected. Try an approval and one
+payment of each kind on a test wallet before switching it on for everyone.
 
 ## Setup
 
