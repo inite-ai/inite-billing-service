@@ -13,6 +13,14 @@ import {
 
 import { resolveOrderBy, SortWhitelist } from '../common/helpers/sort';
 
+/**
+ * The idempotency keys of holds taken through `/v1/credits/holds`, as stored:
+ * `hold:<serviceId>:<the caller's key>`. Namespaced by service so two
+ * services' keys never meet on the same customer, and so the gateway's
+ * stale-hold sweep (which knows nothing of a hold's own TTL) leaves them alone.
+ */
+export const HOLD_KEY_PREFIX = 'hold:';
+
 export const CREDIT_BALANCE_SORT: SortWhitelist = {
   updatedAt: ['updatedAt'],
   balance: ['balance'],
@@ -585,11 +593,14 @@ export class CreditsService {
     idempotencyKey: string;
     /** What the work did cost, when that is less than was held. Whole credits. */
     amount?: number;
+    /** The units the work used, recorded on the charge in place of the units held. */
+    units?: number;
+    modelTier?: string;
   }): Promise<boolean> {
     if (data.amount !== undefined) return this.settleHoldFor(data.amount, data);
     const settled = await this.prisma.creditUsage.updateMany({
       where: { userId: data.userId, idempotencyKey: data.idempotencyKey, type: 'hold' },
-      data: { type: 'consume' },
+      data: { type: 'consume', ...actualUsage(data) },
     });
     return settled.count > 0;
   }
@@ -608,7 +619,7 @@ export class CreditsService {
    */
   private async settleHoldFor(
     actual: number,
-    data: { userId: string; idempotencyKey: string },
+    data: { userId: string; idempotencyKey: string; units?: number; modelTier?: string },
   ): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
       const found = await tx.creditUsage.findFirst({
@@ -623,7 +634,11 @@ export class CreditsService {
       // Read again behind the lock: a release or another settle may have won.
       const settled = await tx.creditUsage.updateMany({
         where: { id: found.id, type: 'hold' },
-        data: { type: 'consume', amount: found.amount < 0 ? -charge : charge },
+        data: {
+          type: 'consume',
+          amount: found.amount < 0 ? -charge : charge,
+          ...actualUsage(data),
+        },
       });
       if (settled.count === 0) return false;
       const back = held - charge;
@@ -692,7 +707,18 @@ export class CreditsService {
    * restores the balance, behind the balance's row lock, so a second release
    * or a release racing a settle finds nothing to undo.
    */
-  async releaseHold(data: { userId: string; idempotencyKey: string }): Promise<boolean> {
+  async releaseHold(data: {
+    userId: string;
+    idempotencyKey: string;
+    /**
+     * Keep the row as a `release` of zero credits instead of deleting it, with
+     * why and how much went back. For holds a caller addresses by id
+     * (`/v1/credits/holds/:id`): a second release, a settle after it and a
+     * retried create with the same key then find the hold's end, not nothing.
+     * The gateway's holds are deleted as before, which frees their key.
+     */
+    keep?: { reason: 'released' | 'expired' };
+  }): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
       const found = await tx.creditUsage.findFirst({
         where: { userId: data.userId, idempotencyKey: data.idempotencyKey, type: 'hold' },
@@ -701,10 +727,15 @@ export class CreditsService {
       await tx.$queryRaw(Prisma.sql`
         SELECT id FROM billing.credit_balances WHERE id = ${found.creditBalanceId}::uuid FOR UPDATE
       `);
-      // Read again behind the lock: a settle may have won.
-      const removed = await tx.creditUsage.deleteMany({ where: { id: found.id, type: 'hold' } });
-      if (removed.count === 0) return false;
       const amount = Math.abs(found.amount);
+      // Read again behind the lock: a settle may have won.
+      const removed = data.keep
+        ? await tx.creditUsage.updateMany({
+            where: { id: found.id, type: 'hold' },
+            data: { type: 'release', amount: 0 },
+          })
+        : await tx.creditUsage.deleteMany({ where: { id: found.id, type: 'hold' } });
+      if (removed.count === 0) return false;
       const heldFromPeriod = Number((found.metadata as any)?.heldFromPeriod ?? 0);
       const fromPeriod = Number.isInteger(heldFromPeriod)
         ? Math.min(Math.max(heldFromPeriod, 0), amount)
@@ -725,6 +756,20 @@ export class CreditsService {
           : null;
       const back = turnedOver ? amount - fromPeriod : amount;
       const toPeriod = turnedOver ? 0 : fromPeriod;
+      if (data.keep) {
+        await tx.creditUsage.update({
+          where: { id: found.id },
+          data: {
+            metadata: {
+              ...((found.metadata as Record<string, any> | null) ?? {}),
+              held: amount,
+              released: back,
+              releaseReason: data.keep.reason,
+              releasedAt: new Date().toISOString(),
+            },
+          },
+        });
+      }
       await tx.creditBalance.update({
         where: { id: found.creditBalanceId },
         data: {
@@ -749,7 +794,10 @@ export class CreditsService {
       where: {
         type: 'hold',
         createdAt: { lt: new Date(Date.now() - olderThanMs) },
-        idempotencyKey: { not: null },
+        // A hold taken through /v1/credits/holds names its own expiry and is
+        // given back by CreditHoldsService when that passes, not at this age.
+        // NOT (key LIKE 'hold:%') is never true of a null key either.
+        idempotencyKey: { not: { startsWith: HOLD_KEY_PREFIX } },
       },
       select: { userId: true, idempotencyKey: true },
       orderBy: { createdAt: 'asc' },
@@ -1089,4 +1137,12 @@ export class CreditsService {
     // twenty and rendered the first page as if it were the whole ledger.
     return { items, total, page, limit, pages: Math.ceil(total / limit) };
   }
+}
+
+/** The units and tier a settle reports, for the charge row; nothing when it reports none. */
+function actualUsage(data: { units?: number; modelTier?: string }) {
+  return {
+    ...(Number.isInteger(data.units) && data.units! > 0 ? { units: data.units } : {}),
+    ...(data.modelTier ? { modelTier: data.modelTier } : {}),
+  };
 }
