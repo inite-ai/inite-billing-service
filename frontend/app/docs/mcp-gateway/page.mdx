@@ -288,6 +288,15 @@ the same key, is judged by what it paid: it gets the kept answer (or `key_used`)
 price has changed since, is now over its ceiling, or the `termsHash` it names is no longer in
 force.
 
+With x402, a caller can make its own signature cover the terms. What it signs names an amount
+and a payee and nothing about the tool or its arguments, so the gateway's `termsHash` is only
+the gateway's word. The payment's nonce is 32 bytes the caller also signs. Set it to SHA-256
+over the JCS text of `{ "idempotencyKey": …, "termsHash": … }` and send `"binding": "nonce"`
+beside `termsHash`: the gateway then refuses a payment whose nonce is not that value
+(`invalid_payment`), so a payment signed for one call cannot pay for another. The statement
+says `"binding": "nonce"` for any payment whose nonce is the bound one, asked for or not, and
+the capability lists `bindings: ["nonce"]`. Without `binding`, any nonce is taken, as before.
+
 The gateway keeps no terms between requests: the same call at the same price gives the same
 terms. When the amount is a ceiling, `terms` has `"basis": "max"`. For a call paid by x402 the
 same object is in x402's own refusal, under `extensions["ai.inite/paid-calls"].info`. The

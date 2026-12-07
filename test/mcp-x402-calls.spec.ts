@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   decodeFunctionData,
   getAddress,
@@ -27,7 +28,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { keptAnswerRows } from './support/kept-answers';
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
 import { McpX402Calls, callFingerprint, canonical, usdcUnit } from '../src/mcp/mcp-x402-calls';
-import { CREDIT_UNIT, PAID_CALLS } from '../src/mcp/paid-calls';
+import { CREDIT_UNIT, PAID_CALLS, boundNonce } from '../src/mcp/paid-calls';
 import { Relayer } from '../src/adapters/crypto/x402/relayer';
 import { Authorization, typedData, usdcAddress } from '../src/adapters/crypto/x402/protocol';
 import { parseCryptoSettings } from '../src/adapters/crypto/crypto-config';
@@ -341,6 +342,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
       units: [CREDIT_UNIT, usdcUnit()],
       methods: ['prepaid', 'x402'],
       keyLifetime: 86400,
+      bindings: ['nonce'],
     });
 
     const bare = { ...call(), params: { name: 'forecast', _meta: declares } };
@@ -540,6 +542,121 @@ describe('MCP gateway: a tool call paid by x402', () => {
       await service.handle('weather', caller, call({ payment, key: 'another-key-0001' }), '{}'),
     );
     expect(fresh.error.data.reason).toBe('over_max');
+  });
+
+  /**
+   * What a payer signs in x402 names an amount and a payee, not the tool or
+   * its arguments. With the nonce derived from the terms and the key, the
+   * signature covers them: a payment signed for one call cannot pay another.
+   */
+  describe('a payment bound to its terms by the nonce', () => {
+    /** The terms in force for a call, as an unpaid call is told them. */
+    const termsOf = async (service: any, args?: any) => {
+      const unpaid = parse(await service.handle('weather', caller, call({ args }), '{}')).result;
+      return unpaid.structuredContent.extensions[PAID_CALLS].info.termsHash as string;
+    };
+    const naming = (body: any, termsHash?: string, binding: string | undefined = 'nonce') => {
+      Object.assign(body.params._meta[PAID_CALLS], {
+        ...(termsHash ? { termsHash } : {}),
+        ...(binding ? { binding } : {}),
+      });
+      return body;
+    };
+
+    it('is the SHA-256 of the JCS text of the key and the terms hash', () => {
+      const hash = 'ab'.repeat(32);
+      expect(boundNonce(hash, KEY)).toBe(
+        `0x${createHash('sha256')
+          .update(`{"idempotencyKey":${JSON.stringify(KEY)},"termsHash":"${hash}"}`)
+          .digest('hex')}`,
+      );
+      expect(boundNonce(hash, KEY)).not.toBe(boundNonce(hash, `${KEY}-2`));
+    });
+
+    it('is taken, and the statement says the payment was bound', async () => {
+      const { service } = build();
+      const termsHash = await termsOf(service);
+      const payment = await sign({ nonce: boundNonce(termsHash, KEY) });
+
+      const result = parse(
+        await service.handle('weather', caller, naming(call({ payment }), termsHash), '{}'),
+      ).result;
+
+      expect(result._meta[PAID_CALLS]).toMatchObject({ termsHash, binding: 'nonce' });
+      expect(chain.sent).toHaveLength(1);
+    });
+
+    it('is recognised without being asked for; a random nonce is not called bound', async () => {
+      const { service } = build();
+      const termsHash = await termsOf(service);
+      const bound = await sign({ nonce: boundNonce(termsHash, KEY) });
+      const first = parse(await service.handle('weather', caller, call({ payment: bound }), '{}'));
+      expect(first.result._meta[PAID_CALLS].binding).toBe('nonce');
+
+      const key = 'another-key-0001';
+      const random = await sign();
+      random.extensions['payment-identifier'].info.id = key;
+      const second = parse(
+        await service.handle('weather', caller, call({ payment: random, key }), '{}'),
+      );
+      expect(second.result._meta[PAID_CALLS].replayed).toBe(false);
+      expect(second.result._meta[PAID_CALLS].binding).toBeUndefined();
+    });
+
+    it('refuses a payment said to be bound whose nonce is not: nothing runs, nothing is taken', async () => {
+      const { service, rows } = build();
+      const termsHash = await termsOf(service);
+      const payment = await sign();
+
+      const refused = parse(
+        await service.handle('weather', caller, naming(call({ payment }), termsHash), '{}'),
+      );
+
+      expect(refused.error.data.reason).toBe('invalid_payment');
+      expect(JSON.stringify(refused.error.data)).toMatch(/nonce/);
+      expect(forward).not.toHaveBeenCalled();
+      expect(rows).toHaveLength(0);
+      expect(chain.sent).toHaveLength(0);
+    });
+
+    it('refuses a payment bound to one call when it is sent to pay for another', async () => {
+      const { service, rows } = build();
+      const lisbon = await termsOf(service, { city: 'Lisbon' });
+      const porto = await termsOf(service, { city: 'Porto' });
+      expect(porto).not.toBe(lisbon);
+      // Signed for Lisbon; the same amount and payee, so x402 alone would take it for Porto.
+      const payment = await sign({ nonce: boundNonce(lisbon, KEY) });
+
+      const swapped = parse(
+        await service.handle(
+          'weather',
+          caller,
+          naming(call({ payment, args: { city: 'Porto' } }), porto),
+          '{}',
+        ),
+      );
+
+      expect(swapped.error.data.reason).toBe('invalid_payment');
+      expect(forward).not.toHaveBeenCalled();
+      expect(rows).toHaveLength(0);
+    });
+
+    it('refuses a binding that names no terms, or one it does not know', async () => {
+      const { service } = build();
+      const payment = await sign();
+      const bare = parse(await service.handle('weather', caller, naming(call({ payment })), '{}'));
+      expect(bare.error.data.reason).toBe('invalid_payment');
+      const odd = parse(
+        await service.handle(
+          'weather',
+          caller,
+          naming(call({ payment }), await termsOf(service), 'memo'),
+          '{}',
+        ),
+      );
+      expect(odd.error.data.reason).toBe('invalid_payment');
+      expect(forward).not.toHaveBeenCalled();
+    });
   });
 
   it('does not give the kept answer to another payment under the key', async () => {

@@ -791,6 +791,7 @@ export class McpProxyService {
       raw,
       offer,
       amount,
+      ...(auth.binding ? { bound: paid.boundNonce(under.termsHash, auth.idempotencyKey) } : {}),
     });
     if (begun.kind === 'required') {
       return deny(paid.x402Required(id, required(begun.error)), `x402 ${begun.reason}`);
@@ -869,6 +870,10 @@ export class McpProxyService {
       chargeId,
       replayed: false,
       under,
+      // Said of any payment whose nonce is the bound one, asked for or not.
+      bound:
+        String(begun.row.nonce).toLowerCase() ===
+        paid.boundNonce(under.termsHash, auth.idempotencyKey),
       confirmed: settled.confirmed,
       response: calls.response({
         success: true,
