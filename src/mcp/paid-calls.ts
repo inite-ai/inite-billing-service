@@ -40,6 +40,8 @@ export interface Authorization {
   method: string;
   /** The terms the caller says it pays under, when it names them. */
   termsHash?: string;
+  /** `nonce`: the caller says its x402 payment's nonce is `boundNonce` of those terms and this key. */
+  binding?: 'nonce';
 }
 
 export type RefusalReason =
@@ -67,7 +69,12 @@ export function capability(
   keyLifetime = KEY_LIFETIME_SECONDS,
 ): Record<string, unknown> {
   return x402Unit
-    ? { units: [CREDIT_UNIT, x402Unit], methods: ['prepaid', 'x402'], keyLifetime }
+    ? {
+        units: [CREDIT_UNIT, x402Unit],
+        methods: ['prepaid', 'x402'],
+        keyLifetime,
+        bindings: ['nonce'],
+      }
     : { units: [CREDIT_UNIT], methods: ['prepaid'], keyLifetime };
 }
 
@@ -138,6 +145,22 @@ export interface Stated {
 }
 
 export const termsHash = (terms: unknown) => sha256(canonical(terms));
+
+/**
+ * The nonce of an x402 payment that is bound to terms: SHA-256 over the JCS
+ * text of `{ idempotencyKey, termsHash }`, as 32 bytes.
+ *
+ * What a payer signs in x402 names an amount and a payee and nothing about
+ * the tool or its arguments, so a `termsHash` beside the payment is only the
+ * server's word. The nonce is 32 opaque bytes the payer also signs. Set to
+ * this, the payer's own signature covers the terms, and the chain's record of
+ * the spent nonce says which terms a transfer paid for. The key is in it so
+ * that buying the same thing twice is two nonces, a retry of one purchase is
+ * one, and the terms cannot be worked out from the public nonce by trying
+ * candidates.
+ */
+export const boundNonce = (hash: string, idempotencyKey: string): `0x${string}` =>
+  `0x${sha256(canonical({ idempotencyKey, termsHash: hash }))}`;
 
 export function termsOf(call: {
   method: string;
@@ -230,6 +253,12 @@ export function authorization(payload: any): Authorization | null | { invalid: s
   if (given.termsHash !== undefined && !/^[0-9a-f]{64}$/.test(String(given.termsHash))) {
     return { invalid: 'termsHash is 64 lowercase hexadecimal characters.' };
   }
+  if (given.binding !== undefined && given.binding !== 'nonce') {
+    return { invalid: 'binding, when given, is "nonce".' };
+  }
+  if (given.binding && !given.termsHash) {
+    return { invalid: 'binding names the terms the payment is bound to: send termsHash with it.' };
+  }
   const whole = max.amount.split('.')[0];
   return {
     // Longer than any balance can be is still a valid ceiling, and still above every price.
@@ -239,6 +268,7 @@ export function authorization(payload: any): Authorization | null | { invalid: s
     idempotencyKey: key,
     method: given.method ?? 'prepaid',
     ...(given.termsHash ? { termsHash: given.termsHash as string } : {}),
+    ...(given.binding ? { binding: 'nonce' as const } : {}),
   };
 }
 
@@ -441,6 +471,8 @@ export function x402Statement(
     response: Record<string, any>;
     confirmed: boolean;
     under?: Stated;
+    /** The payment's nonce is `boundNonce` of the terms named here and the call's key. */
+    bound?: boolean;
   },
 ): string {
   return withResult(body, (result) => {
@@ -452,6 +484,7 @@ export function x402Statement(
       method: 'x402',
       replayed: charge.replayed,
       ...under(charge.under),
+      ...(charge.bound ? { binding: 'nonce' } : {}),
       settlement: {
         transaction: charge.response.transaction,
         network: charge.response.network,

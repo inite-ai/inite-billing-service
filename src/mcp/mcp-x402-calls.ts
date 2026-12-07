@@ -272,6 +272,8 @@ export class McpX402Calls {
     raw: unknown;
     offer: Offer;
     amount: bigint;
+    /** The nonce the caller says its payment has: the one that binds it to the terms it names. */
+    bound?: string;
     now?: Date;
   }): Promise<Begun> {
     const now = input.now ?? new Date();
@@ -323,6 +325,15 @@ export class McpX402Calls {
     // paid for stays paid for when the price changes afterwards.
     const earlier = await this.settlements.findCall(input.server.id, callKey);
     if (earlier) return this.again(earlier, who, fingerprint);
+
+    // The caller said its payment is bound to the terms it named. One that is
+    // not was signed for something else, or for nothing in particular.
+    if (input.bound && who.nonce.toLowerCase() !== input.bound.toLowerCase()) {
+      return {
+        kind: 'invalid',
+        detail: 'the nonce of the payment is not the one that binds it to these terms and this key',
+      };
+    }
 
     try {
       if (paid.scheme === 'upto') {
