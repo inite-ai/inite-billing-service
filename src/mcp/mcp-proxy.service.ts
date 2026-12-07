@@ -532,6 +532,18 @@ export class McpProxyService {
           `unit ${auth.unit}`,
         );
       }
+      const earlier = await this.credits.chargeByKey(caller.userId, key!);
+      if (earlier) {
+        // The same call again under a key that paid for it: the caller lost
+        // the answer. It gets the one it paid for, if that was kept. Asked
+        // before today's price is: what was bought under the terms of then is
+        // not refused because the terms changed since.
+        if (earlier.metadata?.callDigest === digest) {
+          const kept = await this.keptAnswer(server, caller, call, key!, digest, id);
+          if (kept) return kept;
+        }
+        return deny(paid.keyUsed(id, earlier, digest), 'key already charged');
+      }
       if (auth.maxCredits < cost) {
         return deny(
           paid.refusal(id, 'over_max', { cost, x402, basis, stated }),
@@ -545,16 +557,6 @@ export class McpProxyService {
           paid.refusal(id, 'terms_changed', { cost, x402, basis, stated }),
           'terms changed',
         );
-      }
-      const earlier = await this.credits.chargeByKey(caller.userId, key!);
-      if (earlier) {
-        // The same call again under a key that paid for it: the caller lost
-        // the answer. It gets the one it paid for, if that was kept.
-        if (earlier.metadata?.callDigest === digest) {
-          const kept = await this.keptAnswer(server, caller, call, key!, digest, id);
-          if (kept) return kept;
-        }
-        return deny(paid.keyUsed(id, earlier, digest), 'key already charged');
       }
       if (reserve) {
         const taken = await this.hold(server, caller, key!, cost, digest);
@@ -735,12 +737,6 @@ export class McpProxyService {
         'invalid payment: fractional max',
       );
     }
-    if (BigInt(auth.max) < amount) {
-      return deny(
-        paid.refusal(id, 'over_max', { cost, x402, price, basis, stated }),
-        `price ${amount} over the caller's ceiling ${auth.max}`,
-      );
-    }
     if (!validCallKey(auth.idempotencyKey)) {
       return deny(
         paid.invalidPayment(
@@ -750,11 +746,21 @@ export class McpProxyService {
         'invalid payment: key',
       );
     }
-    if (auth.termsHash && auth.termsHash !== under.termsHash) {
-      return deny(
-        paid.refusal(id, 'terms_changed', { cost, x402, price, basis, stated }),
-        'terms changed',
-      );
+    // A key this caller has used is judged as the call it paid for, below:
+    // today's price and terms are for calls that have not been paid yet.
+    if (!(await calls.seen(server.id, caller.userId, auth.idempotencyKey))) {
+      if (BigInt(auth.max) < amount) {
+        return deny(
+          paid.refusal(id, 'over_max', { cost, x402, price, basis, stated }),
+          `price ${amount} over the caller's ceiling ${auth.max}`,
+        );
+      }
+      if (auth.termsHash && auth.termsHash !== under.termsHash) {
+        return deny(
+          paid.refusal(id, 'terms_changed', { cost, x402, price, basis, stated }),
+          'terms changed',
+        );
+      }
     }
     // x402's own refusal carries the same terms, as an extension of its own.
     const required = (error?: string) => ({

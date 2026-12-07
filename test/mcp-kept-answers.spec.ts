@@ -121,6 +121,42 @@ describe('MCP gateway: the answer of a paid call is kept', () => {
     expect(outcomes(prisma).at(-1)).toMatchObject({ outcome: 'replayed', creditsCharged: 0 });
   });
 
+  /**
+   * The price can change between the call and the repeat. What was bought is
+   * judged by what it was bought under: the repeat names the old terms, and
+   * the price may now be over its ceiling, and it still gets its answer.
+   */
+  it('gives it again after the price changed, to a repeat that names the terms it paid under', async () => {
+    const { service, credits, prisma } = build();
+    const unpaid = call();
+    delete (unpaid.params._meta as any)[PAID_CALLS];
+    const refusal = JSON.parse((await service.handle('weather', caller, unpaid, '{}')).body);
+    const termsHash = refusal.error.data.terms[0].termsHash;
+    const paying = () => {
+      const body = call();
+      (body.params._meta as any)[PAID_CALLS].termsHash = termsHash;
+      return body;
+    };
+    const first = JSON.parse((await service.handle('weather', caller, paying(), '{}')).body);
+    expect(first.result._meta[PAID_CALLS].termsHash).toBe(termsHash);
+    forward.mockClear();
+
+    for (const creditsPerCall of [3, 9]) {
+      prisma.mcpServer.findFirst.mockResolvedValue({ ...server, creditsPerCall });
+      const again = JSON.parse((await service.handle('weather', caller, paying(), '{}')).body);
+      expect(again.result.content).toEqual(first.result.content);
+      expect(again.result._meta[PAID_CALLS]).toMatchObject({ replayed: true, termsHash });
+    }
+    expect(forward).not.toHaveBeenCalled();
+    expect(credits.consume).toHaveBeenCalledTimes(1);
+
+    // A call that has not been paid is still held to the terms in force.
+    const fresh = paying();
+    (fresh.params._meta as any)[PAID_CALLS].idempotencyKey = 'key-2';
+    const refused = JSON.parse((await service.handle('weather', caller, fresh, '{}')).body);
+    expect(refused.error.data.reason).toBe('over_max');
+  });
+
   it('gives it again as often as asked: one charge, one run', async () => {
     const { service, credits } = build();
     await service.handle('weather', caller, call(), '{}');
