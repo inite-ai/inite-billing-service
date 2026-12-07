@@ -284,32 +284,12 @@ export class McpX402Calls {
         );
       }
       if (input.offer.scheme === 'upto') {
-        const payment = parseUptoPayment(input.raw);
-        checkUpto(
-          payment,
-          {
-            payTo: input.offer.payTo,
-            facilitator: input.offer.relayer.address,
-            max: input.amount,
-          },
-          now,
-        );
-        paid = { scheme: 'upto', payment };
+        paid = { scheme: 'upto', payment: parseUptoPayment(input.raw) };
       } else {
         const payment = parsePayment(input.raw);
         if (payment.version !== 2) {
           throw new X402Error('invalid_x402_version', 'A tool call is paid with x402 version 2');
         }
-        checkAuthorization(
-          payment,
-          {
-            amountRaw: input.amount.toString(),
-            receiverAddress: input.offer.payTo,
-            // The terms do not expire; the payment's own window is checked.
-            expiresAt: new Date(now.getTime() + CALL_TIMEOUT_SECONDS * 1000),
-          },
-          now,
-        );
         paid = { scheme: 'exact', payment };
       }
     } catch (error) {
@@ -339,8 +319,40 @@ export class McpX402Calls {
     // A caller's keys are their own: the same key from two callers is two calls.
     const callKey = `${input.userId}:${input.key}`;
 
+    // Asked before the payment is held against today's price: a call that was
+    // paid for stays paid for when the price changes afterwards.
     const earlier = await this.settlements.findCall(input.server.id, callKey);
     if (earlier) return this.again(earlier, who, fingerprint);
+
+    try {
+      if (paid.scheme === 'upto') {
+        checkUpto(
+          paid.payment,
+          {
+            payTo: input.offer.payTo,
+            facilitator: input.offer.relayer.address,
+            max: input.amount,
+          },
+          now,
+        );
+      } else {
+        checkAuthorization(
+          paid.payment,
+          {
+            amountRaw: input.amount.toString(),
+            receiverAddress: input.offer.payTo,
+            // The terms do not expire; the payment's own window is checked.
+            expiresAt: new Date(now.getTime() + CALL_TIMEOUT_SECONDS * 1000),
+          },
+          now,
+        );
+      }
+    } catch (error) {
+      if (error instanceof X402Error) {
+        return { kind: 'required', error: error.message, reason: error.reason };
+      }
+      throw error;
+    }
 
     // The payment has to outlive the call it pays for and the wait for its
     // transaction; one signed to lapse sooner would buy the work and then
@@ -388,6 +400,11 @@ export class McpX402Calls {
       return { kind: 'invalid', detail: 'this payment is already taken for something else' };
     }
     return { kind: 'claimed', paid, payer: getAddress(who.payer), row: claim.row };
+  }
+
+  /** Whether this caller has already sent a call under this key to this server. */
+  async seen(serverId: string, userId: string, key: string): Promise<boolean> {
+    return (await this.settlements.findCall(serverId, `${userId}:${key}`)) !== null;
   }
 
   /** The key was seen before: the same call again, or a misuse of the key. */

@@ -519,6 +519,29 @@ describe('MCP gateway: a tool call paid by x402', () => {
     expect(prisma.mcpKeptAnswer.rows[0].sealed).not.toContain(payment.payload.signature);
   });
 
+  it('gives the kept answer again after the price changed: the payment is not held to the new price', async () => {
+    const { service, prisma } = build({ keep: true });
+    const payment = await sign();
+    const first = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+    chain.used.add(`${payer.address.toLowerCase()}:${payment.payload.authorization.nonce}`);
+    forward.mockClear();
+    // 30000 now: over the caller's ceiling of 20000, and not what was signed.
+    prisma.mcpServer.findFirst.mockResolvedValue(server({ creditsPerCall: 3 }));
+
+    const again = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(1);
+    expect(again.content).toEqual(first.content);
+    expect(again._meta[PAID_CALLS]).toEqual({ ...first._meta[PAID_CALLS], replayed: true });
+
+    // A new key at the new price is refused as before.
+    const fresh = parse(
+      await service.handle('weather', caller, call({ payment, key: 'another-key-0001' }), '{}'),
+    );
+    expect(fresh.error.data.reason).toBe('over_max');
+  });
+
   it('does not give the kept answer to another payment under the key', async () => {
     const { service } = build({ keep: true });
     await service.handle('weather', caller, call({ payment: await sign() }), '{}');

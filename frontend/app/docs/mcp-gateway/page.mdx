@@ -283,6 +283,11 @@ the price, the payee or the call is not what it read, the call is refused with
 result names the terms it was charged under, as `termsId` and `termsHash`. A caller that sends
 no `termsHash` is held to its ceiling alone, as before.
 
+Terms in force are for calls that have not been paid. A repeat of a call that was paid, under
+the same key, is judged by what it paid: it gets the kept answer (or `key_used`) even if the
+price has changed since, is now over its ceiling, or the `termsHash` it names is no longer in
+force.
+
 The gateway keeps no terms between requests: the same call at the same price gives the same
 terms. When the amount is a ceiling, `terms` has `"basis": "max"`. For a call paid by x402 the
 same object is in x402's own refusal, under `extensions["ai.inite/paid-calls"].info`. The
