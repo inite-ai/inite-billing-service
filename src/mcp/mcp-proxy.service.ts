@@ -10,6 +10,7 @@ import { assertPublicUrl } from '../workers/ssrf-guard';
 import { postToPinnedAddress } from '../workers/pinned-post';
 import { McpCaller } from './mcp-tools.service';
 import * as paid from './paid-calls';
+import * as signed from './signed-terms';
 import { KeptAnswers } from './kept-answers';
 import { McpX402Calls, Offer, X402_PAYMENT, usdcUnit, validCallKey } from './mcp-x402-calls';
 import { gatewayResource } from './mcp-gateway-resource';
@@ -62,6 +63,41 @@ export class McpProxyService {
   }
 
   /** Whether a call of this server can be paid directly by x402 now. Never fails a call. */
+  /** Where a server is called, which is also the name its signatures are under. */
+  private resourceOf(server: { slug: string }): string {
+    return this.config ? gatewayResource(this.config, server.slug) : server.slug;
+  }
+
+  /** The key that signs this server's offers and receipts; null where none can be made. */
+  private signer(server: { id: string; slug: string }): signed.Signer | null {
+    if (!this.config) return null;
+    try {
+      return signed.signerOf(server.id, this.resourceOf(server));
+    } catch (error: any) {
+      this.logger.warn(`No signing key for ${server.slug}: ${error?.message}`);
+      return null;
+    }
+  }
+
+  /** The terms of paying by x402, with the gateway's signature under them. */
+  private signedOffer(server: any, stated: paid.Stated, accepts: Record<string, any>): paid.Stated {
+    const signer = this.signer(server);
+    if (!signer) return stated;
+    return {
+      ...stated,
+      offer: signed.offer(signer, {
+        resourceUrl: this.resourceOf(server),
+        scheme: String(accepts.scheme),
+        network: String(accepts.network),
+        asset: String(accepts.asset),
+        payTo: String(accepts.payTo),
+        amount: String(accepts.amount),
+        termsId: stated.terms.termsId,
+        termsHash: stated.termsHash,
+      }),
+    };
+  }
+
   private async x402Offer(server: any): Promise<Offer | null> {
     if (!this.x402Calls) return null;
     return this.x402Calls.offer(server).catch((error: any) => {
@@ -496,10 +532,14 @@ export class McpProxyService {
       );
       const x402Terms =
         offer && x402
-          ? state(
-              'x402',
-              { amount: (BigInt(cost) * offer.perCredit).toString(), unit: x402.unit },
-              offer.payTo,
+          ? this.signedOffer(
+              server,
+              state(
+                'x402',
+                { amount: (BigInt(cost) * offer.perCredit).toString(), unit: x402.unit },
+                offer.payTo,
+              ),
+              x402.accepts,
             )
           : null;
       const stated = x402Terms ? [prepaidTerms, x402Terms] : [prepaidTerms];
@@ -774,6 +814,10 @@ export class McpProxyService {
             termsHash: under.termsHash,
           },
         },
+        // The same offer in x402's own place for it.
+        ...(under.offer
+          ? { 'offer-receipt': { info: { offers: [{ ...under.offer, acceptIndex: 0 }] } } }
+          : {}),
       },
     });
     const raw = payload?.params?._meta?.[X402_PAYMENT];
@@ -864,16 +908,36 @@ export class McpProxyService {
       'ok',
       `x402 ${due} of USDC on Base, ${settled.transaction || 'nothing to settle'}`,
     );
+    // Said of any payment whose nonce is the bound one, asked for or not.
+    const bound =
+      String(begun.row.nonce).toLowerCase() ===
+      paid.boundNonce(under.termsHash, auth.idempotencyKey);
+    const signer = this.signer(server);
+    const accepted = x402.accepts as Record<string, any>;
     response.body = paid.x402Statement(response.body, {
       amount: due.toString(),
       unit: x402.unit,
       chargeId,
       replayed: false,
       under,
-      // Said of any payment whose nonce is the bound one, asked for or not.
-      bound:
-        String(begun.row.nonce).toLowerCase() ===
-        paid.boundNonce(under.termsHash, auth.idempotencyKey),
+      bound,
+      receipt: (resultHash) =>
+        signer &&
+        signed.receipt(signer, {
+          network: String(accepted.network),
+          resourceUrl: this.resourceOf(server),
+          payer,
+          issuedAt: Math.floor(Date.now() / 1000),
+          transaction: settled.transaction ?? '',
+          termsId: under.terms.termsId,
+          termsHash: under.termsHash,
+          idempotencyKey: auth.idempotencyKey,
+          nonce: String(begun.row.nonce).toLowerCase(),
+          bound,
+          amount: due.toString(),
+          asset: String(accepted.asset),
+          resultHash,
+        }),
       confirmed: settled.confirmed,
       response: calls.response({
         success: true,

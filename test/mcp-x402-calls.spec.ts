@@ -28,7 +28,9 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { keptAnswerRows } from './support/kept-answers';
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
 import { McpX402Calls, callFingerprint, canonical, usdcUnit } from '../src/mcp/mcp-x402-calls';
-import { CREDIT_UNIT, PAID_CALLS, boundNonce } from '../src/mcp/paid-calls';
+import { CREDIT_UNIT, PAID_CALLS, boundNonce, resultHash } from '../src/mcp/paid-calls';
+import { didDocument, read, signerOf } from '../src/mcp/signed-terms';
+import { derivedSeed } from '../src/common/key-seal';
 import { Relayer } from '../src/adapters/crypto/x402/relayer';
 import { Authorization, typedData, usdcAddress } from '../src/adapters/crypto/x402/protocol';
 import { parseCryptoSettings } from '../src/adapters/crypto/crypto-config';
@@ -656,6 +658,122 @@ describe('MCP gateway: a tool call paid by x402', () => {
       );
       expect(odd.error.data.reason).toBe('invalid_payment');
       expect(forward).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('what the gateway signs: the offer and the receipt', () => {
+    const RESOURCE = 'https://billing.test/mcp/s/weather';
+    /** The key the server's DID document names, as a verifier would fetch it. */
+    const published = () =>
+      (didDocument(signerOf(server().id, RESOURCE)!) as any).verificationMethod[0];
+    const unpaid = async (service: any, args?: any) =>
+      parse(await service.handle('weather', caller, call({ args }), '{}')).result.structuredContent
+        .extensions;
+
+    it('signs the offer: the price, the payee and the terms, under the server’s own key', async () => {
+      const { service } = build();
+      const extensions = await unpaid(service);
+      const [offer] = extensions['offer-receipt'].info.offers;
+      const terms = extensions[PAID_CALLS].info;
+
+      expect(offer).toMatchObject({ format: 'jws', acceptIndex: 0 });
+      const kid = JSON.parse(
+        Buffer.from(offer.signature.split('.')[0], 'base64url').toString(),
+      ).kid;
+      const key = published();
+      expect(kid).toBe(key.id);
+      expect(kid.split('#')[0]).toBe('did:web:billing.test:mcp:s:weather');
+
+      const signed = read(offer.signature, key.publicKeyJwk)!;
+      expect(signed.payload).toMatchObject({
+        version: 1,
+        scheme: 'exact',
+        network: 'eip155:8453',
+        payTo: CALLS,
+        amount: '20000',
+        termsId: terms.terms.termsId,
+        termsHash: terms.termsHash,
+      });
+      expect(signed.payload.resourceUrl).toMatch(/\/mcp\/s\/weather$/);
+    });
+
+    it('signs the same offer again for the same call, and another for other arguments', async () => {
+      const { service } = build();
+      const one = (await unpaid(service))['offer-receipt'].info.offers[0].signature;
+      const again = (await unpaid(service))['offer-receipt'].info.offers[0].signature;
+      const other = (await unpaid(service, { city: 'Porto' }))['offer-receipt'].info.offers[0]
+        .signature;
+      expect(again).toBe(one);
+      expect(other).not.toBe(one);
+    });
+
+    it('signs the receipt: the payment’s nonce, the terms, the key and the answer given', async () => {
+      const { service } = build();
+      const extensions = await unpaid(service);
+      const termsHash = extensions[PAID_CALLS].info.termsHash as string;
+      const nonce = boundNonce(termsHash, KEY);
+      const payment = await sign({ nonce });
+
+      const result = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+      const statement = result._meta[PAID_CALLS];
+      const jwk = published().publicKeyJwk;
+      const receipt = read(statement.receipt.signature, jwk)!.payload;
+
+      expect(receipt).toMatchObject({
+        version: 1,
+        network: 'eip155:8453',
+        payer: payer.address,
+        transaction: statement.settlement.transaction,
+        termsHash,
+        idempotencyKey: KEY,
+        nonce,
+        bound: true,
+        amount: '20000',
+      });
+      // Anyone holding the receipt can do the payer's sum again.
+      expect(boundNonce(receipt.termsHash, receipt.idempotencyKey)).toBe(receipt.nonce);
+      // The answer, without what the gateway put on it.
+      expect(receipt.resultHash).toBe(resultHash(result));
+      const { _meta: _left, ...answer } = result;
+      expect(receipt.resultHash).toBe(resultHash(answer));
+      // And in x402's own place for a receipt.
+      expect(
+        result._meta['x402/payment-response'].extensions['offer-receipt'].info.receipt,
+      ).toEqual(statement.receipt);
+    });
+
+    it('does not verify under another server’s key, or after a byte of it changed', async () => {
+      const { service } = build();
+      const offer = (await unpaid(service))['offer-receipt'].info.offers[0].signature as string;
+      const other = signerOf('00000000-0000-4000-8000-000000000000', 'https://x.test/mcp/s/other')!;
+      expect(read(offer, other.jwk)).toBeNull();
+
+      const mine = signerOf(server().id, RESOURCE)!;
+      expect(read(offer, mine.jwk)).not.toBeNull();
+      const [h, b, sig] = offer.split('.');
+      const forged = Buffer.from(
+        JSON.stringify({ ...JSON.parse(Buffer.from(b, 'base64url').toString()), amount: '1' }),
+      ).toString('base64url');
+      expect(read(`${h}.${forged}.${sig}`, mine.jwk)).toBeNull();
+    });
+
+    it('makes the key again from the seal secret: one for a server, another for the next', () => {
+      const seed = derivedSeed('signing', 'row-1');
+      expect(seed).toHaveLength(32);
+      expect(derivedSeed('signing', 'row-1').equals(seed)).toBe(true);
+      expect(derivedSeed('signing', 'row-2').equals(seed)).toBe(false);
+      expect(derivedSeed('other', 'row-1').equals(seed)).toBe(false);
+      expect(signerOf(server().id, RESOURCE)!.jwk).toEqual(signerOf(server().id, RESOURCE)!.jwk);
+    });
+
+    it('gives the same receipt again with the kept answer', async () => {
+      const { service } = build({ keep: true });
+      const payment = await sign();
+      const first = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+      chain.used.add(`${payer.address.toLowerCase()}:${payment.payload.authorization.nonce}`);
+      const again = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+      expect(again._meta[PAID_CALLS].replayed).toBe(true);
+      expect(again._meta[PAID_CALLS].receipt).toEqual(first._meta[PAID_CALLS].receipt);
     });
   });
 

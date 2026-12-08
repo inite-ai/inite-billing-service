@@ -142,6 +142,8 @@ export interface Stated {
   terms: Terms;
   termsHashAlg: 'sha-256-jcs';
   termsHash: string;
+  /** The gateway's signature under these terms (signed-terms.ts), where it has a key to sign with. */
+  offer?: { format: 'jws'; signature: string };
 }
 
 export const termsHash = (terms: unknown) => sha256(canonical(terms));
@@ -460,6 +462,18 @@ export function x402Required(
   });
 }
 
+/**
+ * The hash of what a call answered: SHA-256 over the JCS text of the result,
+ * without the two `_meta` members the gateway itself puts on it.
+ */
+export function resultHash(result: Record<string, any>): string {
+  const { _meta, ...rest } = result;
+  const kept = Object.entries(record(_meta) ?? {}).filter(
+    ([k]) => k !== PAID_CALLS && k !== 'x402/payment-response',
+  );
+  return sha256(canonical(kept.length ? { ...rest, _meta: Object.fromEntries(kept) } : rest));
+}
+
 /** The statement and x402's settlement answer on a result paid by x402. */
 export function x402Statement(
   body: string,
@@ -473,11 +487,23 @@ export function x402Statement(
     under?: Stated;
     /** The payment's nonce is `boundNonce` of the terms named here and the call's key. */
     bound?: boolean;
+    /** Signs the receipt, given the hash of the result as the operator's server gave it. */
+    receipt?: (resultHash: string) => { format: 'jws'; signature: string } | null;
   },
 ): string {
   return withResult(body, (result) => {
+    // Before anything is added: the receipt names the answer, not the statement on it.
+    const receipt = charge.receipt?.(resultHash(result)) ?? null;
     const meta = record(result._meta) ?? (result._meta = {});
-    meta['x402/payment-response'] = charge.response;
+    meta['x402/payment-response'] = receipt
+      ? {
+          ...charge.response,
+          extensions: {
+            ...record(charge.response.extensions),
+            'offer-receipt': { info: { receipt } },
+          },
+        }
+      : charge.response;
     meta[PAID_CALLS] = {
       charged: { amount: charge.amount, unit: charge.unit },
       ...(charge.chargeId ? { chargeId: charge.chargeId } : {}),
@@ -485,6 +511,7 @@ export function x402Statement(
       replayed: charge.replayed,
       ...under(charge.under),
       ...(charge.bound ? { binding: 'nonce' } : {}),
+      ...(receipt ? { receipt } : {}),
       settlement: {
         transaction: charge.response.transaction,
         network: charge.response.network,

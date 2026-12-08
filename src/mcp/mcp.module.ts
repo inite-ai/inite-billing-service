@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { McpController } from './mcp.controller';
 import { McpToolsService } from './mcp-tools.service';
 import { PreparedCharges } from './prepared-charges';
+import { McpDidController } from './mcp-did.controller';
 import { McpProxyController } from './mcp-proxy.controller';
 import { McpProxyService } from './mcp-proxy.service';
 import { McpHoldsSweeper } from './mcp-holds.sweeper';
@@ -41,6 +42,7 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
     McpController,
     McpMetadataController,
     McpGatewayMetadataController,
+    McpDidController,
     McpProxyController,
     McpServersController,
     McpAdminController,
