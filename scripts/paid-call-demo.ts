@@ -11,13 +11,25 @@
  * (`AgentPaymentsService`) are the real ones. Three things are stand-ins, so
  * that it runs with no database, no Turnkey and no money: the tables are in
  * memory, the wallet's key is a local one, and the chain accepts whatever it
- * is sent. The operator's tool is a function that answers "sunny".
+ * is sent. The operator's tool is a function that answers "sunny". The key the
+ * gateway signs its offers and receipts with is made from a seal secret that
+ * lives only for this run.
+ *
+ *   npm run demo:paid-call -- --bundle call.json
+ *
+ * also writes what a buyer keeps from the call (offer, receipt, terms, result
+ * and the seller's DID document), for a verifier that trusts neither side:
+ * github.com/inite-ai/mcp-metered-execution, verify/paid-call.mjs.
  */
 import { randomBytes } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { getAddress, keccak256, verifyTypedData, type Hex, type PublicClient } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import * as ssrf from '../src/workers/ssrf-guard';
 import * as pinned from '../src/workers/pinned-post';
+
+// A stand-in for the secret that seals billing's keys: the signing key is made from it.
+process.env.KEY_SEAL_SECRET ??= randomBytes(32).toString('base64');
 
 const toolRuns: string[] = [];
 (ssrf as any).assertPublicUrl = async () => ({ ok: true, addresses: ['203.0.113.10'] });
@@ -38,7 +50,8 @@ const toolRuns: string[] = [];
 /* eslint-disable @typescript-eslint/no-var-requires */
 const { McpProxyService } = require('../src/mcp/mcp-proxy.service');
 const { McpX402Calls } = require('../src/mcp/mcp-x402-calls');
-const { PAID_CALLS } = require('../src/mcp/paid-calls');
+const { PAID_CALLS, boundNonce, resultHash } = require('../src/mcp/paid-calls');
+const { didDocument, read, signerOf } = require('../src/mcp/signed-terms');
 const { Relayer } = require('../src/adapters/crypto/x402/relayer');
 const { AgentPaymentsService } = require('../src/wallet/agent-payments.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
@@ -327,7 +340,52 @@ async function main() {
     `\n   the operator's tool has run ${toolRuns.length} time; transactions sent: ${sent.length}`,
   );
 
+  // What the buyer now holds, and what somebody who trusts neither side can check.
+  const x402Terms = refused.error.data.terms.find((t: any) => t.method === 'x402');
+  const did = didDocument(
+    signerOf('11111111-1111-4111-8111-111111111111', 'https://billing.example/mcp/s/weather'),
+  );
+  const jwk = did.verificationMethod[0].publicKeyJwk;
+  const offer = read(x402Terms.offer.signature, jwk)?.payload;
+  const receipt = read(paid.result._meta[PAID_CALLS].receipt.signature, jwk)?.payload;
+  const proven =
+    Boolean(offer && receipt) &&
+    offer.termsHash === receipt.termsHash &&
+    boundNonce(receipt.termsHash, receipt.idempotencyKey) === receipt.nonce &&
+    resultHash(paid.result) === receipt.resultHash;
+  show('6. What the gateway signed. The offer, from the refusal in step 1', offer);
+  show('   and the receipt, from the result in step 3', receipt);
+  console.log(
+    `\n   both verify under the key in the server's DID document: ${Boolean(offer && receipt)}` +
+      `\n   offer and receipt name the same terms: ${offer?.termsHash === receipt?.termsHash}` +
+      `\n   the payer's nonce is SHA-256(JCS({idempotencyKey, termsHash})), so the payer signed for these terms: ${
+        receipt && boundNonce(receipt.termsHash, receipt.idempotencyKey) === receipt.nonce
+      }` +
+      `\n   the answer is the one the receipt names: ${
+        receipt && resultHash(paid.result) === receipt.resultHash
+      }`,
+  );
+  const at = process.argv.indexOf('--bundle');
+  if (at > 0 && process.argv[at + 1]) {
+    writeFileSync(
+      process.argv[at + 1],
+      `${JSON.stringify(
+        {
+          offer: x402Terms.offer.signature,
+          receipt: paid.result._meta[PAID_CALLS].receipt.signature,
+          did,
+          terms: x402Terms.terms,
+          result: paid.result,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    console.log(`\n   written to ${process.argv[at + 1]}`);
+  }
+
   if (
+    !proven ||
     toolRuns.length !== 1 ||
     sent.length !== 1 ||
     !paid.result ||

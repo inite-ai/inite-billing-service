@@ -113,6 +113,8 @@ export function toolMeta(input: {
   key: string;
   max: bigint;
   termsHash?: string;
+  /** The payment's nonce is paid-calls' `boundNonce` of those terms and the key. */
+  bound?: boolean;
 }): Record<string, unknown> {
   const encoded = Object.values(input.header)[0]!;
   const payment = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
@@ -129,6 +131,7 @@ export function toolMeta(input: {
       idempotencyKey: input.key,
       method: 'x402',
       ...(input.termsHash ? { termsHash: input.termsHash } : {}),
+      ...(input.termsHash && input.bound ? { binding: 'nonce' } : {}),
     },
   };
 }

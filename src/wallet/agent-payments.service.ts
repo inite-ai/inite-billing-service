@@ -15,6 +15,7 @@ import { AgentContext, WalletAgentsService, dayAgo, startOfMonth } from './walle
 import { TurnkeyWallets } from './turnkey-wallets';
 import { joinSignature } from './wallet.service';
 import { boundNonce, randomNonce, validKey } from './payment-binding';
+import { boundNonce as termsNonce } from '../mcp/paid-calls';
 import {
   PaymentTerms,
   X402ClientError,
@@ -375,6 +376,7 @@ export class AgentPaymentsService {
       body: toolCallText(input.tool, input.arguments),
       key: input.idempotencyKey,
       payeeDid: input.payeeDid,
+      bind: named,
     });
     await this.prisma.walletAgent.update({
       where: { id: agent.id },
@@ -393,6 +395,7 @@ export class AgentPaymentsService {
         key: input.idempotencyKey,
         max: terms.amount,
         termsHash: named,
+        bound: Boolean(named),
       }),
       signed: {
         amount: signed.amount,
@@ -426,6 +429,13 @@ export class AgentPaymentsService {
       body?: string;
       key?: string;
       payeeDid?: string;
+      /**
+       * The hash of the terms the seller stated and the wallet checked
+       * against the call. With it the nonce is the public one of paid-calls
+       * (`boundNonce`), so the signature covers those terms and anyone can
+       * check that it does.
+       */
+      bind?: string;
     },
   ) {
     const { url, terms, max } = call;
@@ -480,20 +490,23 @@ export class AgentPaymentsService {
       value: terms.amount,
       validAfter: BigInt(now - 60),
       validBefore: BigInt(now + terms.maxTimeoutSeconds),
-      nonce: call.key
-        ? boundNonce({
-            payer: agent.id,
-            from: wallet.address,
-            method: call.method,
-            url: url.toString(),
-            body: call.body,
-            asset: usdcAddress(),
-            payTo: terms.payTo,
-            value: terms.amount,
-            key: call.key,
-            ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
-          })
-        : randomNonce(),
+      nonce:
+        call.key && call.bind
+          ? termsNonce(call.bind, call.key)
+          : call.key
+            ? boundNonce({
+                payer: agent.id,
+                from: wallet.address,
+                method: call.method,
+                url: url.toString(),
+                body: call.body,
+                asset: usdcAddress(),
+                payTo: terms.payTo,
+                value: terms.amount,
+                key: call.key,
+                ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
+              })
+            : randomNonce(),
     };
     // A price that is a maximum: the same nonce and window, signed as a
     // Permit2 transfer, with the wallet's leave for Permit2 when the chain

@@ -2,7 +2,7 @@ import { getAddress, keccak256, verifyTypedData, type Hex, type PublicClient } f
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
 import { McpX402Calls } from '../src/mcp/mcp-x402-calls';
-import { CREDIT_UNIT, PAID_CALLS, termsHash } from '../src/mcp/paid-calls';
+import { CREDIT_UNIT, PAID_CALLS, boundNonce, termsHash } from '../src/mcp/paid-calls';
 import { Relayer } from '../src/adapters/crypto/x402/relayer';
 import { AgentPaymentsService, PaymentRefused } from '../src/wallet/agent-payments.service';
 import { toolCallText, toolTerms, validToolKey } from '../src/wallet/tool-payment';
@@ -340,6 +340,27 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     });
   });
 
+  it('signs for the terms themselves: the nonce is the public one of the terms and the key', async () => {
+    const service = gateway();
+    const terms = await refusedBy(service);
+    const stated = terms.extensions[PAID_CALLS].info;
+
+    const { service: payer } = wallet();
+    const signed = await payer.signToolPayment(context, ask(terms));
+    const said = signed.meta[PAID_CALLS] as any;
+    const payment = signed.meta['x402/payment'] as any;
+    expect(said).toMatchObject({ termsHash: stated.termsHash, binding: 'nonce' });
+    expect(payment.payload.authorization.nonce).toBe(
+      boundNonce(stated.termsHash, said.idempotencyKey),
+    );
+
+    const result = parse(
+      await service.handle('weather', caller, request(signed.meta), '{}'),
+    ).result;
+    expect(result._meta[PAID_CALLS].binding).toBe('nonce');
+    expect(result._meta[PAID_CALLS].receipt).toMatchObject({ format: 'jws' });
+  });
+
   it('signs nothing for a server that states one thing and asks for another', async () => {
     const terms = await refusedBy(gateway());
     const info = terms.extensions[PAID_CALLS].info;
@@ -483,6 +504,8 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     expect(result.content[0].text).toBe('sunny');
     // Half of the ceiling was used, and half is what was settled.
     expect(result._meta[PAID_CALLS].charged.amount).toBe('10000');
+    // A Permit2 nonce is bound the same way.
+    expect(result._meta[PAID_CALLS].binding).toBe('nonce');
     expect(chain.sent).toHaveLength(1);
   });
 

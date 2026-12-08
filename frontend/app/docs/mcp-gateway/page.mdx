@@ -311,6 +311,10 @@ of every signature is `did:web:<gateway>:mcp:s:<slug>#<key>`. The key signs stat
 moves no money. It is derived from the secret that seals billing's keys, so it changes if
 that secret is replaced; keep the DID document with a receipt you mean to check later.
 
+An INITE wallet binds every payment it signs for a tool call whose terms the server stated:
+it checks the terms against the call it was asked to pay for, signs the bound nonce and sends
+`"binding": "nonce"`. For a server that states no terms it signs as before.
+
 The gateway keeps no terms between requests: the same call at the same price gives the same
 terms. When the amount is a ceiling, `terms` has `"basis": "max"`. For a call paid by x402 the
 same object is in x402's own refusal, under `extensions["ai.inite/paid-calls"].info`. The
