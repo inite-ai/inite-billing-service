@@ -71,6 +71,17 @@ export function openKey(stored: string, publicKey: string): string {
   return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
 }
 
+/**
+ * 32 bytes that are the same every time for one purpose and one context, and
+ * different for any other: the seed of a key billing can make again instead
+ * of storing. Not for a key that moves money: such a key is stored sealed, so
+ * that it can be replaced on its own. A key made from this changes when
+ * KEY_SEAL_SECRET does.
+ */
+export function derivedSeed(purpose: string, context: string): Buffer {
+  return Buffer.from(hkdfSync('sha256', secret(), Buffer.from(context), `derived:${purpose}`, 32));
+}
+
 const TEXT_PREFIX = 'sealed:t1:';
 
 /** A key of its own for each kind of text, so none of them is the key that seals private keys. */

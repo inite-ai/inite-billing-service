@@ -297,6 +297,24 @@ beside `termsHash`: the gateway then refuses a payment whose nonce is not that v
 says `"binding": "nonce"` for any payment whose nonce is the bound one, asked for or not, and
 the capability lists `bindings: ["nonce"]`. Without `binding`, any nonce is taken, as before.
 
+**What the gateway signs.** The bound nonce is the payer's signature over the terms. The
+gateway signs its own side, in the form of x402's signed offers and receipts (`format: "jws"`,
+EdDSA). The terms of paying by x402 in a refusal carry `offer`: the resource, the scheme, the
+network, the asset, the payee, the amount, `termsId` and `termsHash`. The same call at the
+same price is the same offer, byte for byte. A result paid by x402 carries `receipt` in its
+statement and in `x402/payment-response`: the payer, the transaction, the amount, `termsId`,
+`termsHash`, `idempotencyKey`, the payment's `nonce`, whether it is the bound one, and
+`resultHash`, SHA-256 over the JCS text of the result without the two `_meta` members the
+gateway adds. A kept answer comes back with the receipt it was first given. Each server has
+its own key; its public half is in `https://<gateway>/mcp/s/<slug>/did.json`, and the `kid`
+of every signature is `did:web:<gateway>:mcp:s:<slug>#<key>`. The key signs statements and
+moves no money. It is derived from the secret that seals billing's keys, so it changes if
+that secret is replaced; keep the DID document with a receipt you mean to check later.
+
+An INITE wallet binds every payment it signs for a tool call whose terms the server stated:
+it checks the terms against the call it was asked to pay for, signs the bound nonce and sends
+`"binding": "nonce"`. For a server that states no terms it signs as before.
+
 The gateway keeps no terms between requests: the same call at the same price gives the same
 terms. When the amount is a ceiling, `terms` has `"basis": "max"`. For a call paid by x402 the
 same object is in x402's own refusal, under `extensions["ai.inite/paid-calls"].info`. The
