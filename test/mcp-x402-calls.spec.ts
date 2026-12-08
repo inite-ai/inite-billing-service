@@ -742,6 +742,22 @@ describe('MCP gateway: a tool call paid by x402', () => {
       ).toEqual(statement.receipt);
     });
 
+    it('hashes a result with numbers as RFC 8785 writes them (the vector from FSIG issue 22)', () => {
+      const result = JSON.parse(
+        '{"content":[{"type":"text","text":"21 C, wind 4 m/s"}],"structuredContent":{"tempC":21.0,"windMs":4.0,"humidity":0.62}}',
+      );
+      expect(canonical(result)).toBe(
+        '{"content":[{"text":"21 C, wind 4 m/s","type":"text"}],"structuredContent":{"humidity":0.62,"tempC":21,"windMs":4}}',
+      );
+      expect(resultHash(result)).toBe(
+        '584a72e4f2bdf6286a57a41c4ecd88433542c429ebb03ba4d86cdc6cfdabe1f6',
+      );
+      // Numbers a serializer that only sorts keys gets wrong (RFC 8785, section 3.2.2.3).
+      expect(canonical(JSON.parse('[1e-7, 1.2345678901234568e+20, -0.0, 1e21, 4.50]'))).toBe(
+        '[1e-7,123456789012345680000,0,1e+21,4.5]',
+      );
+    });
+
     it('does not verify under another server’s key, or after a byte of it changed', async () => {
       const { service } = build();
       const offer = (await unpaid(service))['offer-receipt'].info.offers[0].signature as string;
