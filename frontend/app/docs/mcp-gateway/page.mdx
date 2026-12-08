@@ -305,7 +305,8 @@ same price is the same offer, byte for byte. A result paid by x402 carries `rece
 statement and in `x402/payment-response`: the payer, the transaction, the amount, `termsId`,
 `termsHash`, `idempotencyKey`, the payment's `nonce`, whether it is the bound one, and
 `resultHash`, SHA-256 over the JCS text of the result without the two `_meta` members the
-gateway adds. A kept answer comes back with the receipt it was first given. Each server has
+gateway adds. Numbers in it are written as RFC 8785 writes them (`21.0` is `21`), so check it
+with a JCS library and not with a serializer that only sorts keys. A kept answer comes back with the receipt it was first given. Each server has
 its own key; its public half is in `https://<gateway>/mcp/s/<slug>/did.json`, and the `kid`
 of every signature is `did:web:<gateway>:mcp:s:<slug>#<key>`. The key signs statements and
 moves no money. It is derived from the secret that seals billing's keys, so it changes if
