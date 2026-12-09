@@ -20,10 +20,29 @@
  * also writes what a buyer keeps from the call (offer, receipt, terms, result
  * and the seller's DID document), for a verifier that trusts neither side:
  * github.com/inite-ai/mcp-metered-execution, verify/paid-call.mjs.
+ *
+ *   npm run demo:paid-call -- --live --keys ~/.inite-paid-call-live.json --bundle call.json
+ *
+ * settles on Base for real: the chain is the chain, and the payment is one
+ * transaction of 0.02 USDC. The keys file holds three local keys (payer,
+ * relayer, seller) and is made on the first run, readable by its owner only.
+ * That run prints the two addresses to fund and stops: the payer needs the
+ * USDC, the relayer a little ETH for the fee. Nothing is sent until both are
+ * there. The database and the tool stay stand-ins. Real money, small.
  */
 import { randomBytes } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
-import { getAddress, keccak256, verifyTypedData, type Hex, type PublicClient } from 'viem';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import {
+  formatEther,
+  formatUnits,
+  getAddress,
+  keccak256,
+  parseTransaction,
+  verifyTypedData,
+  type Hex,
+  type PublicClient,
+} from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import * as ssrf from '../src/workers/ssrf-guard';
 import * as pinned from '../src/workers/pinned-post';
@@ -52,16 +71,50 @@ const { McpProxyService } = require('../src/mcp/mcp-proxy.service');
 const { McpX402Calls } = require('../src/mcp/mcp-x402-calls');
 const { PAID_CALLS, boundNonce, resultHash } = require('../src/mcp/paid-calls');
 const { didDocument, read, signerOf } = require('../src/mcp/signed-terms');
-const { Relayer } = require('../src/adapters/crypto/x402/relayer');
+const { Relayer, baseClient } = require('../src/adapters/crypto/x402/relayer');
+const { usdcAddress } = require('../src/adapters/crypto/x402/protocol');
 const { AgentPaymentsService } = require('../src/wallet/agent-payments.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
-const CALLS = getAddress('0x4444444444444444444444444444444444444444');
-const RELAYER = getAddress('0x3333333333333333333333333333333333333333');
-const owner = privateKeyToAccount(generatePrivateKey());
+const flag = (name: string) => {
+  const at = process.argv.indexOf(name);
+  return at > 0 ? process.argv[at + 1] : undefined;
+};
+const LIVE = process.argv.includes('--live');
+/** What one call costs here: 2 credits at 0.01 USDC. */
+const PRICE = 20_000n;
+/** Enough ETH for the one settlement many times over; Base asks far less. */
+const FEE_FLOOR = 20_000_000_000_000n;
+
+/** The three local keys of a live run, made once and kept readable by the owner only. */
+function liveKeys() {
+  const file = (flag('--keys') ?? '~/.inite-paid-call-live.json').replace(/^~/, homedir());
+  if (!existsSync(file)) {
+    writeFileSync(
+      file,
+      `${JSON.stringify({ payer: generatePrivateKey(), relayer: generatePrivateKey(), seller: generatePrivateKey() }, null, 2)}\n`,
+      { mode: 0o600 },
+    );
+    chmodSync(file, 0o600);
+  }
+  const keys = JSON.parse(readFileSync(file, 'utf8'));
+  return {
+    file,
+    payer: privateKeyToAccount(keys.payer),
+    relayer: privateKeyToAccount(keys.relayer),
+    seller: privateKeyToAccount(keys.seller),
+  };
+}
+const live = LIVE ? liveKeys() : null;
+
+const CALLS = live ? live.seller.address : getAddress('0x4444444444444444444444444444444444444444');
+const RELAYER = live
+  ? live.relayer.address
+  : getAddress('0x3333333333333333333333333333333333333333');
+const owner = live ? live.payer : privateKeyToAccount(generatePrivateKey());
 const sent: Hex[] = [];
 
-const chain = {
+const standIn = {
   verifyTypedData: (args: any) => verifyTypedData(args),
   readContract: async ({ functionName }: any) =>
     functionName === 'authorizationState' ? false : functionName === 'nonces' ? 0n : 10_000_000n,
@@ -80,6 +133,52 @@ const chain = {
     effectiveGasPrice: 10_000_000n,
   }),
 } as unknown as PublicClient;
+
+/** Base itself, counting what is sent to it. */
+function realChain(): PublicClient {
+  const real = baseClient(flag('--rpc'));
+  return Object.assign(Object.create(real), {
+    sendRawTransaction: async (args: any) => {
+      const hash = await real.sendRawTransaction(args);
+      sent.push(hash);
+      return hash;
+    },
+  }) as PublicClient;
+}
+const chain = live ? realChain() : standIn;
+
+/** A live run sends nothing until the payer holds the price and the relayer the fee. */
+async function funded() {
+  if (!live) return true;
+  const usdc = (await chain.readContract({
+    address: usdcAddress(),
+    abi: [
+      {
+        type: 'function',
+        name: 'balanceOf',
+        stateMutability: 'view',
+        inputs: [{ name: 'a', type: 'address' }],
+        outputs: [{ type: 'uint256' }],
+      },
+    ],
+    functionName: 'balanceOf',
+    args: [live.payer.address],
+  })) as bigint;
+  const eth = await chain.getBalance({ address: live.relayer.address });
+  console.log(`Live on Base. Keys: ${live.file}`);
+  console.log(
+    `  payer   ${live.payer.address}  holds ${formatUnits(usdc, 6)} USDC, needs ${formatUnits(PRICE, 6)}`,
+  );
+  console.log(
+    `  relayer ${live.relayer.address}  holds ${formatEther(eth)} ETH, needs ${formatEther(FEE_FLOOR)}`,
+  );
+  console.log(`  seller  ${live.seller.address}  is paid the ${formatUnits(PRICE, 6)} USDC`);
+  if (usdc >= PRICE && eth >= FEE_FLOOR) return true;
+  console.log(
+    '\nNot funded: send USDC on Base to the payer and ETH on Base to the relayer, then run again.',
+  );
+  return false;
+}
 
 const claims: any[] = [];
 /** The kept-answers table, in memory. Answers are sealed under a key made for this run. */
@@ -182,7 +281,11 @@ export function gateway(creditPrice: string) {
           : undefined,
   };
   const calls = new McpX402Calls(prisma, config);
-  const signer = { address: RELAYER, signTransaction: async (unsigned: Hex) => unsigned };
+  const signer = {
+    address: RELAYER,
+    signTransaction: async (unsigned: Hex) =>
+      live ? live.relayer.signTransaction(parseTransaction(unsigned) as any) : unsigned,
+  };
   (calls as any).settlements.relayer = async () => new Relayer(signer as any, chain);
   const none = async () => null;
   return new McpProxyService(
@@ -242,7 +345,24 @@ function wallet() {
       message: td.message,
     });
   };
-  (service as any).usdcBalance = async () => 10_000_000n;
+  if (!live) (service as any).usdcBalance = async () => 10_000_000n;
+  else {
+    (service as any).usdcBalance = async (address: Hex) =>
+      chain.readContract({
+        address: usdcAddress(),
+        abi: [
+          {
+            type: 'function',
+            name: 'balanceOf',
+            stateMutability: 'view',
+            inputs: [{ name: 'a', type: 'address' }],
+            outputs: [{ type: 'uint256' }],
+          },
+        ],
+        functionName: 'balanceOf',
+        args: [address],
+      });
+  }
   (service as any).client = async () => chain;
   return service;
 }
@@ -274,8 +394,13 @@ async function main() {
   const send = async (service: any, meta?: Record<string, unknown>) =>
     JSON.parse((await service.handle('weather', caller, request(meta), '{}')).body);
 
+  if (!(await funded())) process.exit(2);
   console.log('A paid MCP tool call. Gateway and wallet are the real code; the database, the');
-  console.log('wallet key and the chain are stand-ins (see the top of this file).');
+  console.log(
+    live
+      ? 'tool and the keys are local. The chain is Base: the payment is a real transaction.'
+      : 'wallet key and the chain are stand-ins (see the top of this file).',
+  );
 
   const service = gateway('10000');
   const refused = await send(service);
@@ -285,7 +410,8 @@ async function main() {
   );
   console.log(`\n   the operator's tool has run ${toolRuns.length} times`);
 
-  const key = 'call_0123456789abcdef';
+  // A live nonce is spent for good, so a live run needs a key no run has used.
+  const key = live ? `call_${randomBytes(16).toString('hex')}` : 'call_0123456789abcdef';
   const signed = await wallet().signToolPayment(
     { ownerDid: 'did:owner', agentDid: 'did:web:auth.example:agents:a' },
     {
@@ -328,7 +454,7 @@ async function main() {
       arguments: { city: 'Lisbon' },
       paymentRequired: refused.error.data,
       maxAmount: '0.05',
-      idempotencyKey: 'call_fedcba9876543210',
+      idempotencyKey: live ? `call_${randomBytes(16).toString('hex')}` : 'call_fedcba9876543210',
     },
   );
   const changed = await send(gateway('5000'), fresh.meta);
