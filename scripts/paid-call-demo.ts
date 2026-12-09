@@ -74,10 +74,10 @@ const { didDocument, read, signerOf } = require('../src/mcp/signed-terms');
 const { Relayer, baseClient } = require('../src/adapters/crypto/x402/relayer');
 const { usdcAddress } = require('../src/adapters/crypto/x402/protocol');
 const { AgentPaymentsService } = require('../src/wallet/agent-payments.service');
+/* eslint-enable @typescript-eslint/no-var-requires */
 
 /** The arguments of the one call the demo pays for. */
 const ASKED = { city: 'Lisbon' };
-/* eslint-enable @typescript-eslint/no-var-requires */
 
 const flag = (name: string) => {
   const at = process.argv.indexOf(name);
