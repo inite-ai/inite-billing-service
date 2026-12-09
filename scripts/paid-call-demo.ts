@@ -76,6 +76,9 @@ const { usdcAddress } = require('../src/adapters/crypto/x402/protocol');
 const { AgentPaymentsService } = require('../src/wallet/agent-payments.service');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
+/** The arguments of the one call the demo pays for. */
+const ASKED = { city: 'Lisbon' };
+
 const flag = (name: string) => {
   const at = process.argv.indexOf(name);
   return at > 0 ? process.argv[at + 1] : undefined;
@@ -391,7 +394,7 @@ async function main() {
     jsonrpc: '2.0',
     id: 7,
     method: 'tools/call',
-    params: { name: 'forecast', arguments: { city: 'Lisbon' }, _meta: { ...declares, ...meta } },
+    params: { name: 'forecast', arguments: ASKED, _meta: { ...declares, ...meta } },
   });
   const send = async (service: any, meta?: Record<string, unknown>) =>
     JSON.parse((await service.handle('weather', caller, request(meta), '{}')).body);
@@ -419,7 +422,7 @@ async function main() {
     {
       server: 'https://93.184.216.34/mcp/s/weather',
       tool: 'forecast',
-      arguments: { city: 'Lisbon' },
+      arguments: ASKED,
       paymentRequired: refused.error.data,
       maxAmount: '0.05',
       idempotencyKey: key,
@@ -453,7 +456,7 @@ async function main() {
     {
       server: 'https://93.184.216.34/mcp/s/weather',
       tool: 'forecast',
-      arguments: { city: 'Lisbon' },
+      arguments: ASKED,
       paymentRequired: refused.error.data,
       maxAmount: '0.05',
       idempotencyKey: live ? `call_${randomBytes(16).toString('hex')}` : 'call_fedcba9876543210',
@@ -503,6 +506,8 @@ async function main() {
           receipt: paid.result._meta[PAID_CALLS].receipt.signature,
           did,
           terms: x402Terms.terms,
+          // What was asked for: a verifier checks it against `argumentsHash` in the terms.
+          arguments: ASKED,
           result: paid.result,
         },
         null,
