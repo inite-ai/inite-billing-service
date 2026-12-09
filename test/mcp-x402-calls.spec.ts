@@ -758,6 +758,19 @@ describe('MCP gateway: a tool call paid by x402', () => {
       );
     });
 
+    it('hashes a result the same with no _meta, an empty one, or only the gateway’s two members', () => {
+      // The server signs what a verifier will compute: a tool that itself returns
+      // `_meta: {}` must not get a hash of its own (FSIG issue 22).
+      const answer = { content: [{ type: 'text', text: 'sunny' }] };
+      const bare = resultHash(answer);
+      expect(resultHash({ ...answer, _meta: {} })).toBe(bare);
+      expect(
+        resultHash({ ...answer, _meta: { 'x402/payment-response': {}, [PAID_CALLS]: {} } }),
+      ).toBe(bare);
+      // A member of the tool's own stays in the hash.
+      expect(resultHash({ ...answer, _meta: { 'example.com/trace': 'abc' } })).not.toBe(bare);
+    });
+
     it('does not verify under another server’s key, or after a byte of it changed', async () => {
       const { service } = build();
       const offer = (await unpaid(service))['offer-receipt'].info.offers[0].signature as string;
