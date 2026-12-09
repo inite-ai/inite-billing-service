@@ -31,7 +31,7 @@
  * there. The database and the tool stay stand-ins. Real money, small.
  */
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
   formatEther,
@@ -89,13 +89,15 @@ const FEE_FLOOR = 20_000_000_000_000n;
 /** The three local keys of a live run, made once and kept readable by the owner only. */
 function liveKeys() {
   const file = (flag('--keys') ?? '~/.inite-paid-call-live.json').replace(/^~/, homedir());
-  if (!existsSync(file)) {
+  try {
+    // 'wx' makes the file only if it is not there, in one step: no gap between looking and writing.
     writeFileSync(
       file,
       `${JSON.stringify({ payer: generatePrivateKey(), relayer: generatePrivateKey(), seller: generatePrivateKey() }, null, 2)}\n`,
-      { mode: 0o600 },
+      { mode: 0o600, flag: 'wx' },
     );
-    chmodSync(file, 0o600);
+  } catch (error: any) {
+    if (error?.code !== 'EEXIST') throw error;
   }
   const keys = JSON.parse(readFileSync(file, 'utf8'));
   return {
