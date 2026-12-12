@@ -25,6 +25,11 @@ on:
         required: true
         default: "BRAIN_SERVICE_API_KEY"
 
+# The token only checks the repository out; images go to Docker Hub and the
+# deploy runs on our own runner, both with their own credentials.
+permissions:
+  contents: read
+
 jobs:
   register:
     runs-on: [self-hosted, sfo]
