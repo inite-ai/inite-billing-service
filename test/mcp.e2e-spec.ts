@@ -5,7 +5,7 @@ import { TestAppModule } from './test-app.module';
 import { PrismaService } from '../src/common/services/prisma.service';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { JwtOrServiceGuard } from '../src/auth/guards/jwt-or-service.guard';
-import { MockJwtAuthGuard, MockJwtOrServiceGuard } from './mocks/auth.mock';
+import { MockJwtAuthGuard, MockMcpConnectorGuard } from './mocks/auth.mock';
 import { cleanupTestData } from './helpers/cleanup.helper';
 
 /**
@@ -68,8 +68,9 @@ describe('MCP E2E', () => {
     })
       .overrideGuard(JwtAuthGuard)
       .useClass(MockJwtAuthGuard)
+      // A connector's token: aud = billing's /mcp, scope billing:account.
       .overrideGuard(JwtOrServiceGuard)
-      .useClass(MockJwtOrServiceGuard)
+      .useClass(MockMcpConnectorGuard)
       .compile();
 
     app = moduleFixture.createNestApplication();
@@ -103,11 +104,12 @@ describe('MCP E2E', () => {
     const res = await post(rpc('tools/list', {}, 2));
     const body = parseBody(res);
 
+    // The mock caller is a person: charging credits is a service key's step
+    // and is not offered to them (McpToolsService.listFor).
     const names = body.result.tools.map((t: any) => t.name).sort();
     expect(names).toEqual(
       [
         'check_entitlement',
-        'consume_credits',
         'create_checkout_session',
         'get_credit_balance',
         'list_catalog',
@@ -122,14 +124,15 @@ describe('MCP E2E', () => {
     expect(check.inputSchema.properties.key).toBeDefined();
     expect(check.inputSchema.required).toContain('key');
     expect(check.annotations.readOnlyHint).toBe(true);
+    expect(check.annotations.title).toBe(check.title);
   });
 
-  it('marks the charging tool as not read-only', async () => {
+  it('marks the checkout tool as a write that destroys nothing', async () => {
     await initialize();
     const body = parseBody(await post(rpc('tools/list', {}, 3)));
 
-    const consume = body.result.tools.find((t: any) => t.name === 'consume_credits');
-    expect(consume.annotations.readOnlyHint).toBe(false);
+    const checkout = body.result.tools.find((t: any) => t.name === 'create_checkout_session');
+    expect(checkout.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
   });
 
   it('answers a call with tool content', async () => {

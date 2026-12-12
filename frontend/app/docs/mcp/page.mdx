@@ -77,6 +77,8 @@ The credential decides, not the arguments.
 | `list_entitlements` | yes | Everything they currently hold. |
 | `get_credit_balance` | yes | What is left — the service's balance for a key, every balance for a user. |
 | `consume_credits` | no | Debit for work done: flat `amount`, or `feature_code` + `units` for [metered](/docs/metering-credits) rates and quotas. |
+| `prepare_charges` | yes | Try a list of charges without making them. Behind `MCP_PREPARED_CHARGES_ENABLED`. |
+| `commit_charges` | no | Make the tried list by its hash: every charge or none. Behind the same flag. |
 | `create_checkout_session` | no | Opens a purchase for `price_code` and returns `checkoutUrl`. |
 | `list_catalog` | yes | Products and prices. |
 | `list_subscriptions` | yes | Their subscriptions and where each is in its lifecycle. |
@@ -104,6 +106,40 @@ random value per attempt defeats the point.
 }
 ```
 
+### Several charges as one decision
+
+Off by default; set `MCP_PREPARED_CHARGES_ENABLED=true`. Service keys then get two more tools.
+
+`consume_credits` charges one thing. When a job ends in several charges (three customers, or two
+features for one), a list made call by call can stop halfway and leave the first half charged.
+`prepare_charges` tries the whole list first: it runs every charge against the ledger and undoes
+it, so the answer is what would really happen (which charges pass, what each costs, the balance
+each would leave) with nothing moved. Charges for the same customer see the ones before them.
+
+```json
+{
+  "name": "prepare_charges",
+  "arguments": {
+    "charges": [
+      { "user_id": "user-123", "feature_code": "llm_tokens", "units": 15000 },
+      { "user_id": "user-123", "amount": 5, "description": "export" },
+      { "user_id": "user-456", "amount": 20 }
+    ]
+  }
+}
+```
+
+When every charge passes, the answer has a `hash`. `commit_charges` with the same `charges` and that
+`hash` makes them in one transaction: all of them, or none.
+
+- The hash covers each charge and the state of the balance it was tried on. If a balance changed in
+  between, or the charges are not the ones that were tried, the answer is `committed: false`,
+  `reason: "stale"`, and nothing is charged. Prepare again.
+- A charge that fails at the last moment undoes the ones before it: `reason: "failed"`.
+- Committing the same list twice charges once. The second answer has `replayed: true`.
+- A list with a charge that would fail gets no hash, and `would_fail` says which ones.
+- Up to 50 charges in a list. Nothing is stored between the two calls.
+
 ## Failures are answers, not errors
 
 A tool that can't do what was asked returns its result with `isError: true` and a sentence the
@@ -114,5 +150,6 @@ endpoint](/docs/metering-credits), and the natural next call is `create_checkout
 
 ## Next
 
+- [Agents pay: x402 and the INITE wallet](/docs/wallet) — a second MCP server, `/mcp/wallet`, lets an agent pay any x402 site from the person's own wallet, within their limits.
 - [Charge for your MCP server](/docs/mcp-gateway) — put somebody else's tools behind the same billing.
 - [Meter AI usage with credits](/docs/metering-credits) — rates, tiers and quotas behind `feature_code`.

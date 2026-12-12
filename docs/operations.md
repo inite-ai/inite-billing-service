@@ -87,14 +87,17 @@ export class NewRailAdapter implements PaymentRailAdapter {
 }
 ```
 
-2. Register it in `main.ts` (`orchestrator.registerAdapter(...)`).
+2. Decorate it with `@RegisterConnector(RAILS.NEW_RAIL)` (add the rail to
+   `src/common/connectors/rail.ts`) and list it in `AdaptersModule` — the
+   `ConnectorRegistry` discovers it and the orchestrator registers it on
+   module init; there is no hand-kept list in `main.ts`.
 3. Add a webhook endpoint in `src/webhooks/` if the provider pushes events —
    store to `webhook_events` and let the BullMQ processor validate and apply.
 4. Add provider credentials via the admin UI (`payment_providers`).
 
 ```mermaid
 flowchart LR
-  a["1 · implement<br/>PaymentRailAdapter"] --> b["2 · register in main.ts<br/>registerAdapter(...)"]
+  a["1 · implement<br/>PaymentRailAdapter"] --> b["2 · @RegisterConnector<br/>+ AdaptersModule"]
   b --> c["3 · webhook endpoint<br/>if the provider pushes events"]
   c --> d["4 · credentials via admin UI<br/>payment_providers.config"]
   d --> e(["orchestrator · subs · credits<br/>need NO changes"])
@@ -102,6 +105,26 @@ flowchart LR
 
 The orchestrator, subscriptions, credits and entitlements need **no changes**
 — that's the point of the adapter boundary.
+
+## Registering a service's metered features
+
+A service that meters AI usage (`/v1/credits/consume`, `/v1/credits/holds`) prices it by
+`MeteredFeature` rows. They are data, not migrations: a catalogue file in `docs/catalog/` is applied
+by hand after the release that carries it is deployed, the same way as the family plans.
+
+```bash
+scripts/catalog/apply-metered-features.sh            # dry run: prints the rows, rolls back
+scripts/catalog/apply-metered-features.sh --apply    # commit (backs up the rows it may touch first)
+CATALOG=docs/catalog/<file>.json scripts/catalog/apply-metered-features.sh
+```
+
+The file names the service by `code`; the service must exist (created in the admin UI, Services, or
+`POST /v1/admin/services`, which mints its `apiKey`). The script never reads or prints keys. One-off
+edits can still be made under `/admin/metering`.
+
+`docs/catalog/education-metering-2026-12.json` registers `edu.tutor.chat` and
+`edu.course.generate` (tokens; 0.001 credits/token, haiku 0.00025, sonnet 0.001, opus 0.005 —
+placeholders) under inite.education's existing service `education`.
 
 ## Affiliate program
 

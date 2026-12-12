@@ -1,5 +1,109 @@
 # Changelog
 
+## [1.5.0](https://github.com/inite-ai/inite-billing-service/compare/inite-billing-service-v1.4.0...inite-billing-service-v1.5.0) (2026-11-27)
+
+
+### Features
+
+* **catalog:** MCP Security Check team plan for inite.ai, $29/R$145 a month ([#290](https://github.com/inite-ai/inite-billing-service/issues/290)) ([f4a510c](https://github.com/inite-ai/inite-billing-service/commit/f4a510ccdbd993d76bf9ce21ca8c32d2c017d4ca))
+* **credits:** a service can list the credit grants billing announced to it, to reconcile its ledger ([#308](https://github.com/inite-ai/inite-billing-service/issues/308)) ([0b83036](https://github.com/inite-ai/inite-billing-service/commit/0b83036d56b48f0cd309dfd10399c6844fd14065))
+* **credits:** packs grant their size, purchased credits outlive a period, services hear of grants ([#305](https://github.com/inite-ai/inite-billing-service/issues/305)) ([0d371af](https://github.com/inite-ai/inite-billing-service/commit/0d371af928fde5200a5bb9f3bd23ab5ed8c026d4))
+* **invoices:** open-sale invoices, paid by the link or marked paid by hand ([#289](https://github.com/inite-ai/inite-billing-service/issues/289)) ([063d88f](https://github.com/inite-ai/inite-billing-service/commit/063d88fabdc73117393a6d0d549c4870a200ebce))
+* **seo:** one company in the graph — the product is a node of INITE, not an Organization ([c1f6bc3](https://github.com/inite-ai/inite-billing-service/commit/c1f6bc336296a98ecb716a0a402104555514ec22))
+* **seo:** one company in the graph — the product is a node of INITE, not an Organization ([f8cd6f2](https://github.com/inite-ai/inite-billing-service/commit/f8cd6f2c76190794514c630ad6109ffcff4cb27f))
+* **seo:** the Brand carries the product's own logo and profiles ([7f1303f](https://github.com/inite-ai/inite-billing-service/commit/7f1303fc8a33821275ece1c3feedcb507a942b80))
+* **service-api:** a service sells a cart of its own prices, signed in with an INITE Auth token ([1ecbc08](https://github.com/inite-ai/inite-billing-service/commit/1ecbc08cba2fab62bd219f0d54a4a6773d4864a9))
+* **service-api:** a service sells a cart of its own prices, signed in with an INITE Auth token ([67c53a9](https://github.com/inite-ai/inite-billing-service/commit/67c53a9a8bf5c541b8d2ef95e6d85da6d0686d6c))
+* **service-api:** an open product, sold at the amount and title its service names ([bd5dad1](https://github.com/inite-ai/inite-billing-service/commit/bd5dad109a82052d385ccbb12f040aeb4f747988))
+* **service-api:** an open product, sold at the amount and title its service names ([99c4354](https://github.com/inite-ai/inite-billing-service/commit/99c4354bdf4e103bb18158494da7d06494575f8f))
+* **subscriptions:** a trial names the company it is for, and its renewals keep it ([#306](https://github.com/inite-ai/inite-billing-service/issues/306)) ([9412ed7](https://github.com/inite-ai/inite-billing-service/commit/9412ed7ac2ee80e7b374e7c408728adc36661822))
+* **subscriptions:** family plans sold through billing — token lane, renewal by link and wallet, plan change, service portal ([#270](https://github.com/inite-ai/inite-billing-service/issues/270)) ([f346e1b](https://github.com/inite-ai/inite-billing-service/commit/f346e1b55f609d03a6faf67b1e7d549ed43411d7))
+
+
+### Bug Fixes
+
+* **deploy:** remove only this repo's own images, never host-wide ([7b297b8](https://github.com/inite-ai/inite-billing-service/commit/7b297b87bc59c5d4c14c64280779de6ff655b981))
+* **deploy:** remove only this repo's own images, never host-wide ([fcb6511](https://github.com/inite-ai/inite-billing-service/commit/fcb65113dd1bd947ac01f500d8be8e670945f08e))
+* **frontend:** move Next.js to 16.4.5, past seven published advisories ([#307](https://github.com/inite-ai/inite-billing-service/issues/307)) ([68b7467](https://github.com/inite-ai/inite-billing-service/commit/68b7467da16c2e1cf57eb854ebe7d3e540ea74ff))
+* **mcp-gateway:** forward the client's mcp-* headers to the upstream ([cbf4f16](https://github.com/inite-ai/inite-billing-service/commit/cbf4f16dabc1213e9a339393de07421702748427))
+* **mcp-gateway:** forward the client's mcp-* headers to the upstream ([77ad182](https://github.com/inite-ai/inite-billing-service/commit/77ad182209c1eba0e5c7711c66656eedeebe1e7c))
+* **mcp-gateway:** relay JSON-RPC, never the upstream's bytes as a page ([8affe3a](https://github.com/inite-ai/inite-billing-service/commit/8affe3a701c0837e3eb32823f770a3ac75222438))
+* **mcp-gateway:** serve upstream answers as JSON or SSE only ([8fea671](https://github.com/inite-ai/inite-billing-service/commit/8fea6715d52ae646f5a84e079651f050d07585a9))
+* **mcp-gateway:** set the response type with literal headers ([f468d8d](https://github.com/inite-ai/inite-billing-service/commit/f468d8db0ea8f9fb94f23f562fbcd4ffef1afbdc))
+* **mcp:** exact audience and billing:account on every token; JWT_AUDIENCE fails closed ([74859cf](https://github.com/inite-ai/inite-billing-service/commit/74859cf624bbef9ba687c686e0dc81d185d9880e))
+* **mcp:** exact audience and billing:account on every token; JWT_AUDIENCE fails closed ([c5cd53d](https://github.com/inite-ai/inite-billing-service/commit/c5cd53ddfdee0aa9064495a991db8e5ef1f8f220))
+* **mcp:** the billed gateway accepts only tokens issued for it (S5) ([#252](https://github.com/inite-ai/inite-billing-service/issues/252)) ([6f924ae](https://github.com/inite-ai/inite-billing-service/commit/6f924ae0dcc92874d075b41c751235b5713260d5))
+* **queues:** BullMQ reads the password, user, db and TLS from REDIS_URL ([#240](https://github.com/inite-ai/inite-billing-service/issues/240)) ([f73f0e6](https://github.com/inite-ai/inite-billing-service/commit/f73f0e647d141b3969223676bca08ff1e3572fab))
+* **schema:** sameAs lists only this site's own profiles ([#274](https://github.com/inite-ai/inite-billing-service/issues/274)) ([976b235](https://github.com/inite-ai/inite-billing-service/commit/976b235928079d37677e287b74350a7bf8daf88c))
+* **security:** rail credentials sealed at rest; an ambiguous lava.top refund is left for review ([#246](https://github.com/inite-ai/inite-billing-service/issues/246)) ([3ec3c45](https://github.com/inite-ai/inite-billing-service/commit/3ec3c4559330e260d6843ec182f6a99f7a571ca0))
+* **service-api:** read the bearer token without a regex (CodeQL js/polynomial-redos) ([319e8af](https://github.com/inite-ai/inite-billing-service/commit/319e8afd398044c535ff07c198933fe9a720a33c))
+
+## [1.4.0](https://github.com/inite-ai/inite-billing-service/compare/inite-billing-service-v1.3.0...inite-billing-service-v1.4.0) (2026-10-16)
+
+
+### Features
+
+* **adapters:** PIX in reais through Hodle ([#184](https://github.com/inite-ai/inite-billing-service/issues/184)) ([220fc40](https://github.com/inite-ai/inite-billing-service/commit/220fc40bf38917bd3bc29309536942168fd8f22d))
+* **auth:** sign in silently when INITE already knows the person ([#172](https://github.com/inite-ai/inite-billing-service/issues/172)) ([ede2598](https://github.com/inite-ai/inite-billing-service/commit/ede25984b885ee7deb0eb65aafaa24a620b41e26))
+* **catalog:** products sold per item — one price, the key names the unit ([#220](https://github.com/inite-ai/inite-billing-service/issues/220)) ([160a0ee](https://github.com/inite-ai/inite-billing-service/commit/160a0ee10ccad603f2f7c8a237e7caea564bb5e3))
+* **catalog:** public price list in the Ledger look, priced in one currency ([#169](https://github.com/inite-ai/inite-billing-service/issues/169)) ([781f3c1](https://github.com/inite-ai/inite-billing-service/commit/781f3c10de2b7f6ee43fde546824c410c9f9417f))
+* **checkout:** the hosted checkout page opens in the buyer's language ([#192](https://github.com/inite-ai/inite-billing-service/issues/192)) ([beb54f3](https://github.com/inite-ai/inite-billing-service/commit/beb54f3e3fdf9db43b3a76a7ed69c5e6aa20e6ff))
+* **checkout:** the store's checkout link pays without a billing sign-in ([#202](https://github.com/inite-ai/inite-billing-service/issues/202)) ([a5bcceb](https://github.com/inite-ai/inite-billing-service/commit/a5bccebaf7b17adcfb0d8cc7dc29a36b20fc996b))
+* **checkout:** token and network icons for crypto and payment methods ([#167](https://github.com/inite-ai/inite-billing-service/issues/167)) ([1b80157](https://github.com/inite-ai/inite-billing-service/commit/1b80157eea2a353b0f1d8fdd57f72e8826cb0d8a))
+* **crypto:** convert prices in any currency into stablecoins ([#161](https://github.com/inite-ai/inite-billing-service/issues/161)) ([6805481](https://github.com/inite-ai/inite-billing-service/commit/68054819d9b4372693d14d625c50d8b52ad53a73))
+* **crypto:** make stablecoin payments actually settle ([#160](https://github.com/inite-ai/inite-billing-service/issues/160)) ([50944d5](https://github.com/inite-ai/inite-billing-service/commit/50944d5e1ae91d0b7b37ed489828d6819783643e))
+* **crypto:** seven EVM networks from one 0x wallet ([#166](https://github.com/inite-ai/inite-billing-service/issues/166)) ([94cbc04](https://github.com/inite-ai/inite-billing-service/commit/94cbc0480f060a4776a867e598c7bf9205a21431))
+* **crypto:** x402 — agents pay checkout sessions with signed USDC on Base ([#207](https://github.com/inite-ai/inite-billing-service/issues/207)) ([70747c9](https://github.com/inite-ai/inite-billing-service/commit/70747c9aedbd5de8c42e685410acbf7288705648))
+* **crypto:** x402 relayer key made by billing, set up from the admin — nothing in env ([#210](https://github.com/inite-ai/inite-billing-service/issues/210)) ([012a35b](https://github.com/inite-ai/inite-billing-service/commit/012a35bb28d017a750e5d93dd6807a979225e43f))
+* **docker:** release images for linux/arm64 ([#227](https://github.com/inite-ai/inite-billing-service/issues/227)) ([65e356f](https://github.com/inite-ai/inite-billing-service/commit/65e356f89d693e79938975fe4a2ad3403f707679))
+* **frontend:** a privacy policy for the hosted service, at /privacy ([#230](https://github.com/inite-ai/inite-billing-service/issues/230)) ([125981f](https://github.com/inite-ai/inite-billing-service/commit/125981fd8e3a5c57808158d7aeda1462a83e25d4))
+* **frontend:** Ledger across the cabinet and the admin; cabinet UX fixes ([#170](https://github.com/inite-ai/inite-billing-service/issues/170)) ([c133043](https://github.com/inite-ai/inite-billing-service/commit/c133043b835e51aadf725091f7d48fa6d146a62f))
+* **frontend:** sign-in, callback, checkout and unsubscribe in the Ledger look ([#168](https://github.com/inite-ai/inite-billing-service/issues/168)) ([daf1b4b](https://github.com/inite-ai/inite-billing-service/commit/daf1b4bb1de2fa4798b9dd3a6d8c3e4c88e9a787))
+* **hodle:** one secret per webhook; accepted Pix contestations refund ([#189](https://github.com/inite-ai/inite-billing-service/issues/189)) ([3204f47](https://github.com/inite-ai/inite-billing-service/commit/3204f4764acbb72b52c1a201ebce4109da84a075))
+* **i18n:** the INITE sign-in opens in the checkout's language ([#195](https://github.com/inite-ai/inite-billing-service/issues/195)) ([7fa29c1](https://github.com/inite-ai/inite-billing-service/commit/7fa29c1bc49f8ac226c1081041401f1e8c38a85e))
+* **lava:** charge ticked currencies by card, converted to USD ([#190](https://github.com/inite-ai/inite-billing-service/issues/190)) ([c0b2083](https://github.com/inite-ai/inite-billing-service/commit/c0b2083cea715c06aa1356c03306c5b4c6259ddc))
+* **lava:** settle without a webhook; pay in a window over the checkout ([#163](https://github.com/inite-ai/inite-billing-service/issues/163)) ([5657a74](https://github.com/inite-ai/inite-billing-service/commit/5657a7400b0a3e1bcd576929d1e11fcd53783a4a))
+* **mcp:** a person's client can sign in to billing — OAuth discovery, billing:account, no charging tool ([#225](https://github.com/inite-ai/inite-billing-service/issues/225)) ([255ed3b](https://github.com/inite-ai/inite-billing-service/commit/255ed3ba8f71480f002a6efa20d29af3a5a5b1ad))
+* **mcp:** admin view of the gateway, docs for both MCP surfaces ([#159](https://github.com/inite-ai/inite-billing-service/issues/159)) ([952552d](https://github.com/inite-ai/inite-billing-service/commit/952552da1b491e3571bc4819dcfcf2b5d77ddd37))
+* **mcp:** bill other people's MCP servers through this one ([#157](https://github.com/inite-ai/inite-billing-service/issues/157)) ([9b53861](https://github.com/inite-ai/inite-billing-service/commit/9b538619b9f8f7f5ffe9f2813fab031d3a805bba))
+* **mcp:** speak MCP, over HTTP and over stdio, from one set of tools ([#145](https://github.com/inite-ai/inite-billing-service/issues/145)) ([cc10344](https://github.com/inite-ai/inite-billing-service/commit/cc10344f404e624b46f557404ea368122c8b70d6))
+* **orders:** a store that signs its users in itself moves its guest orders to them ([#206](https://github.com/inite-ai/inite-billing-service/issues/206)) ([4449ef1](https://github.com/inite-ai/inite-billing-service/commit/4449ef1f3a1bb1879bfb2c82bf532c447ab7d5cb))
+* **orders:** signing in with a confirmed email takes over that email's guest purchases ([#204](https://github.com/inite-ai/inite-billing-service/issues/204)) ([e5fcc1a](https://github.com/inite-ai/inite-billing-service/commit/e5fcc1a770fdd65145c16681bb3e80a8592ade22))
+* **promo:** scope a code by product, not only by service ([cb02e13](https://github.com/inite-ai/inite-billing-service/commit/cb02e1357244bef54b4bea74b8060ff28f5bb331))
+* **promo:** scope a code by product, not only by service ([f82238d](https://github.com/inite-ai/inite-billing-service/commit/f82238d108a445dd26932121ce96a0478cd6e4fd))
+* **wallet:** agents with their own wallet, owned by their key ([#217](https://github.com/inite-ai/inite-billing-service/issues/217)) ([0f84bae](https://github.com/inite-ai/inite-billing-service/commit/0f84bae37d52f4fec9cef7cafa662aa8e72f3a22))
+* **wallet:** AI agents pay from the person's wallet, within limits ([#213](https://github.com/inite-ai/inite-billing-service/issues/213)) ([dbec7bf](https://github.com/inite-ai/inite-billing-service/commit/dbec7bf97d9c0925a4a4057de9cfd9707fe3ac4b))
+* **wallet:** INITE wallet — a person's USDC on Base under their passkey ([#212](https://github.com/inite-ai/inite-billing-service/issues/212)) ([0ed0c8d](https://github.com/inite-ai/inite-billing-service/commit/0ed0c8dbbc764b48f5d7c6bbb3ac92697f51b024))
+* **wallet:** INITE-kept keys for agents, the wallet over MCP for agents on their own, a top-up page and the wallet as a chat card ([#218](https://github.com/inite-ai/inite-billing-service/issues/218)) ([2d78d7c](https://github.com/inite-ai/inite-billing-service/commit/2d78d7ce1883fd4d824418d380ec89d94852d91e))
+* **wallet:** sites charge the wallet in one step (pay-from-wallet) ([#215](https://github.com/inite-ai/inite-billing-service/issues/215)) ([99a6e64](https://github.com/inite-ai/inite-billing-service/commit/99a6e64fc15313edabef0a96a84d46bff7c4db81))
+* **wallet:** top up an INITE wallet by card, paid out of INITE's treasury ([#223](https://github.com/inite-ai/inite-billing-service/issues/223)) ([25a33ec](https://github.com/inite-ai/inite-billing-service/commit/25a33ec918f2674b580313744cdb153c58d33f6f))
+
+
+### Bug Fixes
+
+* **auth:** pinning the audience no longer locks MCP clients and agents out ([#229](https://github.com/inite-ai/inite-billing-service/issues/229)) ([0efd641](https://github.com/inite-ai/inite-billing-service/commit/0efd64187418634fef8078166c83bb7ca9cc014d))
+* **catalog:** signed-in customers see the catalog inside the cabinet ([#171](https://github.com/inite-ai/inite-billing-service/issues/171)) ([2ea4f91](https://github.com/inite-ai/inite-billing-service/commit/2ea4f91eb8002acbf4bca7dc45ab20927d36c6cf))
+* **checkout:** a sign-in finished in another tab returns to the checkout ([#196](https://github.com/inite-ai/inite-billing-service/issues/196)) ([087a447](https://github.com/inite-ai/inite-billing-service/commit/087a44755717ab386a937a9ce72876201d057e66))
+* **checkout:** a subscription product's yearly price can be paid once ([#216](https://github.com/inite-ai/inite-billing-service/issues/216)) ([8f3b4c7](https://github.com/inite-ai/inite-billing-service/commit/8f3b4c7f868d2bb37d0271f17b4ce34955182c68))
+* **checkout:** DID accounts are not guests; re-sign-in once when the order belongs to another account ([#197](https://github.com/inite-ai/inite-billing-service/issues/197)) ([3981ae7](https://github.com/inite-ai/inite-billing-service/commit/3981ae7566952e7acda9e04dacbf3141698ab75e))
+* **checkout:** localized product names, same-shop same-currency offers, currency-aware default rail ([#203](https://github.com/inite-ai/inite-billing-service/issues/203)) ([e7ba081](https://github.com/inite-ai/inite-billing-service/commit/e7ba08169113607f7cb304702ea5b0cf51afed16))
+* **checkout:** record payment provider failures when starting a payment ([#193](https://github.com/inite-ai/inite-billing-service/issues/193)) ([fc5834c](https://github.com/inite-ai/inite-billing-service/commit/fc5834c5f21a6ba8753bd396a352378442ebf90e))
+* **checkout:** say that rouble card payments need a Russian card ([#165](https://github.com/inite-ai/inite-billing-service/issues/165)) ([05c5249](https://github.com/inite-ai/inite-billing-service/commit/05c524982989562422aa87e26913f730935697d9))
+* **checkout:** the link token leaves the address bar after hydration ([#205](https://github.com/inite-ai/inite-billing-service/issues/205)) ([f4777cd](https://github.com/inite-ai/inite-billing-service/commit/f4777cd2791d47f9f8f3ff21f038431c365635c1))
+* **deploy:** route /mcp to the backend ([#158](https://github.com/inite-ai/inite-billing-service/issues/158)) ([b048bd7](https://github.com/inite-ai/inite-billing-service/commit/b048bd7f58cfe7a097a2ba9753589b1102b73744))
+* **deps:** take multer off the vulnerable range ([2e3f446](https://github.com/inite-ai/inite-billing-service/commit/2e3f446577bd3448db2130949e5df3b068f21ab7))
+* **dto:** a customer id is a DID, not a UUID — OAuth users can be granted, adjusted and charged ([#226](https://github.com/inite-ai/inite-billing-service/issues/226)) ([def86ad](https://github.com/inite-ai/inite-billing-service/commit/def86adbba82cf7d21f9a4b881de19c41be86530))
+* **frontend:** a lost session signs in back to the page that asked ([#201](https://github.com/inite-ai/inite-billing-service/issues/201)) ([6e2b4de](https://github.com/inite-ai/inite-billing-service/commit/6e2b4dec05cd75254738300e018e69d81692b163))
+* **fund:** the top-up page looks like the checkout — wallet as the receipt, ways to fund as options ([#222](https://github.com/inite-ai/inite-billing-service/issues/222)) ([3391080](https://github.com/inite-ai/inite-billing-service/commit/3391080df6ed04ff60a59f36f0e9aeb1afff4834))
+* **hodle:** record-only events are not settled; registration test passes unsigned ([#188](https://github.com/inite-ai/inite-billing-service/issues/188)) ([1c57cab](https://github.com/inite-ai/inite-billing-service/commit/1c57cab13c951e9fe6d0030495b7e21eec25e0fe))
+* **lava:** make lava.top payments actually complete ([#162](https://github.com/inite-ai/inite-billing-service/issues/162)) ([3c5a231](https://github.com/inite-ai/inite-billing-service/commit/3c5a231534e9d3b2d44f3a8d7b9df2f8f4bb0aa2))
+* **lava:** show lava.top's refusal instead of an internal error ([#164](https://github.com/inite-ai/inite-billing-service/issues/164)) ([925af36](https://github.com/inite-ai/inite-billing-service/commit/925af36a317201e9c0461bd4344b57a7bd8b639d))
+* **mcp:** tool annotations carry the title the directory lists ([#228](https://github.com/inite-ai/inite-billing-service/issues/228)) ([a23b4cc](https://github.com/inite-ai/inite-billing-service/commit/a23b4ccccb6053361d7ba3c573ca34099a3f8afa))
+* **orchestrator:** a one-time order for a priced period expires at its end ([#191](https://github.com/inite-ai/inite-billing-service/issues/191)) ([b2f2254](https://github.com/inite-ai/inite-billing-service/commit/b2f225420dbbf72c80e31b99e6a93e94828c0bd9))
+* **recommendations:** cast popularity product ids to uuid ([#199](https://github.com/inite-ai/inite-billing-service/issues/199)) ([9e2547d](https://github.com/inite-ai/inite-billing-service/commit/9e2547d9b672e9d18ecab034bb94854596f076f5))
+* **security:** private keys are sealed at rest — relayer and agent wallet keys ([#232](https://github.com/inite-ai/inite-billing-service/issues/232)) ([28ef358](https://github.com/inite-ai/inite-billing-service/commit/28ef35800856635d4b8c39975aa274aee4001aca))
+* **treasury:** card top-up payouts exactly once ([#224](https://github.com/inite-ai/inite-billing-service/issues/224)) ([98b959d](https://github.com/inite-ai/inite-billing-service/commit/98b959d04d4e177c741a541fe6f590cd80980b83))
+
 ## [1.3.0](https://github.com/inite-ai/inite-billing-service/compare/inite-billing-service-v1.2.0...inite-billing-service-v1.3.0) (2026-08-29)
 
 

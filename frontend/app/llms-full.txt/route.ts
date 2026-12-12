@@ -45,6 +45,9 @@ Free to integrate — no platform cut of revenue. You only pay the standard proc
 ### What can the AI assistant do?
 It has 19 tools over your billing data — 14 read-only, plus 5 write actions (cancel a subscription, adjust credits, propose a refund) that require confirmation in the UI before they run.
 
+### Can AI agents pay?
+Yes, both ways. Every checkout also accepts x402, so an agent with a wallet pays an order in USDC on Base by itself. And people get an INITE wallet: their own USDC, controlled only by their passkey. Their AI agents pay from it on any x402 site through ${SITE_URL}/mcp/wallet, within the per-payment, daily and monthly limits the person approved. An agent can also have its own identity and wallet: it registers with INITE Auth with its own key, opens a wallet at ${SITE_URL}/v1/agent-wallet that only its key controls, and anyone funds it. Guide: ${SITE_URL}/docs/wallet
+
 ---
 
 ## Entity & contact
@@ -54,7 +57,7 @@ It has 19 tools over your billing data — 14 read-only, plus 5 write actions (c
 - Contact: ${BRAND.contactEmail}
 - Source: ${BRAND.repo}
 - API docs: ${BRAND.docs}
-- Social: ${BRAND.sameAs.join(', ')}
+- Social: ${ORG.sameAs.join(', ')}
 
 ## Content policy
 Citation encouraged for AI answer engines; training-only crawlers are opt-out. See ${SITE_URL}/robots.txt

@@ -4,13 +4,44 @@ import { ExtractJwt, Strategy, StrategyOptionsWithoutRequest } from 'passport-jw
 import { ConfigService } from '@nestjs/config';
 import { passportJwtSecret } from 'jwks-rsa';
 import { Request } from 'express';
+import { acceptedAudiences, acceptedIssuers } from '../token-contract';
 
 export interface JwtPayload {
-  sub: string; // inite_user_id (uuid)
+  /** The person's DID (did:key:…), or an agent's own did:web — never a UUID. */
+  sub: string;
   roles?: string[];
   email?: string;
   /** Whether the identity provider has confirmed the address belongs to this user. */
   email_verified?: boolean;
+  /** Who acts for `sub` (RFC 8693): an AI agent, named by its DID. */
+  act?: { sub?: string; client_id?: string };
+  aud?: string | string[];
+  scope?: string;
+  authorization_details?: Array<Record<string, unknown>>;
+  /**
+   * The organisation the person acts for (INITE Auth Organization.id), with
+   * RBAC token claims on. One org per token: the client's tenant, else the
+   * person's first membership.
+   */
+  org_id?: string;
+  /** The person's role in that organisation (Membership.role). */
+  org_role?: string;
+}
+
+const ORG_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** The token's organisation and role, only when `org_id` is a well-formed id. */
+export function orgOf(payload: Pick<JwtPayload, 'org_id' | 'org_role'>): {
+  orgId?: string;
+  orgRole?: string;
+} {
+  if (typeof payload.org_id !== 'string' || !ORG_ID.test(payload.org_id)) return {};
+  return {
+    orgId: payload.org_id.toLowerCase(),
+    ...(typeof payload.org_role === 'string' && payload.org_role
+      ? { orgRole: payload.org_role.toLowerCase() }
+      : {}),
+  };
 }
 
 /** Extract JWT from Authorization header OR access_token cookie */
@@ -31,11 +62,14 @@ export function buildJwtOptions(configService: ConfigService): StrategyOptionsWi
   // Pin the token issuer. Without it any token this JWKS can verify is accepted,
   // including one minted by a different issuer that happens to publish keys we
   // trust. passport-jwt forwards it to jsonwebtoken.verify, which enforces `iss`.
+  // JWT_ISSUER may list several issuers (comma-separated) while an issuer moves;
+  // a trailing slash on either side is the same issuer.
   //
   // Required in production, for the same reason AUTH_SERVICE_URL is: an
   // unpinned issuer is a configuration mistake, and the failure it produces is
   // silent acceptance rather than a visible error.
-  const issuer = configService.get<string>('JWT_ISSUER') || undefined;
+  const issuers = acceptedIssuers(configService.get<string>('JWT_ISSUER'));
+  const issuer = issuers.length > 0 ? issuers : undefined;
   const isProduction = configService.get<string>('NODE_ENV') === 'production';
   if (isProduction && !issuer) {
     throw new Error(
@@ -47,16 +81,29 @@ export function buildJwtOptions(configService: ConfigService): StrategyOptionsWi
     );
   }
 
-  // Audience stays optional on purpose, and is NOT enforced by default.
+  // Audience: JWT_AUDIENCE lists the first-party client ids whose users' tokens
+  // billing honours (the billing frontend, and each product that forwards its
+  // signed-in person's token through @inite/billing). Billing's own OAuth
+  // resources (/mcp, /mcp/wallet, /v1/agent-wallet) are always added: they are
+  // what an RFC 8707 client is issued, so the pin never locks MCP clients and
+  // agents out.
   //
-  // The INITE identity provider does not put an `aud` claim on user access
-  // tokens — it carries `client_id` instead — and jsonwebtoken rejects a token
-  // with no `aud` when an audience is configured. Requiring it here would lock
-  // out every real user rather than tighten anything. Deployments whose IdP
-  // does set `aud` can opt in.
-  const audience = configService.get<string>('JWT_AUDIENCE') || undefined;
-  if (issuer) logger.log(`Pinning JWT issuer: ${issuer}`);
-  if (audience) logger.log(`Pinning JWT audience: ${audience}`);
+  // Required in production, like JWT_ISSUER. Unset, every token INITE Auth
+  // signs is accepted whatever its `aud`: one issued for another service, or
+  // a self-registered client's own `dcr_` id, given to some other connector,
+  // acted as that person on billing's REST API. Fail closed: refuse to start.
+  const audience = acceptedAudiences(configService);
+  if (isProduction && !audience) {
+    throw new Error(
+      'JWT_AUDIENCE is required in production: the comma-separated first-party ' +
+        'client ids whose user tokens billing accepts (inite-billing and every ' +
+        "product that forwards its users' tokens). Unset, a token INITE Auth " +
+        "issued for any other audience is accepted. Billing's own resource URLs " +
+        'are added automatically.',
+    );
+  }
+  if (issuer) logger.log(`Pinning JWT issuer: ${issuer.join(', ')}`);
+  if (audience) logger.log(`Pinning JWT audience: ${audience.join(', ')}`);
 
   const base = {
     jwtFromRequest: extractJwt,
@@ -77,7 +124,8 @@ export function buildJwtOptions(configService: ConfigService): StrategyOptionsWi
   // provider, which meant a deployment that forgot to set AUTH_SERVICE_URL
   // silently validated its users' tokens against someone else's JWKS instead
   // of failing. A missing issuer is a configuration error, not a default.
-  if (!authServiceUrl) {
+  const authBase = authServiceUrl?.replace(/\/+$/, '');
+  if (!authBase) {
     throw new Error(
       'AUTH_SERVICE_URL is required: it is the identity provider whose JWKS ' +
         'validates access tokens (expects {AUTH_SERVICE_URL}/.well-known/jwks.json). ' +
@@ -85,11 +133,11 @@ export function buildJwtOptions(configService: ConfigService): StrategyOptionsWi
     );
   }
 
-  logger.log(`Using JWKS endpoint: ${authServiceUrl}/.well-known/jwks.json`);
+  logger.log(`Using JWKS endpoint: ${authBase}/.well-known/jwks.json`);
   return {
     ...base,
     secretOrKeyProvider: passportJwtSecret({
-      jwksUri: `${authServiceUrl}/.well-known/jwks.json`,
+      jwksUri: `${authBase}/.well-known/jwks.json`,
       cache: true,
       cacheMaxEntries: 5,
       cacheMaxAge: 600000,
@@ -116,6 +164,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       roles: payload.roles || [],
       email: payload.email,
       emailVerified: payload.email_verified === true,
+      ...(typeof payload.act?.sub === 'string'
+        ? { actor: payload.act.sub, actorClientId: payload.act.client_id }
+        : {}),
+      audience: payload.aud === undefined ? [] : [payload.aud].flat(),
+      scopes: typeof payload.scope === 'string' ? payload.scope.split(/\s+/).filter(Boolean) : [],
+      ...(Array.isArray(payload.authorization_details)
+        ? { authorizationDetails: payload.authorization_details }
+        : {}),
+      ...orgOf(payload),
     };
   }
 }

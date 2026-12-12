@@ -41,7 +41,7 @@ flowchart LR
 | Module | Responsibility |
 |---|---|
 | `payment-orchestrator/` | The core state machine. `applyStateTransition(intent, status)` drives every side effect: order status, subscription creation/renewal, entitlement grant/revoke, credit grants, invoices, funnel events, outbox emits. All money movement goes through it. |
-| `adapters/` | `PaymentRailAdapter` implementations: `one`, `stripe`, `lava`, `crypto` (ETH/SOL/TON/TRON), `apple-iap`, `google-play`. Registered in `main.ts`; credentials live in `payment_providers.config` (DB), not env. |
+| `adapters/` | `PaymentRailAdapter` implementations: `one`, `stripe`, `lava`, `crypto` (TRON, TON, Solana, Ethereum and six more EVM networks), `apple-iap`, `google-play`. Registered in `main.ts`; credentials live in `payment_providers.config` (DB), not env. |
 | `catalog/` | Products/prices per service; semantic search endpoint (`/v1/products/search`). |
 | `checkout/` | Two-phase checkout: `createSession` (order `created`, risk-scored) → `paySession` (payment intent via adapter; promo application happens **only** inside this transaction). |
 | `webhooks/` + `workers/webhook.processor.ts` | Provider webhooks land in `webhook_events` (unique per `(rail, webhook_id)`), processed via BullMQ with amount/currency validation before the state transition. |
@@ -113,9 +113,11 @@ stateDiagram-v2
 Side effects fire exactly once per transition:
 
 - `paid` → order paid, subscription created/renewed, entitlements granted, credits granted
-  (`Product.metadata.creditsPerPeriod` / `.credits`), invoice written, affiliate commission
+  (a subscription: `Product.metadata.creditsPerPeriod`, expiring with the period; a one-time
+  order: `Price.metadata.credits`, or the product's, which do not expire), `billing.credits.granted`
+  emitted, invoice written, affiliate commission
   recorded, `billing.payment.succeeded` emitted, funnel `payment_completed` tracked.
-- `refunded` → entitlements revoked, credits refunded, affiliate commissions voided,
+- `refunded` → entitlements revoked, credits revoked (`billing.credits.revoked`), affiliate commissions voided,
   `billing.payment.refunded` emitted.
 - `failed` / `expired` → funnel `payment_failed`, risk failure signal recorded;
   `billing.subscription.payment_failed` for renewals (dunning picks it up).
@@ -329,7 +331,7 @@ Other model groups on top of that spine:
 - Retention: `Notification`, `UserContact`, `NotificationPreference`, `OutreachMessage` (unique `triggerKey`), `RiskAssessment`.
 - Affiliates: `Affiliate`, `Referral`, `ReferralLevel`, `AffiliateCommission`, `AffiliatePayout`.
 
-Migrations are append-only (`prisma/migrations/NNNN_*`) — never edit a shipped migration.
+Migrations are append-only (`prisma/migrations/<timestamp>_<name>/`) — never edit a shipped migration.
 
 ## Background workers (BullMQ + cron)
 

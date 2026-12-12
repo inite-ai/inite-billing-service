@@ -1,4 +1,6 @@
-import { IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsUserId } from '../../common/validators/is-user-id';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 
 /**
  * Body for POST /v1/subscriptions/trial. `userId` is honoured only for service
@@ -11,6 +13,15 @@ export class StartTrialDto {
   priceCode!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUserId()
   userId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "As on a checkout: `company_id` names the calling service's own account the trial is for; it is kept on the subscription and sent with its credit events.",
+    example: { company_id: 'c_123' },
+  })
+  @IsOptional()
+  @IsObject()
+  metadata?: Record<string, unknown>;
 }

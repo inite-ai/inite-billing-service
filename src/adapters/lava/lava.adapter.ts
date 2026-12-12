@@ -300,8 +300,11 @@ export class LavaAdapter implements Connector {
       input.metadata?.lavaOfferId || priceMeta.lavaOfferId || productMeta.lavaOfferId || null;
     const interval = price?.interval && price.interval !== 'none' ? price.interval : null;
     const discounted = !!price && Number(input.amount) < Number(price.amount) - 0.005;
+    // An open product's amount is named per order: a fixed-price offer would
+    // charge its own price instead, so it goes through the dynamic offer only.
+    const open = price?.product?.type === 'open';
 
-    if (own && !discounted) return { offerId: String(own), interval };
+    if (own && !discounted && !open) return { offerId: String(own), interval };
 
     if (input.mode === 'SUBSCRIPTION') {
       throw new BadRequestException(
@@ -312,9 +315,11 @@ export class LavaAdapter implements Connector {
     }
     if (!config.defaultOfferId) {
       throw new BadRequestException(
-        own
-          ? 'This order is discounted below the lava.top offer price; configure a dynamic-price default offer to sell it'
-          : 'No lava.top offer for this price: set Price.metadata.lavaOfferId, or a dynamic-price default offer in the LAVA provider settings',
+        open
+          ? 'An open product is sold on lava.top through a dynamic-price default offer; none is configured'
+          : own
+            ? 'This order is discounted below the lava.top offer price; configure a dynamic-price default offer to sell it'
+            : 'No lava.top offer for this price: set Price.metadata.lavaOfferId, or a dynamic-price default offer in the LAVA provider settings',
       );
     }
     return { offerId: config.defaultOfferId, amount: Number(input.amount), interval };
@@ -638,7 +643,7 @@ export class LavaAdapter implements Connector {
           take: 200,
         })
       : [];
-    const intent = candidates.find((candidate) => {
+    const matches = candidates.filter((candidate) => {
       const s = (candidate.snapshot as Record<string, any>) || {};
       const sameBuyer = String(s.buyerEmail ?? '').toLowerCase() === String(email).toLowerCase();
       const sameOffer = !offerId || !s.lava_offer_id || s.lava_offer_id === offerId;
@@ -647,10 +652,16 @@ export class LavaAdapter implements Connector {
       const sameAmount = !Number.isFinite(amount) || Math.abs(charged - amount) < 0.01;
       return sameBuyer && sameOffer && sameAmount;
     });
+    // The event names no contract, so a buyer with two sales alike is a guess
+    // either way: taking one back by order of creation could revoke the wrong
+    // access. Two or more matches are recorded for a person to settle.
+    const intent = matches.length === 1 ? matches[0] : undefined;
 
     if (!intent?.providerIntentId) {
       this.logger.warn(
-        `lava.top ${rawPayload.event_type} ${eventId} matches no paid order (${email}, ${amount})`,
+        matches.length > 1
+          ? `lava.top ${rawPayload.event_type} ${eventId} matches ${matches.length} paid orders (${email}, ${amount}); left for review`
+          : `lava.top ${rawPayload.event_type} ${eventId} matches no paid order (${email}, ${amount})`,
       );
       return {
         webhookId: `lava_${eventId}_${rawPayload.event_type}`,

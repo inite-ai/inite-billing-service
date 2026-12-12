@@ -8,8 +8,23 @@ import { PrismaService } from '../../src/common/services/prisma.service';
 export async function cleanupTestData(prisma: PrismaService): Promise<void> {
   try {
     // Delete in correct order (child -> parent)
+    await prisma.commitmentLedgerEntry.deleteMany({});
+    await prisma.commitmentTransition.deleteMany({});
+    await prisma.commitment.deleteMany({});
+    await prisma.charityPayout.deleteMany({});
+    await prisma.charity.deleteMany({});
+    await prisma.creditUsage.deleteMany({});
+    await prisma.creditBalance.deleteMany({});
     await prisma.webhookEvent.deleteMany({});
+    await prisma.openSaleAudit.deleteMany({});
     await prisma.x402Payment.deleteMany({});
+    await prisma.walletAgentPayment.deleteMany({});
+    await prisma.walletMerchant.deleteMany({});
+    await prisma.walletAgent.deleteMany({});
+    await prisma.walletWithdrawal.deleteMany({});
+    await prisma.walletTopup.deleteMany({});
+    await prisma.wallet.deleteMany({});
+    await prisma.x402RelayerKey.deleteMany({});
     await prisma.cryptoTransfer.deleteMany({});
     await prisma.cryptoInvoice.deleteMany({});
     await prisma.fxRate.deleteMany({});

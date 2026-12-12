@@ -16,9 +16,13 @@ import { WebhooksModule } from '../src/webhooks/webhooks.module';
 import { OutboxModule } from '../src/outbox/outbox.module';
 import { WorkersModule } from '../src/workers/workers.module';
 import { CryptoAdminModule } from '../src/crypto/crypto-admin.module';
+import { WalletModule } from '../src/wallet/wallet.module';
 import { AffiliatesModule } from '../src/affiliates/affiliates.module';
 import { McpModule } from '../src/mcp/mcp.module';
+import { ServiceApiModule } from '../src/service-api/service-api.module';
 import { AdminModule } from '../src/admin/admin.module';
+import { SubscriptionLifecycleModule } from '../src/subscription-lifecycle/subscription-lifecycle.module';
+import { CommitmentsModule } from '../src/commitments/commitments.module';
 import { MockOneAdapter } from './mocks/one-adapter.mock';
 import { PaymentOrchestratorService } from '../src/payment-orchestrator/payment-orchestrator.service';
 
@@ -58,9 +62,13 @@ import { OneAdapter } from '../src/adapters/one/one.adapter';
     OutboxModule,
     WorkersModule,
     CryptoAdminModule,
+    WalletModule,
     AffiliatesModule,
     AdminModule,
     McpModule,
+    ServiceApiModule,
+    SubscriptionLifecycleModule,
+    CommitmentsModule,
   ],
   providers: [
     MockOneAdapter,
