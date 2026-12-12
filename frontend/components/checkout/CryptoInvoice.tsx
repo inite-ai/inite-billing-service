@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import QRCode from 'qrcode'
 import { AlertTriangle, Check, Copy, ExternalLink, Loader2, RefreshCw, Wallet } from 'lucide-react'
 import { CryptoAssetIcon } from './CryptoAssetIcon'
+import { PayFromWallet } from './PayFromWallet'
 
 export interface CryptoPayment {
   type: 'crypto'
@@ -123,8 +124,14 @@ export function CryptoInvoice({
   onRenew,
   onChangeNetwork,
   renewing,
+  signed,
+  onWalletSent,
 }: {
   payment: CryptoPayment
+  /** Where this order can be paid by a wallet's signature (x402), when it was opened by a checkout link. */
+  signed?: { url: string; linkHeaders: Record<string, string> }
+  /** The wallet sent or signed the payment: look at the order again. */
+  onWalletSent?: () => void
   onRenew: () => void
   onChangeNetwork: () => void
   renewing: boolean
@@ -279,6 +286,16 @@ export function CryptoInvoice({
           })}
         </p>
       </div>
+
+      {/* A browser wallet can pay only what it can be asked for exactly: USDC on Base. */}
+      {!timedOut && payment.chain === 'BASE' && payment.token === 'USDC' && (
+        <PayFromWallet
+          to={payment.address}
+          amount={payment.amount}
+          signed={signed ? { ...signed, amountRaw: payment.amountRaw } : undefined}
+          onSent={onWalletSent}
+        />
+      )}
 
       {timedOut ? (
         <div className="space-y-3 rounded-xl border border-[color:var(--line)] bg-white/[0.03] p-4">

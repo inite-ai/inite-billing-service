@@ -21,6 +21,7 @@ Your INITE wallet is in your account at [auth.inite.ai](https://auth.inite.ai/ac
 1. **Create it with a passkey.** The passkey (Face ID, Touch ID, Windows Hello or a security key) is the only key to the wallet. INITE shows the wallet and passes on what you sign, and it **cannot move your money**.
 2. **Top it up.**
    - Send **USDC on the Base network** to the wallet's address from any wallet or exchange. Other tokens or networks will be lost.
+   - With a wallet extension in your browser (MetaMask, Rabby, Coinbase Wallet), open the wallet's funding page, enter an amount and confirm in the extension: it is asked for USDC on Base, so the token and the network cannot be wrong.
    - In Brazil, pay by **PIX**: the reais are converted and arrive in your wallet as USDC, usually within minutes.
 3. **Withdraw** to any Base address. You confirm with the passkey, and INITE pays the network fee.
 
@@ -77,7 +78,7 @@ GET … with PAYMENT-SIGNATURE: <signed USDC authorization>
 → 200 PAYMENT-RESPONSE: { success: true, transaction }
 ```
 
-The agent signs a USDC transfer for the invoice. Billing puts it on chain and pays the fee, and the order completes like any crypto payment. Setup and limits are in [docs/x402.md](https://github.com/inite-ai/inite-billing-service/blob/main/docs/x402.md).
+The agent signs a USDC transfer for the invoice. Billing puts it on chain and pays the fee, and the order completes like any crypto payment. The checkout page uses the same URL for a person with a wallet extension in the browser: see [Accept stablecoins](/docs/crypto#how-a-payment-is-recognised). Setup and limits are in [docs/x402.md](https://github.com/inite-ai/inite-billing-service/blob/main/docs/x402.md).
 
 ## For agent developers: pay from the person's wallet
 
@@ -154,7 +155,7 @@ The same wallet speaks MCP at **`https://billing.inite.ai/mcp/wallet`**, with a 
 
 ### Topping up: a link for a person
 
-Every wallet has a public page, **`https://billing.inite.ai/fund/<address>`**. The agent gives it to a person, who sees a QR code and the address for USDC on Base, or pays by **PIX** in Brazil (reais arrive as USDC). The page can only add money.
+Every wallet has a public page, **`https://billing.inite.ai/fund/<address>`**. The agent gives it to a person, who sees a QR code and the address for USDC on Base, sends from a wallet extension in the browser, pays by card where that is on, or pays by **PIX** in Brazil (reais arrive as USDC). The page can only add money.
 
 ### Topping up by card
 
