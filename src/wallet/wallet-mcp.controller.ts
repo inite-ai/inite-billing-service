@@ -200,6 +200,11 @@ export class WalletMcpController {
             .string()
             .max(4096)
             .describe('Turnkey X-Stamp value (ApiKeyStamper) over the exact request'),
+          permitStamp: z
+            .string()
+            .max(4096)
+            .optional()
+            .describe('The X-Stamp over `permitRequest`, when `pay` returned one'),
         },
         annotations: {
           readOnlyHint: false,
@@ -208,7 +213,8 @@ export class WalletMcpController {
           openWorldHint: true,
         },
       },
-      (args) => run(() => this.agentWallets.confirm(did, args.paymentId, args.stamp)),
+      (args) =>
+        run(() => this.agentWallets.confirm(did, args.paymentId, args.stamp, args.permitStamp)),
     );
     register(
       'withdraw',
@@ -295,13 +301,27 @@ export class WalletMcpController {
       {
         title: 'Fetch a URL, paying with x402 if asked',
         description:
-          'Request a URL. If the site answers 402 with x402 terms (USDC on Base), pay at most maxAmount from the wallet, within this agent’s limits, and return the site’s answer. Without a 402 nothing is paid.',
+          'Request a URL. If the site answers 402 with x402 terms (USDC on Base), pay at most maxAmount from the wallet, within this agent’s limits, and return the site’s answer. Without a 402 nothing is paid. Pass idempotencyKey so that a repeat of the same request does not pay again.',
         inputSchema: {
           url: z.string().url().describe('https URL of the paid resource'),
           method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(),
           headers: z.record(z.string(), z.string()).optional().describe('Extra request headers'),
           body: z.string().max(100_000).optional().describe('Request body, e.g. JSON text'),
           maxAmount: z.string().describe('The most you agree to pay, in USDC, e.g. "1.50"'),
+          idempotencyKey: z
+            .string()
+            .max(128)
+            .optional()
+            .describe(
+              'A key of your own for this purchase, 16 to 128 characters, e.g. a UUID. Send the same key when you repeat the same request after a timeout or an error: it is not paid twice.',
+            ),
+          payeeDid: z
+            .string()
+            .max(500)
+            .optional()
+            .describe(
+              'When you are paying another agent: its DID (did:web:…). Nothing is paid unless the address the site asks for is one that DID published.',
+            ),
         },
         annotations: {
           readOnlyHint: false,
@@ -311,6 +331,47 @@ export class WalletMcpController {
         },
       },
       (args) => run(() => this.payments.pay(context, args as any)),
+    );
+    register(
+      'sign_tool_payment',
+      {
+        title: 'Sign the payment for an MCP tool call',
+        description:
+          'For a paid tool on another MCP server. Call the tool first; if it is refused with x402 payment terms (a result with isError whose structuredContent has x402Version and accepts, or an error -32402 whose data.accepts has an x402 entry), pass those terms here. The wallet checks them against this agent’s limits and signs. You get `meta`: merge it into the tool call’s params._meta and send the call again yourself. Nothing is paid until that server settles it.',
+        inputSchema: {
+          server: z.string().url().describe('The MCP server’s https URL'),
+          tool: z.string().max(200).describe('The tool’s name'),
+          arguments: z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe('The arguments you will call the tool with, exactly'),
+          paymentRequired: z
+            .record(z.string(), z.unknown())
+            .describe('The payment terms the server answered with'),
+          maxAmount: z.string().describe('The most you agree to pay, in USDC, e.g. "0.05"'),
+          idempotencyKey: z
+            .string()
+            .min(16)
+            .max(128)
+            .describe(
+              'A new key for this call: 16 to 128 letters, digits, hyphens or underscores, e.g. a UUID. The same key with the same call signs the same payment again.',
+            ),
+          payeeDid: z
+            .string()
+            .max(500)
+            .optional()
+            .describe(
+              'When the tool is another agent’s: its DID. Nothing is signed unless the address in the terms is one that DID published.',
+            ),
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
+      },
+      (args) => run(() => this.payments.signToolPayment(context, args as any)),
     );
     register(
       'payments',

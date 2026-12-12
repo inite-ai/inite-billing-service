@@ -2,8 +2,14 @@ name: PR title (Conventional Commits)
 
 # Squash-merge uses the PR title as the commit subject, which release-please
 # parses for version bumps — so the title must be a valid Conventional Commit.
+#
+# `pull_request`, not `pull_request_target`: since 2026-12-02 GitHub blocks
+# pull_request_target on public repositories by default (startup_failure,
+# https://gh.io/securely-using-pull_request_target), and this required check
+# never started, so nothing could merge. Reading the title needs no write
+# token, so the plain event works for fork PRs too.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
@@ -13,6 +19,6 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
+      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

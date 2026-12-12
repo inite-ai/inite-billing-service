@@ -1,3 +1,4 @@
+import { definedCredits, orderCompanyId } from '../credits/credit-company';
 import {
   Injectable,
   ForbiddenException,
@@ -238,11 +239,18 @@ export class SubscriptionsService {
     return this.getUserSubscriptions(userId, service.id);
   }
 
+  /**
+   * `metadata.company_id`, as a checkout takes it, names the selling service's
+   * own account the trial is for: it is kept on the subscription and sent with
+   * the trial's credit grant, so the service can credit that account.
+   */
   async startTrial(
     userId: string,
     priceCode: string,
     callerServiceId?: string,
+    metadata?: Record<string, unknown>,
   ): Promise<SubscriptionResponseDto> {
+    const companyId = orderCompanyId(metadata);
     const price = await this.prisma.price.findUnique({
       where: { code: priceCode },
       include: { product: true },
@@ -261,40 +269,45 @@ export class SubscriptionsService {
       throw new BadRequestException('Price does not belong to this service');
     }
 
-    // Check for existing trial or active subscription on the same product
-    const existingSubscription = await this.prisma.subscription.findFirst({
-      where: {
-        userId,
-        price: { productId: price.productId },
-        status: { in: ['trialing', 'active', 'past_due'] },
-      },
-    });
-
-    if (existingSubscription) {
-      throw new ConflictException(
-        'User already has an active subscription or trial for this product',
-      );
-    }
-
-    // Check if user already had a trial for this product (prevent trial abuse)
-    const pastTrial = await this.prisma.subscription.findFirst({
-      where: {
-        userId,
-        price: { productId: price.productId },
-        status: { in: ['canceled', 'ended'] },
-      },
-    });
-
-    if (pastTrial) {
-      throw new ConflictException('User has already used a trial for this product');
-    }
-
     const now = new Date();
     const trialEnd = new Date(now.getTime() + price.trialDays * 24 * 60 * 60 * 1000);
     const graceDays = price.graceDays || 0;
     const entitlementExpiry = new Date(trialEnd.getTime() + graceDays * 24 * 60 * 60 * 1000);
 
     return this.prisma.$transaction(async (tx) => {
+      // One trial of a product per person. The checks sit behind a lock held
+      // to the end of the transaction: outside it, requests sent together all
+      // found no trial and each was granted one, with its credits.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`trial:${userId}:${price.productId}`}))`;
+
+      // Check for existing trial or active subscription on the same product
+      const existingSubscription = await tx.subscription.findFirst({
+        where: {
+          userId,
+          price: { productId: price.productId },
+          status: { in: ['trialing', 'active', 'past_due'] },
+        },
+      });
+
+      if (existingSubscription) {
+        throw new ConflictException(
+          'User already has an active subscription or trial for this product',
+        );
+      }
+
+      // Check if user already had a trial for this product (prevent trial abuse)
+      const pastTrial = await tx.subscription.findFirst({
+        where: {
+          userId,
+          price: { productId: price.productId },
+          status: { in: ['canceled', 'ended'] },
+        },
+      });
+
+      if (pastTrial) {
+        throw new ConflictException('User has already used a trial for this product');
+      }
+
       // Create subscription with trialing status
       const subscription = await tx.subscription.create({
         data: {
@@ -304,6 +317,7 @@ export class SubscriptionsService {
           currentPeriodStart: now,
           currentPeriodEnd: trialEnd,
           cancelAtPeriodEnd: false,
+          companyId,
         },
       });
 
@@ -345,7 +359,7 @@ export class SubscriptionsService {
 
       // Grant credits if product defines them
       const metadata = (product.metadata as Record<string, any>) || {};
-      const creditsPerPeriod = metadata.creditsPerPeriod || metadata.credits;
+      const creditsPerPeriod = definedCredits(metadata.creditsPerPeriod || metadata.credits);
       if (creditsPerPeriod) {
         await this.creditsService.grant(
           {
@@ -354,6 +368,13 @@ export class SubscriptionsService {
             amount: creditsPerPeriod,
             description: `Trial credits for ${product.code}`,
             resetsAt: trialEnd,
+            bucket: 'period',
+            source: {
+              source: 'trial',
+              periodStart: subscription.currentPeriodStart,
+              periodEnd: trialEnd,
+              companyId,
+            },
           },
           tx,
         );
