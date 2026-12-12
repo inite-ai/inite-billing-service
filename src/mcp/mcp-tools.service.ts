@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import { CreditsService } from '../credits/credits.service';
 import { EntitlementsService } from '../entitlements/entitlements.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { CheckoutService } from '../checkout/checkout.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { MAX_PREPARED_CHARGES, PreparedCharges } from './prepared-charges';
 
 /**
  * Who is calling a tool.
@@ -73,6 +74,7 @@ export class McpToolsService {
     private readonly catalog: CatalogService,
     private readonly checkout: CheckoutService,
     private readonly subscriptions: SubscriptionsService,
+    @Optional() private readonly prepared?: PreparedCharges,
   ) {}
 
   /** The tools this caller is offered: everything for a service key, all but the service-only ones for a person. */
@@ -81,6 +83,69 @@ export class McpToolsService {
   }
 
   list(): McpToolDefinition[] {
+    return [...this.core(), ...(this.prepared?.enabled() ? this.preparedCharges() : [])];
+  }
+
+  /**
+   * Charging several times as one decision: try the list, then commit it by
+   * its hash (see prepared-charges.ts). Service keys only, like the single
+   * charge, and only with MCP_PREPARED_CHARGES_ENABLED on.
+   */
+  private preparedCharges(): McpToolDefinition[] {
+    const charges = z
+      .array(
+        z.object({
+          user_id: z.string().describe('Customer id.'),
+          amount: z.number().int().positive().optional().describe('Flat number of credits.'),
+          feature_code: z
+            .string()
+            .optional()
+            .describe('Metered feature to charge against, instead of a flat amount.'),
+          units: z.number().positive().optional().describe('Units of the metered feature.'),
+          description: z.string().optional().describe('What the customer is being charged for.'),
+        }),
+      )
+      .min(1)
+      .max(MAX_PREPARED_CHARGES);
+    const serviceOf = (caller: McpCaller) => {
+      if (!caller.isService) throw new Error('Charging is for service keys');
+      return caller.serviceId;
+    };
+    return [
+      {
+        name: 'prepare_charges',
+        title: 'Try a list of charges',
+        description:
+          'Runs a list of credit charges without making them and returns what each would do: whether it passes, what it costs, the balance it would leave. Charges for the same customer see the ones before them. When every charge passes, the answer has a hash; commit_charges with that hash makes them, all or none. Nothing is charged by this call.',
+        readOnly: true,
+        serviceOnly: true,
+        inputSchema: {
+          charges: charges.describe(
+            `Up to ${MAX_PREPARED_CHARGES} charges, in the order they are to be made.`,
+          ),
+        },
+        handler: async (args, caller) => this.prepared!.prepare(args.charges, serviceOf(caller)),
+      },
+      {
+        name: 'commit_charges',
+        title: 'Make the charges that were tried',
+        description:
+          'Makes the charges prepare_charges tried, in one transaction: every charge, or none. Send the same charges and the hash it returned. Refused as stale, with nothing charged, if a balance changed since or the charges differ. Repeating a committed list charges nothing and answers the same.',
+        readOnly: false,
+        serviceOnly: true,
+        inputSchema: {
+          charges: charges.describe(
+            'The same charges, in the same order, as were sent to prepare_charges.',
+          ),
+          hash: z.string().describe('The hash prepare_charges returned.'),
+        },
+        handler: async (args, caller) =>
+          this.prepared!.commit(args.charges, args.hash, serviceOf(caller)),
+      },
+    ];
+  }
+
+  private core(): McpToolDefinition[] {
     return [
       {
         name: 'check_entitlement',

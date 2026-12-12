@@ -34,7 +34,7 @@ import { formatUnits } from '../adapters/crypto/amount.util';
 import { CryptoWatcherScheduler } from '../workers/crypto-watcher.scheduler';
 import { RelayerKeys } from '../adapters/crypto/x402/relayer-key';
 import { relayerSigner } from '../adapters/crypto/x402/signer';
-import { turnkeyPolicy, walletsPolicy } from '../adapters/crypto/x402/policy';
+import { turnkeyPolicy, turnkeyUptoPolicy, walletsPolicy } from '../adapters/crypto/x402/policy';
 import { baseClient } from '../adapters/crypto/x402/relayer';
 
 const SECRET_KEYS = [
@@ -65,6 +65,8 @@ export interface CryptoSettingsUpdate {
     organizationId?: string | null;
     relayerAddress?: string | null;
     turnkeyUserId?: string | null;
+    /** Where x402 payments for MCP tool calls land; not one of `wallets`. */
+    callsAddress?: string | null;
   };
 }
 
@@ -174,7 +176,7 @@ export class CryptoAdminService {
   private async x402Overview(settings: CryptoSettings) {
     const key = await this.keys.current();
     const wallet = settings.wallets.BASE ?? null;
-    const { organizationId, relayerAddress, turnkeyUserId } = settings.x402;
+    const { organizationId, relayerAddress, turnkeyUserId, callsAddress } = settings.x402;
     const missing = [
       ...(!settings.isActive ? ['railOff'] : []),
       ...(!wallet ? ['wallet'] : []),
@@ -193,6 +195,7 @@ export class CryptoAdminService {
       organizationId: organizationId ?? null,
       relayerAddress: relayerAddress ?? null,
       turnkeyUserId: turnkeyUserId ?? null,
+      callsAddress: callsAddress ?? null,
       apiPublicKey: key?.publicKey ?? null,
       wallet,
       ready: missing.length === 0 && !!relayerSigner(settings.x402, key),
@@ -200,6 +203,10 @@ export class CryptoAdminService {
       relayerBalanceWei,
       policy: relayerAddress
         ? JSON.stringify(turnkeyPolicy({ turnkeyUserId, relayerAddress }), null, 2)
+        : null,
+      // Only for x402's `upto` scheme (MCP_X402_UPTO_ENABLED): one more policy.
+      uptoPolicy: relayerAddress
+        ? JSON.stringify(turnkeyUptoPolicy({ turnkeyUserId, relayerAddress }), null, 2)
         : null,
       // The same API user opens people's INITE wallets: one Turnkey user, two policies.
       walletsPolicy: JSON.stringify(walletsPolicy({ turnkeyUserId }), null, 2),
@@ -389,7 +396,12 @@ export class CryptoAdminService {
 
     if (update.x402 !== undefined) {
       const x402 = { ...((config.x402 as Record<string, string>) || {}) };
-      for (const field of ['organizationId', 'relayerAddress', 'turnkeyUserId'] as const) {
+      for (const field of [
+        'organizationId',
+        'relayerAddress',
+        'turnkeyUserId',
+        'callsAddress',
+      ] as const) {
         if (!Object.prototype.hasOwnProperty.call(update.x402 ?? {}, field)) continue;
         const value = update.x402?.[field];
         if (value === null || value === undefined || String(value).trim() === '') {
@@ -397,10 +409,11 @@ export class CryptoAdminService {
           continue;
         }
         const trimmed = String(value).trim();
-        if (field === 'relayerAddress' && !isValidAddress('ETH', trimmed)) {
+        const isAddress = field === 'relayerAddress' || field === 'callsAddress';
+        if (isAddress && !isValidAddress('ETH', trimmed)) {
           throw new BadRequestException(`${trimmed} is not a valid 0x address`);
         }
-        if (field !== 'relayerAddress' && !/^[A-Za-z0-9-]{1,100}$/.test(trimmed)) {
+        if (!isAddress && !/^[A-Za-z0-9-]{1,100}$/.test(trimmed)) {
           throw new BadRequestException(
             `The Turnkey ${field === 'organizationId' ? 'organization' : 'user'} id looks wrong`,
           );
@@ -411,6 +424,16 @@ export class CryptoAdminService {
     }
 
     const next = parseCryptoSettings({ isActive: true, config })!;
+    if (
+      (config.x402 as Record<string, string> | undefined)?.callsAddress &&
+      !next.x402.callsAddress
+    ) {
+      // The rail matches a transfer into a receiving wallet to an open invoice
+      // by its amount: a tool call paid there could settle somebody's order.
+      throw new BadRequestException(
+        'The address for MCP tool calls must not be a wallet invoices are paid to',
+      );
+    }
     const willBeActive = update.isActive ?? provider?.isActive ?? false;
     if (willBeActive && !CHAIN_IDS.some((chain) => payable(next, chain))) {
       throw new BadRequestException(

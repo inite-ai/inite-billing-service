@@ -22,6 +22,7 @@ import { McpModule } from '../src/mcp/mcp.module';
 import { ServiceApiModule } from '../src/service-api/service-api.module';
 import { AdminModule } from '../src/admin/admin.module';
 import { SubscriptionLifecycleModule } from '../src/subscription-lifecycle/subscription-lifecycle.module';
+import { CommitmentsModule } from '../src/commitments/commitments.module';
 import { MockOneAdapter } from './mocks/one-adapter.mock';
 import { PaymentOrchestratorService } from '../src/payment-orchestrator/payment-orchestrator.service';
 
@@ -67,6 +68,7 @@ import { OneAdapter } from '../src/adapters/one/one.adapter';
     McpModule,
     ServiceApiModule,
     SubscriptionLifecycleModule,
+    CommitmentsModule,
   ],
   providers: [
     MockOneAdapter,
