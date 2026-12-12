@@ -1,0 +1,22 @@
+{
+  "status": "PROPOSAL, placeholder rates for the owner to confirm. Not applied by any migration or seed: scripts/catalog/apply-metered-features.sh applies it by hand after billing is deployed.",
+  "service": "education",
+  "serviceNote": "inite.education's existing Service (the one that sells `education-open` and holds BILLING_SERVICE_API_KEY / authClientId inite-education-billing). The features are registered under it so that holds the service takes are priced by them and its customers' credits (org:<School.id>) are its own.",
+  "rateNote": "Credits charged = ceil(units × rate), rate = tierRates[modelTier] or creditsPerUnit. Units are LLM tokens (input + output) of the call. The scale is the one the metering tests use (0.001 credits per token = 1 credit per 1k tokens; opus 5×, haiku ¼): a 4k-token tutor answer on sonnet is 4 credits, a 60k-token course generation on sonnet 60. Course generation is a separate code so it can carry its own quota and show apart in usage.",
+  "features": [
+    {
+      "code": "edu.tutor.chat",
+      "name": "AI tutor chat",
+      "unit": "tokens",
+      "creditsPerUnit": "0.001",
+      "tierRates": { "haiku": 0.00025, "sonnet": 0.001, "opus": 0.005 }
+    },
+    {
+      "code": "edu.course.generate",
+      "name": "AI course generation",
+      "unit": "tokens",
+      "creditsPerUnit": "0.001",
+      "tierRates": { "haiku": 0.00025, "sonnet": 0.001, "opus": 0.005 }
+    }
+  ]
+}

@@ -38,6 +38,7 @@ import { RecommendationsModule } from './recommendations/recommendations.module'
 import { RiskModule } from './risk/risk.module';
 import { InsightsModule } from './insights/insights.module';
 import { SubscriptionLifecycleModule } from './subscription-lifecycle/subscription-lifecycle.module';
+import { CommitmentsModule } from './commitments/commitments.module';
 import { ServiceApiModule } from './service-api/service-api.module';
 
 @Module({
@@ -85,6 +86,7 @@ import { ServiceApiModule } from './service-api/service-api.module';
     InsightsModule,
     ServiceApiModule,
     SubscriptionLifecycleModule,
+    CommitmentsModule,
   ],
   providers: [
     {

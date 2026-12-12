@@ -41,6 +41,8 @@ describe('INITE wallet agents E2E', () => {
   const AGENT = `did:web:auth-api.inite.ai:agents:${AGENT_ID}`;
   const RESOURCE = 'http://localhost:3001/mcp/wallet';
   const SHOP = getAddress('0x5555555555555555555555555555555555555555');
+  const OTHER = getAddress('0x6666666666666666666666666666666666666666');
+  const KEY = 'order-2026-12-03-article-1';
   const owner = privateKeyToAccount(generatePrivateKey());
   const passkeyStamp = JSON.stringify({
     credentialId: 'cred-wallet-1',
@@ -130,6 +132,15 @@ describe('INITE wallet agents E2E', () => {
           return done({ createUsersResult: { userIds: ['agent-user-1'] } });
         if (url.pathname.endsWith('/create_policy'))
           return done({ createPolicyResult: { policyId: 'policy-1' } });
+        if (url.pathname.endsWith('/create_policies')) {
+          return done({
+            createPoliciesResult: {
+              policyIds: body.parameters.policies.map((_: unknown, i: number) => `policy-${i + 2}`),
+            },
+          });
+        }
+        if (url.pathname.endsWith('/delete_policies'))
+          return done({ deletePoliciesResult: { policyIds: body.parameters.policyIds } });
         if (url.pathname.endsWith('/sign_raw_payload')) {
           // The agent's key stamps (X-Stamp), within the person's sub-organization.
           if (!headers['x-stamp'] || body.organizationId !== 'sub-1')
@@ -153,7 +164,7 @@ describe('INITE wallet agents E2E', () => {
           const terms = paymentRequired(
             {
               amountRaw: url.pathname === '/dear' ? '2500000' : '1500000',
-              receiverAddress: SHOP,
+              receiverAddress: url.pathname === '/elsewhere' ? OTHER : SHOP,
               expiresAt: new Date(Date.now() + 600_000),
             },
             { url: url.toString(), description: 'An article' },
@@ -298,7 +309,7 @@ describe('INITE wallet agents E2E', () => {
       .expect(400);
     const step1 = (
       await asPerson(request(app.getHttpServer()).post(`/v1/wallet/agents/${agent.id}/approve`))
-        .send({ perPayment: '2', daily: '3', monthly: '50' })
+        .send({ perPayment: '2', daily: '3', monthly: '50', payees: [SHOP] })
         .expect(201)
     ).body;
     expect(step1).toMatchObject({ step: 'user', credentialId: 'cred-wallet-1' });
@@ -319,6 +330,8 @@ describe('INITE wallet agents E2E', () => {
     expect(policy.consensus).toBe("approvers.any(user, user.id == 'agent-user-1')");
     expect(policy.condition).toContain("eth.eip_712.primary_type == 'TransferWithAuthorization'");
     expect(policy.condition).toContain("eth.eip_712.message['value'] <= 2000000");
+    // The key itself is bound to the payee the person listed, not only billing's check.
+    expect(policy.condition).toContain(`(eth.eip_712.message['to'] == '${SHOP.toLowerCase()}')`);
 
     const done = (
       await asPerson(
@@ -343,7 +356,11 @@ describe('INITE wallet agents E2E', () => {
     const free = await call('wallet_balance');
     expect(free.data).toMatchObject({ status: 'active', left: { today: '3', month: '50' } });
 
-    const res = await call('pay', { url: 'https://shop.example/article', maxAmount: '2' });
+    const res = await call('pay', {
+      url: 'https://shop.example/article',
+      maxAmount: '2',
+      idempotencyKey: KEY,
+    });
     expect(res.isError).toBe(false);
     expect(res.data.paid).toMatchObject({ amount: '1.5', currency: 'USDC', payTo: SHOP });
     expect(res.data.response).toMatchObject({ status: 200 });
@@ -355,6 +372,46 @@ describe('INITE wallet agents E2E', () => {
 
     const history = await call('payments');
     expect(history.data[0]).toMatchObject({ amount: '1.5', status: 'paid' });
+    expect((await call('wallet_balance')).data.left).toEqual({ today: '1.5', month: '48.5' });
+  });
+
+  it('does not pay twice for the same request under the same key', async () => {
+    const again = await call('pay', {
+      url: 'https://shop.example/article',
+      maxAmount: '2',
+      idempotencyKey: KEY,
+    });
+    expect(again.isError).toBe(false);
+    expect(again.data.paid).toMatchObject({ amount: '1.5', payTo: SHOP, replayed: true });
+
+    // One row, counted once.
+    expect((await call('payments')).data).toHaveLength(1);
+    expect((await call('wallet_balance')).data.left).toEqual({ today: '1.5', month: '48.5' });
+
+    // Both signatures are of one nonce, which USDC settles once.
+    const nonces = state.turnkey
+      .filter((t) => t.path.endsWith('/sign_raw_payload'))
+      .map((t) => JSON.parse(t.body.parameters.payload).message.nonce);
+    expect(nonces).toHaveLength(2);
+    expect(nonces[0]).toBe(nonces[1]);
+  });
+
+  it('refuses a key that is too short, and a site that names another payee', async () => {
+    expect(
+      (
+        await call('pay', {
+          url: 'https://shop.example/article',
+          maxAmount: '2',
+          idempotencyKey: 'short',
+        })
+      ).data.reason,
+    ).toBe('invalid_idempotency_key');
+    const before = state.turnkey.length;
+    expect(
+      (await call('pay', { url: 'https://shop.example/elsewhere', maxAmount: '2' })).data.reason,
+    ).toBe('payee_not_allowed');
+    // Refused before anything was signed or counted.
+    expect(state.turnkey.length).toBe(before);
     expect((await call('wallet_balance')).data.left).toEqual({ today: '1.5', month: '48.5' });
   });
 
@@ -378,6 +435,76 @@ describe('INITE wallet agents E2E', () => {
     expect((await call('pay', { url: 'http://shop.example/x', maxAmount: '2' })).data.reason).toBe(
       'invalid_url',
     );
+  });
+
+  it('takes the earlier policy away before an agent is approved again', async () => {
+    // Policies only allow, and Turnkey allows what any one allows: a second
+    // approval with a lower limit that left the first policy in place would
+    // lower nothing at Turnkey.
+    const [agent] = (
+      await asPerson(request(app.getHttpServer()).get('/v1/wallet/agents')).expect(200)
+    ).body;
+    const before = state.turnkey.length;
+    const confirm = async () =>
+      (
+        await asPerson(
+          request(app.getHttpServer()).post(`/v1/wallet/agents/${agent.id}/approve/confirm`),
+        )
+          .send({ stamp: passkeyStamp })
+          .expect(201)
+      ).body;
+
+    process.env.WALLET_UPTO_ENABLED = 'true';
+    try {
+      const retire = (
+        await asPerson(request(app.getHttpServer()).post(`/v1/wallet/agents/${agent.id}/approve`))
+          .send({ perPayment: '1', daily: '3', monthly: '50', payees: [SHOP] })
+          .expect(201)
+      ).body;
+      expect(retire.step).toBe('retire');
+      expect(JSON.parse(retire.request)).toMatchObject({
+        type: 'ACTIVITY_TYPE_DELETE_POLICIES',
+        parameters: { policyIds: ['policy-1'] },
+      });
+
+      const make = await confirm();
+      expect(make.step).toBe('policy');
+      const made = JSON.parse(make.request);
+      // With `upto` on: one policy for each kind of signature, all under the new cap.
+      expect(made.type).toBe('ACTIVITY_TYPE_CREATE_POLICIES');
+      expect(made.parameters.policies).toHaveLength(3);
+      for (const policy of made.parameters.policies) {
+        expect(policy.condition).toContain('<= 1000000');
+        expect(policy.condition).not.toContain('<= 2000000');
+      }
+
+      const done = await confirm();
+      expect(done.step).toBe('done');
+      expect(done.agent).toMatchObject({
+        status: 'active',
+        limits: { perPayment: '1', daily: '3', monthly: '50', upto: true },
+      });
+      // Billing's own bookkeeping is not shown.
+      expect(done.agent.limits.policyIds).toBeUndefined();
+      expect(state.turnkey.slice(before).map((t) => t.path)).toEqual([
+        '/public/v1/submit/delete_policies',
+        '/public/v1/submit/create_policies',
+      ]);
+
+      // The next approval removes all three.
+      const again = (
+        await asPerson(request(app.getHttpServer()).post(`/v1/wallet/agents/${agent.id}/approve`))
+          .send({ perPayment: '1', daily: '3', monthly: '50', payees: [SHOP] })
+          .expect(201)
+      ).body;
+      expect(JSON.parse(again.request).parameters.policyIds).toEqual([
+        'policy-2',
+        'policy-3',
+        'policy-4',
+      ]);
+    } finally {
+      delete process.env.WALLET_UPTO_ENABLED;
+    }
   });
 
   it('stops at once when the person disconnects the agent', async () => {
@@ -407,9 +534,32 @@ describe('INITE wallet agents E2E', () => {
       '::1',
       'fd00::1',
       '::ffff:10.0.0.1',
+      // As a URL parser writes ::ffff:127.0.0.1, and the other ways an IPv6
+      // address carries an IPv4 one.
+      '::ffff:7f00:1',
+      '::ffff:a9fe:a9fe',
+      '::7f00:1',
+      '::',
+      '64:ff9b::7f00:1',
+      '64:ff9b::10.0.0.1',
+      '2002:7f00:1::1',
+      '2002:c0a8:101::',
+      'fe80::1',
+      'fec0::1',
+      'ff02::1',
+      'not-an-address',
+      '64:ff9b::a9fe:a9fe',
     ]) {
       expect(isPublicAddress(ip)).toBe(false);
     }
-    for (const ip of ['93.184.216.34', '2606:4700::1111']) expect(isPublicAddress(ip)).toBe(true);
+    for (const ip of [
+      '93.184.216.34',
+      '2606:4700::1111',
+      '::ffff:5db8:d822',
+      '64:ff9b::5db8:d822',
+      '2002:5db8:d822::1',
+    ]) {
+      expect(isPublicAddress(ip)).toBe(true);
+    }
   });
 });

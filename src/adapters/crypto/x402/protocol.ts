@@ -201,10 +201,18 @@ export function decodePayment(
   } catch {
     throw new X402Error('invalid_payload', 'The payment header is not base64-encoded JSON');
   }
+  return parsePayment(json);
+}
+
+/**
+ * The same payment as an object, where the transport carries JSON and not a
+ * header: an MCP tool call has it in `params._meta["x402/payment"]`.
+ */
+export function parsePayment(json: unknown): DecodedPayment {
   const v2 = payloadV2.safeParse(json);
   const v1 = v2.success ? null : payloadV1.safeParse(json);
   if (!v2.success && !v1?.success) {
-    throw new X402Error('invalid_payload', 'The payment header is not an x402 "exact" EVM payment');
+    throw new X402Error('invalid_payload', 'The payment is not an x402 "exact" EVM payment');
   }
   const body = v2.success
     ? {

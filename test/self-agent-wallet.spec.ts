@@ -272,6 +272,39 @@ describe('Agent with its own identity and wallet E2E', () => {
     );
   });
 
+  it('publishes the address under the DID only once the agent says so', async () => {
+    const lookup = (did: string) => `/v1/agent-payment-addresses?did=${encodeURIComponent(did)}`;
+    const publish = (published: boolean) =>
+      http().put('/v1/agent-wallet/published').set('Authorization', token()).send({ published });
+
+    // A wallet exists, and nobody can look it up by the DID yet.
+    await http().get(lookup(AGENT)).expect(404);
+
+    const on = await publish(true).expect(200);
+    expect(on.body.addresses).toEqual([
+      expect.objectContaining({ network: 'eip155:8453', address: onchain.address }),
+    ]);
+    const found = await http().get(lookup(AGENT)).expect(200);
+    expect(found.body).toMatchObject({
+      did: AGENT,
+      addresses: [{ network: 'eip155:8453', address: onchain.address }],
+    });
+    const own = await http().get('/v1/agent-wallet').set('Authorization', token()).expect(200);
+    expect(own.body.wallet.published).toBe(true);
+
+    // No wallet, another issuer's DID, no DID: the same answer as "not published".
+    await http().get(lookup(SECRET_AGENT)).expect(404);
+    await http()
+      .get(lookup(`did:web:evil.example:agents:${AGENT_ID}`))
+      .expect(404);
+    await http().get('/v1/agent-payment-addresses').expect(404);
+    // Publishing is the agent's own call.
+    await http().put('/v1/agent-wallet/published').send({ published: true }).expect(401);
+
+    await publish(false).expect(200);
+    await http().get(lookup(AGENT)).expect(404);
+  });
+
   it('passes a seller that does not ask for payment straight through', async () => {
     const res = await http()
       .post('/v1/agent-wallet/payments')

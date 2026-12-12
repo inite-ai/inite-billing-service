@@ -1541,6 +1541,7 @@
         "organizationId": "ID da organização na Turnkey",
         "relayerAddress": "Carteira de taxas (conta Turnkey, 0x…)",
         "turnkeyUserId": "ID do usuário de API na Turnkey (para a política)",
+        "callsAddress": "Endereço para chamadas MCP pagas com x402 (0x…, não uma carteira recebedora)",
         "balance": "Saldo da carteira de taxas: {eth} ETH",
         "save": "Salvar",
         "saved": "Configurações do x402 salvas",
@@ -1557,7 +1558,9 @@
         "policyTitle": "Política da Turnkey: liquidação",
         "policyHint": "Crie esta política na Turnkey. Ela permite ao usuário de API assinar apenas a liquidação de autorizações de USDC na Base: pagamentos x402 para a nossa carteira e saques de carteiras INITE, com limite de taxa. O destinatário e o valor são fixados pela assinatura do pagador.",
         "walletsPolicyTitle": "Política da Turnkey: carteiras INITE",
-        "walletsPolicyHint": "Crie esta política para o mesmo usuário de API. Ela permite ao billing abrir carteiras INITE, cada uma numa suborganização cujo único usuário root é a passkey da pessoa. O billing não pode assinar dentro delas. Carteiras abertas: {count}."
+        "walletsPolicyHint": "Crie esta política para o mesmo usuário de API. Ela permite ao billing abrir carteiras INITE, cada uma numa suborganização cujo único usuário root é a passkey da pessoa. O billing não pode assinar dentro delas. Carteiras abertas: {count}.",
+        "uptoPolicyTitle": "Política do Turnkey: x402 upto",
+        "uptoPolicyHint": "Só é necessária para servidores MCP com preço por uso pagos com o esquema upto do x402 (MCP_X402_UPTO_ENABLED). Permite ao usuário de API chamar settle no proxy upto do x402 na Base, com teto de taxa. A assinatura do pagador fixa o destinatário e o máximo; esta carteira escolhe o valor até esse máximo."
       }
     }
   },
@@ -1723,5 +1726,18 @@
     "cardButton": "Pagar ${amount} com cartão",
     "cardNote": "Depois do pagamento, {amount} USDC chegam a esta carteira em poucos minutos.",
     "cardFailed": "Não foi possível iniciar o pagamento com cartão"
+  },
+  "ownWallet": {
+    "button": "Pagar com uma carteira neste navegador",
+    "confirmInWallet": "Confirme na sua carteira",
+    "choose": "Qual carteira?",
+    "none": "Nenhuma extensão de carteira respondeu neste navegador. Envie o valor para o endereço acima a partir de qualquer carteira.",
+    "sent": "Enviado. Aguardando a confirmação da rede.",
+    "failed": "O pagamento não foi concluído. Nada foi enviado.",
+    "wrongTerms": "O pedido de pagamento não correspondia a esta fatura, por isso a carteira não foi solicitada a assinar. Recarregue a página e tente de novo.",
+    "badAmount": "Informe um valor em USDC.",
+    "hintSigned": "USDC na Base. Sua carteira assina exatamente este valor e nós enviamos: sem taxa de rede para você.",
+    "hintSent": "USDC na Base. Sua carteira envia a transferência e mostra a taxa de rede antes de confirmar.",
+    "fundAmount": "Valor, USDC"
   }
 }
