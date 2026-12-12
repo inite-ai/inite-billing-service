@@ -85,6 +85,7 @@ Admin endpoints additionally require the `admin` role in the JWT.
 | `GET /v1/subscriptions/portal?service=<code>&return_to=<url>` | JWT |
 | `POST /v1/service-checkout/sessions` with `mode: "SUBSCRIPTION"` | service token (`billing:checkout`) |
 | `POST /v1/service-subscriptions/trial`, `GET /v1/service-subscriptions?userId=`, `POST /v1/service-subscriptions/:id/change` | service token (`billing:checkout`) |
+| `GET /v1/service-credits/grants?since=&cursor=&limit=` | service token (`billing:checkout`) — this service's `billing.credits.granted` / `.revoked`, oldest first, `{ items: [{ type, ledgerId, timestamp, data }], nextCursor }`; `data` is the event payload, for reconciling a ledger |
 
 **Who holds a plan.** A subscriber is a person (their DID, or a legacy UUID)
 or an organisation at INITE Auth, `org:<org_id>`: a company's plan in the
@@ -135,6 +136,12 @@ https origin listed in the service's `metadata.allowedOrigins`.
 | `POST /v1/credits/consume` | JWT or service | **Two modes**: flat `{userId, amount}` (legacy, unchanged) or metered `{userId, featureCode, units, modelTier?}` — quota-enforced, returns `creditsCharged`; hard cap → `200 {success:false, error:"Quota exceeded", quota:{...}}` |
 | `POST /v1/credits/adjust` | service only | Signed adjustment |
 | `GET /v1/credits/:userId` | service | Balance lookup |
+| `POST /v1/credits/holds` | service (key or `billing:checkout` token) | Reserve before an LLM call: `{userId, featureCode+units \| amount, modelTier?, idempotencyKey, ttlSeconds?, metadata?}` → `201 {holdId, amount, expiresAt, balanceAfterHold}`; `402 INSUFFICIENT_CREDITS`, `403 QUOTA_EXCEEDED`. See docs/ai-features.md#reserve-before-an-llm-call-holds |
+| `POST /v1/credits/holds/:holdId/settle` | service | `{units? \| amount?, modelTier?}` → `{usageId, charged, released, capped?}`; never more than held; `409 HOLD_RELEASED \| HOLD_EXPIRED` |
+| `POST /v1/credits/holds/:holdId/release` | service | → `{status, released}`; idempotent; `409 HOLD_SETTLED` |
+| `GET /v1/credits/holds/:holdId` | service | The hold and its status |
+| `GET /v1/credits/balance?userId=` | service | `{balance, held, available, resetsAt}` with the calling service |
+| `GET /v1/credits/usage?userId=&from=&to=&groupBy=feature\|actor` | service | Settled usage; `actor` = `metadata.actorUserId` |
 
 ### Assistant & conversations
 
@@ -204,6 +211,7 @@ billing.entitlement.{granted,revoked}
 billing.subscription.{created,updated,payment_failed,cancelled,ended,trial_started}
 billing.subscription.{cancel_scheduled,resumed}
 billing.subscription.{plan_changed,plan_change_scheduled,plan_change_cancelled,plan_change_failed}
+billing.credits.{granted,revoked}
 billing.affiliate.payout.created
 billing.quota.warning
 billing.risk.flagged

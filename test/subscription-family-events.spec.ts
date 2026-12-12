@@ -44,6 +44,8 @@ describe('family subscription events', () => {
       order: { findUnique: jest.fn(), update: jest.fn() },
       invoice: { create: jest.fn() },
       paymentIntent: { findFirst: jest.fn().mockResolvedValue({ rail: 'HODLE', snapshot: {} }) },
+      // Not a stake order (src/commitments): nothing to hold or void.
+      commitment: { findUnique: jest.fn().mockResolvedValue(null) },
       subscription: {
         findFirst: jest.fn(),
         findUnique: jest.fn(),

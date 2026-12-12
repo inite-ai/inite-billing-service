@@ -57,6 +57,7 @@ describe('handleSubscriptionEvent', () => {
         create: jest.fn(),
       },
       order: {
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest
           .fn()
           .mockImplementation(({ data }: any) =>
@@ -69,6 +70,8 @@ describe('handleSubscriptionEvent', () => {
         create: jest.fn().mockResolvedValue({ id: 'renewal-pi-1' }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
+      // Not a stake order (src/commitments): nothing to hold or void.
+      commitment: { findUnique: jest.fn().mockResolvedValue(null) },
       invoice: { create: jest.fn(), updateMany: jest.fn() },
       entitlement: {
         findMany: jest.fn().mockResolvedValue([]),
