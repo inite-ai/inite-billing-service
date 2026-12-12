@@ -24,6 +24,7 @@ import {
   CheckoutSessionResponseDto,
   PaySessionResponseDto,
 } from '../common/dto/checkout.dto';
+import { readPolicy } from '../commitments/commitment-policy';
 import { randomUUID } from 'node:crypto';
 import { Connector } from '../common/connectors/connector.interface';
 import { CreateIntentInput } from '../common/interfaces/payment-rail-adapter.interface';
@@ -1041,6 +1042,11 @@ export class CheckoutService {
     const price = order.price;
     const product = price.product;
     const metadata = (order.metadata as Record<string, any>) || {};
+    // A stake is the person's own money held against a promise, not a sale: a
+    // discount would hold less than the promise says (docs/commitments.md).
+    if (data.promoCode && readPolicy(product.metadata)) {
+      throw new BadRequestException('Promo codes do not apply to a stake');
+    }
     // Decimal is what is stored and what is written back; the number below is
     // only for the adapter interface, which takes one.
     let orderAmountDecimal = toMoney(order.amount);
@@ -1075,6 +1081,10 @@ export class CheckoutService {
       await this.prisma.$transaction(async (tx) => {
         // Re-check per-user limit INSIDE transaction to prevent TOCTOU race
         if (promoValidation.promoCode.maxUsagePerUser !== null) {
+          // One buyer's uses of one code are counted one at a time: without
+          // the lock two of their orders paid at once both read the same
+          // count and both pass.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`promo:${promoValidation.promoCode.id}:${userId}`}))`;
           const userUsageCount = await tx.promoCodeUsage.count({
             where: {
               promoCodeId: promoValidation.promoCode.id,

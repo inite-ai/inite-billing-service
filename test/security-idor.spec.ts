@@ -103,6 +103,7 @@ describe('IDOR — Subscription Trial', () => {
   beforeEach(() => {
     mockPrisma = {
       $transaction: jest.fn((cb: any) => cb(mockPrisma)),
+      $executeRaw: jest.fn(),
       price: { findUnique: jest.fn() },
       subscription: { findFirst: jest.fn(), create: jest.fn() },
       entitlement: { create: jest.fn() },
@@ -212,7 +213,7 @@ describe('IDOR — Credits Consume', () => {
       creditUsage: { findMany: jest.fn(), count: jest.fn(), create: jest.fn() },
     };
 
-    service = new CreditsService(mockPrisma);
+    service = new CreditsService(mockPrisma, undefined, { emit: jest.fn() } as any);
   });
 
   it('negative admin adjust is blocked when exceeds balance', async () => {

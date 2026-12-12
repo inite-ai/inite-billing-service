@@ -126,6 +126,26 @@ flowchart LR
 The orchestrator, subscriptions, credits and entitlements need **no changes**
 — that's the point of the adapter boundary.
 
+## Registering a service's metered features
+
+A service that meters AI usage (`/v1/credits/consume`, `/v1/credits/holds`) prices it by
+`MeteredFeature` rows. They are data, not migrations: a catalogue file in `docs/catalog/` is applied
+by hand after the release that carries it is deployed, the same way as the family plans.
+
+```bash
+scripts/catalog/apply-metered-features.sh            # dry run: prints the rows, rolls back
+scripts/catalog/apply-metered-features.sh --apply    # commit (backs up the rows it may touch first)
+CATALOG=docs/catalog/<file>.json scripts/catalog/apply-metered-features.sh
+```
+
+The file names the service by `code`; the service must exist (created in the admin UI, Services, or
+`POST /v1/admin/services`, which mints its `apiKey`). The script never reads or prints keys. One-off
+edits can still be made under `/admin/metering`.
+
+`docs/catalog/education-metering-2026-12.json` registers `edu.tutor.chat` and
+`edu.course.generate` (tokens; 0.001 credits/token, haiku 0.00025, sonnet 0.001, opus 0.005 —
+placeholders) under inite.education's existing service `education`.
+
 ## Affiliate program
 
 Self-service: users create an affiliate account, share `?ref=CODE` links,

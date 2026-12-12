@@ -313,7 +313,7 @@ describe('nothing runs for the demo tenant', () => {
       $transaction: jest.fn(),
       creditBalance: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
     };
-    const credits = new CreditsService(prisma);
+    const credits = new CreditsService(prisma, undefined, { emit: jest.fn() } as any);
     const userId = DEMO_SUBSCRIBER;
     await expect(credits.grant({ userId, amount: 100 })).rejects.toBeInstanceOf(ForbiddenException);
     await expect(credits.consume({ userId, amount: 1 })).rejects.toBeInstanceOf(ForbiddenException);

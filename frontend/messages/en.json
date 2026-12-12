@@ -1543,6 +1543,7 @@
         "organizationId": "Turnkey organization ID",
         "relayerAddress": "Fee wallet (Turnkey account, 0x…)",
         "turnkeyUserId": "Turnkey API user ID (for the policy)",
+        "callsAddress": "Address for MCP tool calls paid by x402 (0x…, not a receiving wallet)",
         "balance": "Fee wallet balance: {eth} ETH",
         "save": "Save",
         "saved": "x402 settings saved",
@@ -1559,7 +1560,9 @@
         "policyTitle": "Turnkey policy: relaying",
         "policyHint": "Create this policy in Turnkey. It lets the API user sign only USDC transfer authorizations on Base: x402 payments into our wallet and withdrawals from INITE wallets, with a fee cap. The payer’s signature fixes the recipient and the amount.",
         "walletsPolicyTitle": "Turnkey policy: INITE wallets",
-        "walletsPolicyHint": "Create this policy for the same API user. It lets billing open INITE wallets, each a sub-organization whose only root user is the person’s passkey. Billing cannot sign inside them. Wallets open: {count}."
+        "walletsPolicyHint": "Create this policy for the same API user. It lets billing open INITE wallets, each a sub-organization whose only root user is the person’s passkey. Billing cannot sign inside them. Wallets open: {count}.",
+        "uptoPolicyTitle": "Turnkey policy: x402 upto",
+        "uptoPolicyHint": "Needed only for MCP servers priced by use and paid with x402’s upto scheme (MCP_X402_UPTO_ENABLED). It lets the API user call settle on x402’s upto proxy on Base, with a fee cap. The payer’s signature fixes the recipient and the maximum; this wallet chooses the amount up to it."
       }
     }
   },
@@ -1725,6 +1728,19 @@
     "cardButton": "Pay ${amount} by card",
     "cardNote": "After payment, {amount} USDC arrives in this wallet within a couple of minutes.",
     "cardFailed": "The card payment could not be started"
+  },
+  "ownWallet": {
+    "button": "Pay from a wallet in this browser",
+    "confirmInWallet": "Confirm in your wallet",
+    "choose": "Which wallet?",
+    "none": "No wallet extension answered in this browser. Send the amount to the address above from any wallet.",
+    "sent": "Sent. Waiting for the network to confirm it.",
+    "failed": "The payment did not go through. Nothing was sent.",
+    "wrongTerms": "The payment request did not match this invoice, so the wallet was not asked to sign. Reload the page and try again.",
+    "badAmount": "Enter an amount in USDC.",
+    "hintSigned": "USDC on Base. Your wallet signs this exact amount and we send it: no network fee for you.",
+    "hintSent": "USDC on Base. Your wallet sends the transfer and shows the network fee before you confirm.",
+    "fundAmount": "Amount, USDC"
   },
   "demo": {
     "button": "Try the demo",

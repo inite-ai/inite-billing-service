@@ -176,6 +176,18 @@ describe('Treasury payouts: exactly once', () => {
     expect(state.sent).toHaveLength(1);
   });
 
+  it('sends what the order was paid at, not its list price, and nothing for an order paid nothing', async () => {
+    const before = state.sent.length;
+    const lowered = await paidTopup('100');
+    await prisma.order.update({ where: { id: lowered }, data: { amount: 40 } });
+    const free = await paidTopup('100');
+    await prisma.order.update({ where: { id: free }, data: { amount: 0 } });
+    await treasury.payOut();
+    expect((await payout(lowered)).valueRaw).toBe('40000000');
+    expect(await prisma.treasuryPayout.findUnique({ where: { orderId: free } })).toBeNull();
+    expect(state.sent.length).toBe(before + 1);
+  });
+
   it('a lost confirmation after sending is never sent again; the chain settles it', async () => {
     const before = state.sent.length;
     state.receiptFails = 1;
