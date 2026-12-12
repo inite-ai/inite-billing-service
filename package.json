@@ -62,11 +62,11 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@nestjs/bullmq": "^11.0.4",
+    "@nestjs/bullmq": "^12.0.2",
     "@nestjs/common": "^11.1.28",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.1.28",
-    "@nestjs/jwt": "^11.0.2",
+    "@nestjs/jwt": "^12.0.5",
     "@nestjs/passport": "^11.0.5",
     "@nestjs/platform-express": "^11.1.28",
     "@nestjs/schedule": "^6.1.3",
