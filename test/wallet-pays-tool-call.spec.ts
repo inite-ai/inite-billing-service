@@ -8,7 +8,10 @@ import { AgentPaymentsService, PaymentRefused } from '../src/wallet/agent-paymen
 import { toolCallText, toolTerms, validToolKey } from '../src/wallet/tool-payment';
 
 const forward = jest.fn();
+// Only the DNS-resolving check is faked. The address judgement stays the real
+// one: the wallet's seller-URL check reads it from this same module.
 jest.mock('../src/workers/ssrf-guard', () => ({
+  ...jest.requireActual('../src/workers/ssrf-guard'),
   assertPublicUrl: jest.fn().mockResolvedValue({ ok: true, addresses: ['203.0.113.10'] }),
 }));
 jest.mock('../src/workers/pinned-post', () => ({
