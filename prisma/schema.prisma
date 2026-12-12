@@ -19,6 +19,9 @@ enum ProductType {
   subscription
   one_time
   usage
+  /// Sold at an amount and title the owning service names per checkout,
+  /// within the bounds in metadata.open (src/checkout/open-product.ts).
+  open
 
   @@schema("billing")
 }
@@ -113,6 +116,16 @@ model Service {
   isActive            Boolean  @default(true) @map("is_active")
   webhookUrl          String?  @map("webhook_url") @db.VarChar(500)
   minWithdrawalAmount Decimal? @map("min_withdrawal_amount") @db.Decimal(19, 4)
+  /// The INITE Auth OAuth client (client_credentials) that acts as this
+  /// service on the token-authenticated service API (/v1/commitments,
+  /// /v1/service-checkout).
+  /// Null: the service has no token identity.
+  authClientId        String?  @unique @map("auth_client_id") @db.VarChar(255)
+  /// The secret billing signs its webhooks to this service with, sealed at
+  /// rest (`sealed:v1:…`, bound to the service id). A service that signs in
+  /// only with a token holds no static key; it verifies with this instead.
+  /// Null: webhooks are signed with `apiKey`, as before.
+  webhookSecret       String?  @map("webhook_secret") @db.VarChar(512)
   metadata            Json?    @default("{}")
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -280,6 +293,17 @@ model Subscription {
   cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
   providerSubscriptionId String?            @map("provider_subscription_id") @db.VarChar(255)
   rail                   String?            @db.VarChar(50)
+  /// A plan change that takes effect at the end of this period (a downgrade,
+  /// or a switch of interval): the price the next period is billed at.
+  pendingPriceId         String?            @map("pending_price_id") @db.Uuid
+  /// The renewal order billing opened for the period that ends next, on a
+  /// rail that cannot recur by itself (PIX, crypto, the INITE wallet).
+  renewalOrderId         String?            @map("renewal_order_id") @db.Uuid
+  /// The selling service's own account the subscription is for, when the
+  /// trial that started it named one (`metadata.company_id`). Renewals and
+  /// plan changes carry it to their credit events; a trial has no paid order
+  /// to derive it from.
+  companyId              String?            @map("company_id") @db.VarChar(128)
   createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -389,13 +413,25 @@ model McpServer {
   /// What to sell when a caller cannot pay. The denial carries a checkout URL
   /// for this price, so an agent can act on it rather than just fail.
   priceCode           String? @map("price_code") @db.VarChar(100)
+  /// Credits for a call of a named tool, `{ "<tool>": <credits> }`. A tool not
+  /// named here costs creditsPerCall. Not used with featureCode, whose rate
+  /// is the feature's.
+  toolPrices          Json?   @map("tool_prices")
+  /// What one credit costs a caller who pays a call directly by x402, in
+  /// USDC's smallest unit. Null: this server is not paid by x402. Not used
+  /// with featureCode, whose quotas a direct payment would walk around.
+  x402CreditPrice     String? @map("x402_credit_price") @db.VarChar(20)
+  /// The prices are ceilings: the operator's server says in its result what a
+  /// call used, and that is charged, never more than the price.
+  usagePriced         Boolean @default(false) @map("usage_priced")
 
   metadata  Json?    @default("{}")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  service Service   @relation(fields: [serviceId], references: [id], onDelete: Cascade)
-  calls   McpCall[]
+  service     Service         @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  calls       McpCall[]
+  keptAnswers McpKeptAnswer[]
 
   @@index([serviceId, isActive])
   @@map("mcp_servers")
@@ -410,7 +446,7 @@ model McpCall {
   /// JSON-RPC method: tools/call, tools/list, initialize.
   method         String   @db.VarChar(60)
   toolName       String?  @map("tool_name") @db.VarChar(120)
-  /// ok | free | denied | upstream_error | unpaid
+  /// ok | free | denied | upstream_error | unpaid | replayed (a kept answer given again)
   outcome        String   @db.VarChar(20)
   creditsCharged Int      @default(0) @map("credits_charged")
   latencyMs      Int?     @map("latency_ms")
@@ -423,6 +459,30 @@ model McpCall {
   @@index([userId, createdAt(sort: Desc)])
   @@index([mcpServerId, outcome, createdAt])
   @@map("mcp_calls")
+  @@schema("billing")
+}
+
+/// The answer of one paid tool call, kept sealed for as long as its key is
+/// remembered, so that a caller who lost the answer can ask for it again under
+/// the same key instead of paying for the call a second time.
+model McpKeptAnswer {
+  id             String   @id @default(uuid()) @db.Uuid
+  mcpServerId    String   @map("mcp_server_id") @db.Uuid
+  userId         String   @map("user_id") @db.VarChar(255)
+  idempotencyKey String   @map("idempotency_key") @db.VarChar(255)
+  /// What the call was, hex SHA-256: the answer is given only for that call.
+  callDigest     String   @map("call_digest") @db.VarChar(64)
+  contentType    String   @map("content_type") @db.VarChar(120)
+  /// The response body as the caller got it, sealed (see common/key-seal.ts).
+  sealed         String   @db.Text
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  mcpServer McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
+
+  @@unique([mcpServerId, userId, idempotencyKey])
+  @@index([expiresAt])
+  @@map("mcp_kept_answers")
   @@schema("billing")
 }
 
@@ -683,12 +743,18 @@ model CreditBalance {
   id           String    @id @default(uuid()) @db.Uuid
   userId       String    @map("user_id") @db.VarChar(255)
   serviceId    String?   @map("service_id") @db.Uuid
+  /// Both buckets together.
   balance      Int       @default(0)
   totalGranted Int       @default(0) @map("total_granted")
   totalUsed    Int       @default(0) @map("total_used")
   resetsAt     DateTime? @map("resets_at") @db.Timestamptz(6)
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// The part of `balance` that expires when the next period starts. The
+  /// rest is purchased and does not.
+  periodBalance Int @default(0) @map("period_balance")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   service Service?      @relation(fields: [serviceId], references: [id])
   usages  CreditUsage[]
@@ -725,6 +791,8 @@ model CreditUsage {
   @@index([userId, createdAt])
   @@index([userId, featureCode, createdAt])
   @@index([featureCode, createdAt])
+  /// The sweep that gives back holds nobody settled reads by type and age.
+  @@index([type, createdAt])
   @@map("credit_usages")
   @@schema("billing")
 }
@@ -1080,7 +1148,7 @@ model X402RelayerKey {
 /// An x402 authorization we took on to settle: claimed before it is sent, so
 /// one signed payment can never be put on chain or counted twice.
 /// An EIP-3009 authorization the relayer puts on chain: an x402 payment for an
-/// order, or a withdrawal from an INITE wallet. One table, so both share the
+/// order or for one MCP tool call, or a withdrawal from an INITE wallet. One table, so all share the
 /// single-use claim on (payer, nonce) and the relayer's daily fee budget.
 model X402Payment {
   id           String   @id @default(uuid()) @db.Uuid
@@ -1090,12 +1158,23 @@ model X402Payment {
   invoiceId    String?  @map("invoice_id") @db.VarChar(255)
   /// The wallet withdrawal this authorization carries out.
   withdrawalId String?  @unique @map("withdrawal_id") @db.Uuid
+  /// The proxied MCP server whose tool call this authorization pays.
+  mcpServerId  String?  @map("mcp_server_id") @db.Uuid
+  /// The caller and their idempotency key for that call: one payment per key.
+  callKey      String?  @map("call_key") @db.VarChar(400)
+  /// SHA-256 of what the call was (server, tool, arguments, terms, key), hex.
+  /// A key that comes back with another call is refused.
+  fingerprint  String?  @db.VarChar(64)
   payer        String   @db.VarChar(64)
   /// EIP-3009 nonce, lower-case hex.
   nonce        String   @db.VarChar(66)
+  /// What the authorization allows to move: the amount, or for `upto` the maximum.
   valueRaw     String   @map("value_raw") @db.VarChar(78)
+  /// What was settled, once it was. Less than valueRaw only for `upto`; null
+  /// on rows from before the column and on claims not yet sent.
+  settledRaw   String?  @map("settled_raw") @db.VarChar(78)
   validBefore  DateTime @map("valid_before") @db.Timestamptz(6)
-  /// claimed | submitted | mined | reverted | failed
+  /// claimed | submitted | mined | reverted | failed | zero (an `upto` call that used nothing)
   status       String   @default("claimed") @db.VarChar(20)
   txHash       String?  @map("tx_hash") @db.VarChar(66)
   /// Fees paid, or the most they could be until the receipt is in.
@@ -1105,6 +1184,7 @@ model X402Payment {
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([payer, nonce])
+  @@unique([mcpServerId, callKey])
   @@index([orderId])
   @@index([createdAt])
   @@map("x402_payments")
@@ -1234,6 +1314,10 @@ model Wallet {
   /// store one): billing stamps its payments, one call each. Null when the
   /// agent holds its own key. Sealed under KEY_SEAL_SECRET (src/common/key-seal.ts).
   ownerPrivateKey   String?            @map("owner_private_key") @db.Text
+  /// An agent's own wallet: the agent chose to let anyone look up this address
+  /// by its DID, so that someone paying it can check whose address it is.
+  /// False until the agent says so: the link from a DID to a wallet is the agent's to publish.
+  addressPublished  Boolean            @default(false) @map("address_published")
   createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   topups            WalletTopup[]
   withdrawals       WalletWithdrawal[]
@@ -1423,18 +1507,18 @@ model WalletMerchant {
 /// setup; the only key billing holds is a signer whose Turnkey policy lets it
 /// sign USDC transfers on Base of at most `per_transfer`, nothing else.
 model Treasury {
-  id                String    @id @default(uuid()) @db.Uuid
-  subOrganizationId String    @unique @map("sub_organization_id") @db.VarChar(64)
-  address           String    @unique @db.VarChar(42)
-  turnkeyUserId     String    @map("turnkey_user_id") @db.VarChar(64)
-  signerPublicKey   String    @map("signer_public_key") @db.VarChar(130)
-  signerPrivateKey  String    @map("signer_private_key") @db.VarChar(64)
+  id                String           @id @default(uuid()) @db.Uuid
+  subOrganizationId String           @unique @map("sub_organization_id") @db.VarChar(64)
+  address           String           @unique @db.VarChar(42)
+  turnkeyUserId     String           @map("turnkey_user_id") @db.VarChar(64)
+  signerPublicKey   String           @map("signer_public_key") @db.VarChar(130)
+  signerPrivateKey  String           @map("signer_private_key") @db.VarChar(64)
   /// USDC, decimal string; enforced by Turnkey per transfer.
-  perTransfer       String    @map("per_transfer") @db.VarChar(20)
+  perTransfer       String           @map("per_transfer") @db.VarChar(20)
   /// USDC per rolling 24 h; enforced by billing.
-  dailyLimit        String    @map("daily_limit") @db.VarChar(20)
-  retiredAt         DateTime? @map("retired_at") @db.Timestamptz(6)
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  dailyLimit        String           @map("daily_limit") @db.VarChar(20)
+  retiredAt         DateTime?        @map("retired_at") @db.Timestamptz(6)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   payouts           TreasuryPayout[]
 
   @@map("treasury")
@@ -1443,26 +1527,211 @@ model Treasury {
 
 /// USDC sent from the treasury to an INITE wallet for a paid card top-up order.
 model TreasuryPayout {
-  id          String   @id @default(uuid()) @db.Uuid
-  treasuryId  String   @map("treasury_id") @db.Uuid
-  treasury    Treasury @relation(fields: [treasuryId], references: [id])
-  orderId     String   @unique @map("order_id") @db.Uuid
-  to          String   @db.VarChar(42)
-  valueRaw    String   @map("value_raw") @db.VarChar(78)
+  id          String    @id @default(uuid()) @db.Uuid
+  treasuryId  String    @map("treasury_id") @db.Uuid
+  treasury    Treasury  @relation(fields: [treasuryId], references: [id])
+  orderId     String    @unique @map("order_id") @db.Uuid
+  to          String    @db.VarChar(42)
+  valueRaw    String    @map("value_raw") @db.VarChar(78)
   /// signing | submitted | mined | failed | held. A failed or stuck payout is
   /// retried only once the chain says its nonce was never used and its
   /// authorization has expired, so it can't be paid twice.
-  status      String   @default("signing") @db.VarChar(20)
+  status      String    @default("signing") @db.VarChar(20)
   /// The EIP-3009 nonce of the current attempt, saved before it is signed.
-  nonce       String?  @unique @db.VarChar(66)
+  nonce       String?   @unique @db.VarChar(66)
   validBefore DateTime? @map("valid_before") @db.Timestamptz(6)
-  attempts    Int      @default(0)
-  txHash      String?  @map("tx_hash") @db.VarChar(66)
-  error       String?  @db.Text
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  attempts    Int       @default(0)
+  txHash      String?   @map("tx_hash") @db.VarChar(66)
+  error       String?   @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@index([treasuryId, createdAt])
   @@map("treasury_payouts")
+  @@schema("billing")
+}
+
+/// One row per open-product sale a service asked for: opened, or refused and
+/// why. The order holds the money and its status; this is the trail of what a
+/// service priced and named itself, kept even when no order was made, so it
+/// holds ids rather than foreign keys.
+model OpenSaleAudit {
+  id             String   @id @default(uuid()) @db.Uuid
+  serviceId      String   @map("service_id") @db.Uuid
+  /// The INITE Auth client that asked.
+  clientId       String?  @map("client_id") @db.VarChar(255)
+  productCode    String   @map("product_code") @db.VarChar(100)
+  orderId        String?  @map("order_id") @db.Uuid
+  userId         String   @map("user_id") @db.VarChar(255)
+  /// opened | refused
+  outcome        String   @db.VarChar(20)
+  reason         String?  @db.VarChar(255)
+  amount         Decimal? @db.Decimal(19, 4)
+  currency       String?  @db.VarChar(10)
+  quantity       Int?
+  title          String?  @db.VarChar(120)
+  ref            String?  @db.VarChar(100)
+  entitlementKey String?  @map("entitlement_key") @db.VarChar(255)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([serviceId, createdAt(sort: Desc)])
+  @@index([orderId])
+  @@map("open_sale_audit")
+  @@schema("billing")
+}
+
+// ── Commitments: money held against a promise (docs/commitments.md) ──
+
+enum CommitmentStatus {
+  pending_payment
+  held
+  released_money
+  released_credits
+  forfeited
+  auto_released
+  refunded_on_cancel
+  disputed
+  void
+
+  @@schema("billing")
+}
+
+/// A charity a forfeited stake can go to. Chosen by the person at creation.
+model Charity {
+  id           String   @id @default(uuid()) @db.Uuid
+  code         String   @unique @db.VarChar(64)
+  name         String   @db.VarChar(255)
+  url          String?  @db.VarChar(500)
+  /// { en, ru, pt, es } short descriptions.
+  description  Json?    @default("{}")
+  /// How INITE hands the money over (bank, USDC address, platform). Admin-only.
+  payoutMethod String?  @map("payout_method") @db.Text
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  commitments Commitment[]
+  payouts     CharityPayout[]
+
+  @@map("charities")
+  @@schema("billing")
+}
+
+/// A batch of forfeits handed over to one charity, recorded by an admin.
+model CharityPayout {
+  id         String    @id @default(uuid()) @db.Uuid
+  charityId  String    @map("charity_id") @db.Uuid
+  amount     Decimal   @db.Decimal(19, 4)
+  currency   String    @db.VarChar(10)
+  periodFrom DateTime? @map("period_from") @db.Timestamptz(6)
+  periodTo   DateTime  @map("period_to") @db.Timestamptz(6)
+  /// recorded (batch made, money not yet sent) | sent (reference recorded)
+  status     String    @default("recorded") @db.VarChar(20)
+  /// The transfer id, tx hash or receipt number, published.
+  reference  String?   @db.VarChar(500)
+  createdBy  String    @map("created_by") @db.VarChar(255)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt     DateTime? @map("sent_at") @db.Timestamptz(6)
+
+  charity     Charity      @relation(fields: [charityId], references: [id])
+  commitments Commitment[]
+
+  @@index([charityId, createdAt])
+  @@map("charity_payouts")
+  @@schema("billing")
+}
+
+/// One stake: money a person paid and billing holds until the product names
+/// the outcome, or the clock does.
+model Commitment {
+  id               String           @id @default(uuid()) @db.Uuid
+  serviceId        String           @map("service_id") @db.Uuid
+  /// The product's own id for the promise; unique per service.
+  externalRef      String           @map("external_ref") @db.VarChar(255)
+  userId           String           @map("user_id") @db.VarChar(255)
+  orderId          String           @unique @map("order_id") @db.Uuid
+  productCode      String           @map("product_code") @db.VarChar(100)
+  priceCode        String           @map("price_code") @db.VarChar(100)
+  stakeAmount      Decimal          @map("stake_amount") @db.Decimal(19, 4)
+  feeAmount        Decimal          @map("fee_amount") @db.Decimal(19, 4)
+  currency         String           @db.VarChar(10)
+  creditsBonusPct  Decimal          @default(0) @map("credits_bonus_pct") @db.Decimal(7, 4)
+  creditsPerUsd    Int              @default(0) @map("credits_per_usd")
+  creditsServiceId String?          @map("credits_service_id") @db.Uuid
+  charityId        String           @map("charity_id") @db.Uuid
+  /// { referee: boolean, proof: boolean }
+  verification     Json             @default("{}")
+  endsAt           DateTime         @map("ends_at") @db.Timestamptz(6)
+  autoReleaseAt    DateTime         @map("auto_release_at") @db.Timestamptz(6)
+  cancelUntil      DateTime?        @map("cancel_until") @db.Timestamptz(6)
+  status           CommitmentStatus @default(pending_payment)
+  /// money | credits, once released
+  releaseAs        String?          @map("release_as") @db.VarChar(10)
+  creditsGranted   Int?             @map("credits_granted")
+  /// How the stake was paid (the order's paid rail), read at hold.
+  paidRail         String?          @map("paid_rail") @db.VarChar(50)
+  heldAt           DateTime?        @map("held_at") @db.Timestamptz(6)
+  settledAt        DateTime?        @map("settled_at") @db.Timestamptz(6)
+  /// Money owed back to the person's INITE wallet (release, auto-release,
+  /// cancel on a rail that can't refund): none | awaiting_wallet | queued | sent
+  payoutState      String           @default("none") @map("payout_state") @db.VarChar(20)
+  charityPayoutId  String?          @map("charity_payout_id") @db.Uuid
+  version          Int              @default(0)
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  charity       Charity                 @relation(fields: [charityId], references: [id])
+  charityPayout CharityPayout?          @relation(fields: [charityPayoutId], references: [id])
+  transitions   CommitmentTransition[]
+  ledger        CommitmentLedgerEntry[]
+
+  @@unique([serviceId, externalRef])
+  @@index([userId, status])
+  @@index([status, autoReleaseAt])
+  @@index([charityId, status])
+  @@map("commitments")
+  @@schema("billing")
+}
+
+/// The journal of a commitment: one row per change of state.
+model CommitmentTransition {
+  id             String   @id @default(uuid()) @db.Uuid
+  commitmentId   String   @map("commitment_id") @db.Uuid
+  fromStatus     String   @map("from_status") @db.VarChar(30)
+  toStatus       String   @map("to_status") @db.VarChar(30)
+  /// system | service | admin
+  actor          String   @db.VarChar(20)
+  actorId        String?  @map("actor_id") @db.VarChar(255)
+  reason         String?  @db.Text
+  idempotencyKey String   @map("idempotency_key") @db.VarChar(255)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  commitment Commitment              @relation(fields: [commitmentId], references: [id], onDelete: Restrict)
+  entries    CommitmentLedgerEntry[]
+
+  @@unique([commitmentId, idempotencyKey])
+  @@index([commitmentId, createdAt])
+  @@map("commitment_transitions")
+  @@schema("billing")
+}
+
+/// Double-entry lines: every transition's debits equal its credits.
+model CommitmentLedgerEntry {
+  id           String   @id @default(uuid()) @db.Uuid
+  commitmentId String?  @map("commitment_id") @db.Uuid
+  transitionId String?  @map("transition_id") @db.Uuid
+  payoutId     String?  @map("payout_id") @db.Uuid
+  account      String   @db.VarChar(100)
+  debit        Decimal  @default(0) @db.Decimal(19, 4)
+  credit       Decimal  @default(0) @db.Decimal(19, 4)
+  currency     String   @db.VarChar(10)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  commitment Commitment?           @relation(fields: [commitmentId], references: [id], onDelete: Restrict)
+  transition CommitmentTransition? @relation(fields: [transitionId], references: [id], onDelete: Restrict)
+
+  @@index([account])
+  @@index([commitmentId])
+  @@map("commitment_ledger")
   @@schema("billing")
 }

@@ -1,5 +1,7 @@
+import { definedCredits, orderCompanyId } from '../credits/credit-company';
 import {
   Injectable,
+  ForbiddenException,
   NotFoundException,
   BadRequestException,
   ConflictException,
@@ -12,6 +14,14 @@ import { OutboxService } from '../outbox/outbox.service';
 import { CreditsService } from '../credits/credits.service';
 import { FunnelService } from '../funnel/funnel.service';
 import { PaymentOrchestratorService } from '../payment-orchestrator/payment-orchestrator.service';
+import { ORG_MANAGERS_ONLY, SubscriberCaller, mayManage, visibleSubscribers } from './subscribers';
+
+/** A person by their id alone (an agent's action), or with their token's organisation. */
+export type SubscriptionCaller = string | SubscriberCaller;
+
+function asCaller(caller: SubscriptionCaller): SubscriberCaller {
+  return typeof caller === 'string' ? { userId: caller } : caller;
+}
 
 /** Trial setup now grants credits inside the same transaction; give it the same
  * headroom as the payment-fulfilment chain instead of Prisma's 5s default. */
@@ -30,17 +40,28 @@ export class SubscriptionsService {
     private readonly orchestrator: PaymentOrchestratorService,
   ) {}
 
-  async cancelSubscription(userId: string, subscriptionId: string): Promise<void> {
+  /**
+   * A subscription the caller may move: their own, or their organisation's
+   * when they are its owner or admin. One the caller cannot see is "not
+   * found"; their organisation's, seen as a member, is forbidden.
+   */
+  private async manageable(caller: SubscriptionCaller, subscriptionId: string) {
+    const who = asCaller(caller);
     const subscription = await this.prisma.subscription.findFirst({
-      where: {
-        id: subscriptionId,
-        userId,
-      },
+      where: { id: subscriptionId, userId: { in: visibleSubscribers(who) } },
+      include: { price: { include: { product: true } } },
     });
-
     if (!subscription) {
       throw new NotFoundException(`Subscription not found: ${subscriptionId}`);
     }
+    if (!mayManage(who, subscription.userId)) {
+      throw new ForbiddenException(ORG_MANAGERS_ONLY);
+    }
+    return subscription;
+  }
+
+  async cancelSubscription(caller: SubscriptionCaller, subscriptionId: string): Promise<void> {
+    const subscription = await this.manageable(caller, subscriptionId);
 
     // Tell the provider to stop renewing BEFORE we flag it in our DB — otherwise
     // a DB-only "cancel" leaves the provider billing the customer next cycle.
@@ -48,41 +69,60 @@ export class SubscriptionsService {
     // cancel (e.g. IAP, where the user cancels in the store).
     await this.orchestrator.cancelProviderSubscription(subscription, true);
 
-    await this.prisma.subscription.update({
-      where: { id: subscriptionId },
-      data: {
-        cancelAtPeriodEnd: true,
-        updatedAt: new Date(),
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.subscription.update({
+        where: { id: subscriptionId },
+        data: {
+          cancelAtPeriodEnd: true,
+          updatedAt: new Date(),
+        },
+      });
+      // A person cancelling on billing's page used to tell the selling service
+      // nothing until the period ended.
+      if (!subscription.cancelAtPeriodEnd) {
+        await this.outboxService.emit(
+          'billing.subscription.cancel_scheduled',
+          {
+            subscription_id: subscription.id,
+            user_id: subscription.userId,
+            current_period_end: subscription.currentPeriodEnd.toISOString(),
+          },
+          { serviceId: subscription.price?.product?.serviceId ?? null, tx },
+        );
+      }
     });
   }
 
-  async resumeSubscription(userId: string, subscriptionId: string): Promise<void> {
-    const subscription = await this.prisma.subscription.findFirst({
-      where: {
-        id: subscriptionId,
-        userId,
-      },
-    });
+  async resumeSubscription(caller: SubscriptionCaller, subscriptionId: string): Promise<void> {
+    const subscription = await this.manageable(caller, subscriptionId);
 
-    if (!subscription) {
-      throw new NotFoundException(`Subscription not found: ${subscriptionId}`);
-    }
-
-    await this.prisma.subscription.update({
-      where: { id: subscriptionId },
-      data: {
-        cancelAtPeriodEnd: false,
-        updatedAt: new Date(),
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.subscription.update({
+        where: { id: subscriptionId },
+        data: {
+          cancelAtPeriodEnd: false,
+          updatedAt: new Date(),
+        },
+      });
+      if (subscription.cancelAtPeriodEnd) {
+        await this.outboxService.emit(
+          'billing.subscription.resumed',
+          {
+            subscription_id: subscription.id,
+            user_id: subscription.userId,
+            current_period_end: subscription.currentPeriodEnd.toISOString(),
+          },
+          { serviceId: subscription.price?.product?.serviceId ?? null, tx },
+        );
+      }
     });
   }
 
   async getUserSubscriptions(
-    userId: string,
+    userId: string | string[],
     serviceId?: string,
   ): Promise<SubscriptionResponseDto[]> {
-    const where: any = { userId };
+    const where: any = { userId: Array.isArray(userId) ? { in: userId } : userId };
     if (serviceId) {
       where.price = { product: { serviceId } };
     }
@@ -100,6 +140,20 @@ export class SubscriptionsService {
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    // A plan change waiting for the end of the period, by its price.
+    const pendingIds = [
+      ...new Set(subscriptions.map((s) => s.pendingPriceId).filter(Boolean)),
+    ] as string[];
+    const pending = new Map(
+      (pendingIds.length
+        ? await this.prisma.price.findMany({
+            where: { id: { in: pendingIds } },
+            include: { product: true },
+          })
+        : []
+      ).map((p: any) => [p.id, p]),
+    );
 
     return subscriptions.map((s) => {
       const price = s.price as any;
@@ -139,15 +193,64 @@ export class SubscriptionsService {
         currency: price?.currency || null,
         interval: price?.interval || null,
         trialDays: price?.trialDays || null,
+        priceCode: price?.code || null,
+        pendingPriceCode: s.pendingPriceId ? pending.get(s.pendingPriceId)?.code || null : null,
+        pendingProductName: s.pendingPriceId
+          ? pending.get(s.pendingPriceId)?.product?.name || null
+          : null,
+        // No provider renews it: billing sends a pay link before it ends.
+        renewsByLink: !!s.rail && !s.providerSubscriptionId && s.rail !== 'PROMO',
       };
     });
   }
 
+  /**
+   * The signed-in person's page: their own plans and their organisation's
+   * (`org:<org_id>` from the verified token), each marked with whose it is and
+   * whether this person may change or cancel it.
+   */
+  async getSubscriptionsFor(
+    caller: SubscriberCaller,
+    serviceCode?: string,
+  ): Promise<SubscriptionResponseDto[]> {
+    let serviceId: string | undefined;
+    if (serviceCode !== undefined) {
+      if (typeof serviceCode !== 'string' || serviceCode.length > 100) return [];
+      const service = await this.prisma.service.findUnique({ where: { code: serviceCode } });
+      if (!service) return [];
+      serviceId = service.id;
+    }
+    const subs = await this.getUserSubscriptions(visibleSubscribers(caller), serviceId);
+    return subs.map((s) => ({
+      ...s,
+      heldBy: s.userId === caller.userId ? 'self' : 'organization',
+      canManage: mayManage(caller, s.userId),
+    }));
+  }
+
+  /** A person's plans with one service, named by its code; none for an unknown code. */
+  async getUserSubscriptionsForServiceCode(
+    userId: string,
+    serviceCode: string,
+  ): Promise<SubscriptionResponseDto[]> {
+    if (typeof serviceCode !== 'string' || serviceCode.length > 100) return [];
+    const service = await this.prisma.service.findUnique({ where: { code: serviceCode } });
+    if (!service) return [];
+    return this.getUserSubscriptions(userId, service.id);
+  }
+
+  /**
+   * `metadata.company_id`, as a checkout takes it, names the selling service's
+   * own account the trial is for: it is kept on the subscription and sent with
+   * the trial's credit grant, so the service can credit that account.
+   */
   async startTrial(
     userId: string,
     priceCode: string,
     callerServiceId?: string,
+    metadata?: Record<string, unknown>,
   ): Promise<SubscriptionResponseDto> {
+    const companyId = orderCompanyId(metadata);
     const price = await this.prisma.price.findUnique({
       where: { code: priceCode },
       include: { product: true },
@@ -166,40 +269,45 @@ export class SubscriptionsService {
       throw new BadRequestException('Price does not belong to this service');
     }
 
-    // Check for existing trial or active subscription on the same product
-    const existingSubscription = await this.prisma.subscription.findFirst({
-      where: {
-        userId,
-        price: { productId: price.productId },
-        status: { in: ['trialing', 'active', 'past_due'] },
-      },
-    });
-
-    if (existingSubscription) {
-      throw new ConflictException(
-        'User already has an active subscription or trial for this product',
-      );
-    }
-
-    // Check if user already had a trial for this product (prevent trial abuse)
-    const pastTrial = await this.prisma.subscription.findFirst({
-      where: {
-        userId,
-        price: { productId: price.productId },
-        status: { in: ['canceled', 'ended'] },
-      },
-    });
-
-    if (pastTrial) {
-      throw new ConflictException('User has already used a trial for this product');
-    }
-
     const now = new Date();
     const trialEnd = new Date(now.getTime() + price.trialDays * 24 * 60 * 60 * 1000);
     const graceDays = price.graceDays || 0;
     const entitlementExpiry = new Date(trialEnd.getTime() + graceDays * 24 * 60 * 60 * 1000);
 
     return this.prisma.$transaction(async (tx) => {
+      // One trial of a product per person. The checks sit behind a lock held
+      // to the end of the transaction: outside it, requests sent together all
+      // found no trial and each was granted one, with its credits.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`trial:${userId}:${price.productId}`}))`;
+
+      // Check for existing trial or active subscription on the same product
+      const existingSubscription = await tx.subscription.findFirst({
+        where: {
+          userId,
+          price: { productId: price.productId },
+          status: { in: ['trialing', 'active', 'past_due'] },
+        },
+      });
+
+      if (existingSubscription) {
+        throw new ConflictException(
+          'User already has an active subscription or trial for this product',
+        );
+      }
+
+      // Check if user already had a trial for this product (prevent trial abuse)
+      const pastTrial = await tx.subscription.findFirst({
+        where: {
+          userId,
+          price: { productId: price.productId },
+          status: { in: ['canceled', 'ended'] },
+        },
+      });
+
+      if (pastTrial) {
+        throw new ConflictException('User has already used a trial for this product');
+      }
+
       // Create subscription with trialing status
       const subscription = await tx.subscription.create({
         data: {
@@ -209,6 +317,7 @@ export class SubscriptionsService {
           currentPeriodStart: now,
           currentPeriodEnd: trialEnd,
           cancelAtPeriodEnd: false,
+          companyId,
         },
       });
 
@@ -250,7 +359,7 @@ export class SubscriptionsService {
 
       // Grant credits if product defines them
       const metadata = (product.metadata as Record<string, any>) || {};
-      const creditsPerPeriod = metadata.creditsPerPeriod || metadata.credits;
+      const creditsPerPeriod = definedCredits(metadata.creditsPerPeriod || metadata.credits);
       if (creditsPerPeriod) {
         await this.creditsService.grant(
           {
@@ -259,6 +368,13 @@ export class SubscriptionsService {
             amount: creditsPerPeriod,
             description: `Trial credits for ${product.code}`,
             resetsAt: trialEnd,
+            bucket: 'period',
+            source: {
+              source: 'trial',
+              periodStart: subscription.currentPeriodStart,
+              periodEnd: trialEnd,
+              companyId,
+            },
           },
           tx,
         );

@@ -366,6 +366,37 @@ describe('MCP gateway proxy', () => {
     });
   });
 
+  describe('a batch', () => {
+    /**
+     * A batch has no method of its own, so it was priced as one call of no
+     * tool (nothing at all on a server priced per tool) and forwarded whole:
+     * the operator's server ran every call in it. A payment inside it went
+     * to the operator too.
+     */
+    it('is refused before the upstream is touched, however many calls it carries', async () => {
+      const { service, credits } = build(
+        server({ creditsPerCall: 0, toolPrices: { forecast: 5 } }),
+      );
+      const batch = [call(), call(), call()];
+
+      const answer = await service.handle('weather', caller, batch as any, JSON.stringify(batch));
+
+      expect(answer.status).toBe(400);
+      expect(JSON.parse(answer.body)).toMatchObject({ id: null, error: { code: -32600 } });
+      expect(forward).not.toHaveBeenCalled();
+      expect(credits.consume).not.toHaveBeenCalled();
+    });
+
+    it('so is anything that is not one JSON-RPC message', async () => {
+      const { service } = build();
+      for (const body of [null, 'tools/call', 7]) {
+        const answer = await service.handle('weather', caller, body as any, JSON.stringify(body));
+        expect(answer.status).toBe(400);
+      }
+      expect(forward).not.toHaveBeenCalled();
+    });
+  });
+
   describe('the call log', () => {
     it('records the successful call with what it cost', async () => {
       const { service, prisma } = build();

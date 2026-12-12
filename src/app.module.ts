@@ -13,6 +13,7 @@ import { PaymentOrchestratorModule } from './payment-orchestrator/payment-orches
 import { AdaptersModule } from './adapters/adapters.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { CheckoutModule } from './checkout/checkout.module';
+import { InvoicingModule } from './invoicing/invoicing.module';
 import { OrdersModule } from './orders/orders.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { EntitlementsModule } from './entitlements/entitlements.module';
@@ -36,6 +37,9 @@ import { RagModule } from './rag/rag.module';
 import { RecommendationsModule } from './recommendations/recommendations.module';
 import { RiskModule } from './risk/risk.module';
 import { InsightsModule } from './insights/insights.module';
+import { SubscriptionLifecycleModule } from './subscription-lifecycle/subscription-lifecycle.module';
+import { CommitmentsModule } from './commitments/commitments.module';
+import { ServiceApiModule } from './service-api/service-api.module';
 
 @Module({
   imports: [
@@ -56,6 +60,7 @@ import { InsightsModule } from './insights/insights.module';
     AdaptersModule,
     CatalogModule,
     CheckoutModule,
+    InvoicingModule,
     OrdersModule,
     SubscriptionsModule,
     EntitlementsModule,
@@ -79,6 +84,9 @@ import { InsightsModule } from './insights/insights.module';
     RecommendationsModule,
     RiskModule,
     InsightsModule,
+    ServiceApiModule,
+    SubscriptionLifecycleModule,
+    CommitmentsModule,
   ],
   providers: [
     {

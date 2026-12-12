@@ -18,6 +18,30 @@ export interface JwtPayload {
   aud?: string | string[];
   scope?: string;
   authorization_details?: Array<Record<string, unknown>>;
+  /**
+   * The organisation the person acts for (INITE Auth Organization.id), with
+   * RBAC token claims on. One org per token: the client's tenant, else the
+   * person's first membership.
+   */
+  org_id?: string;
+  /** The person's role in that organisation (Membership.role). */
+  org_role?: string;
+}
+
+const ORG_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** The token's organisation and role, only when `org_id` is a well-formed id. */
+export function orgOf(payload: Pick<JwtPayload, 'org_id' | 'org_role'>): {
+  orgId?: string;
+  orgRole?: string;
+} {
+  if (typeof payload.org_id !== 'string' || !ORG_ID.test(payload.org_id)) return {};
+  return {
+    orgId: payload.org_id.toLowerCase(),
+    ...(typeof payload.org_role === 'string' && payload.org_role
+      ? { orgRole: payload.org_role.toLowerCase() }
+      : {}),
+  };
 }
 
 /** Extract JWT from Authorization header OR access_token cookie */
@@ -57,25 +81,29 @@ export function buildJwtOptions(configService: ConfigService): StrategyOptionsWi
     );
   }
 
-  // Audience: pinned when JWT_AUDIENCE is set, and then billing's own OAuth
-  // resources (/mcp, /mcp/wallet, /v1/agent-wallet) are always part of the
-  // accepted set — they are what an RFC 8707 client is issued, so pinning the
-  // first-party client id alone would lock every MCP client and agent out.
+  // Audience: JWT_AUDIENCE lists the first-party client ids whose users' tokens
+  // billing honours (the billing frontend, and each product that forwards its
+  // signed-in person's token through @inite/billing). Billing's own OAuth
+  // resources (/mcp, /mcp/wallet, /v1/agent-wallet) are always added: they are
+  // what an RFC 8707 client is issued, so the pin never locks MCP clients and
+  // agents out.
   //
-  // INITE Auth stamps `aud` on every access token (the RFC 8707 resource when
-  // one was asked for, otherwise the client id), so pinning is safe. It stays
-  // opt-in for one minor so existing deployments are not broken on upgrade
-  // (Triad contract, backward-compat policy); unset in production is warned.
+  // Required in production, like JWT_ISSUER. Unset, every token INITE Auth
+  // signs is accepted whatever its `aud`: one issued for another service, or
+  // a self-registered client's own `dcr_` id, given to some other connector,
+  // acted as that person on billing's REST API. Fail closed: refuse to start.
   const audience = acceptedAudiences(configService);
-  if (issuer) logger.log(`Pinning JWT issuer: ${issuer.join(', ')}`);
-  if (audience) logger.log(`Pinning JWT audience: ${audience.join(', ')}`);
-  else if (isProduction) {
-    logger.warn(
-      'JWT_AUDIENCE is not set: a token INITE Auth issued for another service is ' +
-        'accepted outside the MCP and wallet endpoints. Set it to the billing ' +
-        "frontend's OAuth client id (inite-billing).",
+  if (isProduction && !audience) {
+    throw new Error(
+      'JWT_AUDIENCE is required in production: the comma-separated first-party ' +
+        'client ids whose user tokens billing accepts (inite-billing and every ' +
+        "product that forwards its users' tokens). Unset, a token INITE Auth " +
+        "issued for any other audience is accepted. Billing's own resource URLs " +
+        'are added automatically.',
     );
   }
+  if (issuer) logger.log(`Pinning JWT issuer: ${issuer.join(', ')}`);
+  if (audience) logger.log(`Pinning JWT audience: ${audience.join(', ')}`);
 
   const base = {
     jwtFromRequest: extractJwt,
@@ -144,6 +172,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       ...(Array.isArray(payload.authorization_details)
         ? { authorizationDetails: payload.authorization_details }
         : {}),
+      ...orgOf(payload),
     };
   }
 }

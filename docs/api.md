@@ -67,14 +67,62 @@ Admin endpoints additionally require the `admin` role in the JWT.
 | `GET /v1/checkout/sessions/:id` | JWT or service | Session details incl. payment methods |
 | `POST /v1/checkout/sessions/:id/pay` | JWT or service | Pay (promo applied inside this transaction) |
 | `POST /v1/checkout/validate-promo` | JWT or service | Dry-run promo validation |
+| `POST /v1/service-checkout/sessions` | service token (`billing:checkout`) | One price, a cart of `{priceCode, quantity}` lines, or one open line `{productCode, amount, currency, title, ref, quantity}` — see [open-product.md](open-product.md) |
+| `GET /v1/service-checkout/sessions/:id` | service token | Status; an open line's `title`, `ref`, `entitlementKey` |
+| `POST /v1/service/invoices` | service key (`x-api-key`) | An invoice: one open line (`productCode`, `amount`, `currency`, `description`, `ref`) with `metadata.invoice`; `idempotency-key` required — see [open-product.md](open-product.md#invoices) |
+| `GET /v1/service/invoices/:id` | service key | The invoice, its status and how it was paid |
+| `POST /v1/service/invoices/:id/mark-paid` | service key | Money that came another way: `{ method: pix\|bank_transfer\|cash\|other, reference?, paidAt? }` |
+| `POST /v1/service/invoices/:id/cancel` | service key | Cancel an unpaid invoice (`billing.payment.failed`) |
 
 ### Orders, subscriptions, entitlements
 
 | Endpoint | Auth |
 |---|---|
 | `GET /v1/orders/me`, `GET /v1/orders/:id` | JWT |
-| `GET /v1/subscriptions/me`, `POST /v1/subscriptions/cancel`, `POST /v1/subscriptions/resume`, `POST /v1/subscriptions/trial` | JWT |
+| `GET /v1/subscriptions/me` (`?service=<code>` for one service's plans), `POST /v1/subscriptions/cancel`, `POST /v1/subscriptions/resume`, `POST /v1/subscriptions/trial` | JWT |
 | `GET /v1/subscriptions/user/:userId` | service |
+| `POST /v1/subscriptions/:id/change` `{ priceCode }` | JWT (own plan, or the organisation's as its owner/admin) or service key (own service) |
+| `GET /v1/subscriptions/portal?service=<code>&return_to=<url>` | JWT |
+| `POST /v1/service-checkout/sessions` with `mode: "SUBSCRIPTION"` | service token (`billing:checkout`) |
+| `POST /v1/service-subscriptions/trial`, `GET /v1/service-subscriptions?userId=`, `POST /v1/service-subscriptions/:id/change` | service token (`billing:checkout`) |
+| `GET /v1/service-credits/grants?since=&cursor=&limit=` | service token (`billing:checkout`) — this service's `billing.credits.granted` / `.revoked`, oldest first, `{ items: [{ type, ledgerId, timestamp, data }], nextCursor }`; `data` is the event payload, for reconciling a ledger |
+
+**Who holds a plan.** A subscriber is a person (their DID, or a legacy UUID)
+or an organisation at INITE Auth, `org:<org_id>`: a company's plan in the
+family is held by its organisation, and the number of people is a limit of
+the plan. A service names `org:<org_id>` as `userId` on the service-token
+lane (checkout, trial, list); it is never one of the service's guest ids, so
+no one claims its checkout by opening it. On billing's own page,
+`GET /v1/subscriptions/me` returns the person's plans and those of the
+organisation in their verified token (`org_id`), each with `heldBy`
+(`self` | `organization`) and `canManage`. Cancel, resume, a change of plan,
+and a trial for the organisation are allowed only to its `owner` or `admin`
+(`org_role`); a member gets 403.
+
+**Change of plan** (one service, one currency):
+
+- upgrade (dearer price, same interval): answers `payment_required` with a
+  checkout session for the prorated difference (the share of the period still
+  ahead, to the cent). Paid, the plan moves at once; the period does not.
+- downgrade (cheaper price) or another interval: answers `scheduled`; the
+  next period is billed at the new price (`billing.subscription.plan_change_scheduled`,
+  then `plan_changed` when it lands). Asking for the current price calls a
+  scheduled change off.
+- a no-card trial: answers `changed`, free and at once.
+- refused (409) for a subscription a provider renews (lava.top, Stripe, the
+  stores): cancel it at period end and buy the new plan.
+
+**Renewal where the rail cannot recur** (PIX, crypto, the INITE wallet; ships
+dark behind `SUBSCRIPTION_RENEWALS_ENABLED`): `SUBSCRIPTION_RENEWAL_LEAD_DAYS`
+(default 3) before a period ends, billing opens the next period's order. A
+person who allowed the service on their INITE wallet is charged at period end
+within their limits; everyone else, or a refused wallet, is emailed the pay
+link. Unpaid at period end: `past_due`, the link keeps working through the
+price's `graceDays`, then the subscription ends.
+
+**Customer page**: `https://billing.inite.ai/subscriptions?service=<code>&return_to=<url>`
+shows that service's plans and a link back. `return_to` is honoured only on an
+https origin listed in the service's `metadata.allowedOrigins`.
 | `GET /v1/entitlements/me` | JWT |
 | `GET /v1/entitlements/:userId` | service |
 
@@ -88,6 +136,12 @@ Admin endpoints additionally require the `admin` role in the JWT.
 | `POST /v1/credits/consume` | JWT or service | **Two modes**: flat `{userId, amount}` (legacy, unchanged) or metered `{userId, featureCode, units, modelTier?}` — quota-enforced, returns `creditsCharged`; hard cap → `200 {success:false, error:"Quota exceeded", quota:{...}}` |
 | `POST /v1/credits/adjust` | service only | Signed adjustment |
 | `GET /v1/credits/:userId` | service | Balance lookup |
+| `POST /v1/credits/holds` | service (key or `billing:checkout` token) | Reserve before an LLM call: `{userId, featureCode+units \| amount, modelTier?, idempotencyKey, ttlSeconds?, metadata?}` → `201 {holdId, amount, expiresAt, balanceAfterHold}`; `402 INSUFFICIENT_CREDITS`, `403 QUOTA_EXCEEDED`. See docs/ai-features.md#reserve-before-an-llm-call-holds |
+| `POST /v1/credits/holds/:holdId/settle` | service | `{units? \| amount?, modelTier?}` → `{usageId, charged, released, capped?}`; never more than held; `409 HOLD_RELEASED \| HOLD_EXPIRED` |
+| `POST /v1/credits/holds/:holdId/release` | service | → `{status, released}`; idempotent; `409 HOLD_SETTLED` |
+| `GET /v1/credits/holds/:holdId` | service | The hold and its status |
+| `GET /v1/credits/balance?userId=` | service | `{balance, held, available, resetsAt}` with the calling service |
+| `GET /v1/credits/usage?userId=&from=&to=&groupBy=feature\|actor` | service | Settled usage; `actor` = `metadata.actorUserId` |
 
 ### Assistant & conversations
 
@@ -144,13 +198,20 @@ providers, promo codes, funnel analytics
 
 ## Outbox events (billing → your service)
 
-Every active `Service` with a `webhookUrl` receives all `billing.*` events as
-HTTP POST (headers `x-service-code`, `x-event-type`, `x-event-id`):
+Every active `Service` with a `webhookUrl` receives its own `billing.*` events
+as HTTP POST (headers `x-service-code`, `x-event-type`, `x-event-id`,
+`x-billing-timestamp`, `x-billing-signature: sha256=HMAC(secret, "<timestamp>.<body>")`).
+The secret is the service's webhook secret when an admin made one
+(`POST /v1/admin/services/:id/webhook-secret`, shown once; for services that
+sign in only with a token), its API key otherwise:
 
 ```
 billing.payment.{status_changed,succeeded,failed,refunded}
 billing.entitlement.{granted,revoked}
-billing.subscription.{updated,payment_failed,cancelled,ended,trial_started}
+billing.subscription.{created,updated,payment_failed,cancelled,ended,trial_started}
+billing.subscription.{cancel_scheduled,resumed}
+billing.subscription.{plan_changed,plan_change_scheduled,plan_change_cancelled,plan_change_failed}
+billing.credits.{granted,revoked}
 billing.affiliate.payout.created
 billing.quota.warning
 billing.risk.flagged
