@@ -101,7 +101,14 @@ export class CreditsController {
     // from draining credits booked under another service's scope. A user caller
     // operates on their own balances (optionally body-scoped to a service).
     const serviceId = user.isService ? user.serviceId : body.serviceId;
-    return this.creditsService.consume({ ...body, userId, serviceId });
+    // `earlier` is the ledger's own record of a repeated key, for callers
+    // inside billing. The HTTP answer stays what it was.
+    const { earlier: _earlier, ...result } = await this.creditsService.consume({
+      ...body,
+      userId,
+      serviceId,
+    });
+    return result;
   }
 
   @Post('adjust')

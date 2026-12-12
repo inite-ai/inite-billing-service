@@ -71,7 +71,7 @@ Working on the code instead: [Run from source](#run-from-source).
   invoice documents and revenue recognition. INITE Billing does none of those:
   its invoice is a record per paid order with the provider's receipt link.
   Stripe Billing only charges through Stripe; here Stripe is one adapter
-  beside crypto (ETH/SOL/TON/TRON), Apple and Google in-app purchases, ONE and
+  beside crypto (TRON, TON, Solana, Ethereum and six more EVM networks), Apple and Google in-app purchases, ONE and
   Lava, all driving the same order state machine.
 - **Lago** is also open source and AGPL, and is built for high-volume usage
   events and invoicing on top of them. It hands payment collection to Stripe,
@@ -109,7 +109,7 @@ automation — behind one payment-agnostic state machine, with the payment
 provider reduced to a pluggable adapter.
 
 - **Rail-agnostic by design** — Stripe, ONE, Lava, Apple IAP, Google Play
-  RTDN, and native multi-chain crypto (ETH/SOL/TON/TRON) implement one
+  RTDN, and native multi-chain crypto (TRON, TON, Solana, Ethereum and six more EVM networks) implement one
   `PaymentRailAdapter` interface; the orchestrator state machine
   (`created → open → paid → refunded/failed/expired`) doesn't know which rail paid.
 - **AI-first, not AI-bolted-on** — an embedded Claude assistant with

@@ -12,7 +12,10 @@ import { WalletMerchantsService } from './wallet-merchants.service';
 import { PayFromWalletController } from './pay-from-wallet.controller';
 import { CheckoutModule } from '../checkout/checkout.module';
 import { ServiceAuthGuard } from '../auth/guards/service-auth.guard';
-import { SelfAgentWalletController } from './self-agent-wallet.controller';
+import {
+  AgentPaymentAddressesController,
+  SelfAgentWalletController,
+} from './self-agent-wallet.controller';
 import { SelfAgentWalletService } from './self-agent-wallet.service';
 import { SelfAgentGuard } from './self-agent.guard';
 import { WalletFundController } from './wallet-fund.controller';
@@ -32,6 +35,7 @@ import { KeySealBackfill } from './key-seal-backfill';
     WalletMcpController,
     PayFromWalletController,
     SelfAgentWalletController,
+    AgentPaymentAddressesController,
     WalletFundController,
     TreasuryAdminController,
   ],
@@ -49,6 +53,6 @@ import { KeySealBackfill } from './key-seal-backfill';
     TreasuryService,
     KeySealBackfill,
   ],
-  exports: [WalletMerchantsService],
+  exports: [TreasuryService, WalletMerchantsService],
 })
 export class WalletModule {}
