@@ -2,6 +2,7 @@ import { lookup } from 'node:dns/promises';
 import { lookup as lookupCallback } from 'node:dns';
 import { Agent } from 'undici';
 import { isIP } from 'node:net';
+import { isPrivateAddress } from '../workers/ssrf-guard';
 import { formatUnits, getAddress, isAddress } from 'viem';
 import {
   Authorization,
@@ -45,63 +46,14 @@ export interface SellerResponse {
   truncated: boolean;
 }
 
-/** Private, loopback, link-local and other non-public addresses. */
+/**
+ * Public internet addresses only. The one SSRF judgement billing has, so a
+ * seller URL and a webhook URL cannot disagree about what is internal — the
+ * copy that used to live here took `::ffff:7f00:1` (127.0.0.1 as `new URL`
+ * spells it) for a public address.
+ */
 export function isPublicAddress(ip: string): boolean {
-  if (isIP(ip) === 4) {
-    const [a, b] = ip.split('.').map(Number) as [number, number];
-    return !(
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 198 && (b === 18 || b === 19)) ||
-      a >= 224
-    );
-  }
-  const groups = ipv6Groups(ip);
-  if (!groups) return false;
-  // An IPv4 address carried inside an IPv6 one is judged as the IPv4 address
-  // it reaches: mapped (::ffff:a.b.c.d, which a URL parser writes as
-  // ::ffff:7f00:1), compatible (::a.b.c.d), NAT64 (64:ff9b::/96) and 6to4
-  // (2002:a.b.c.d::/48). Without this ::ffff:7f00:1 read as public.
-  const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
-  const head = groups.slice(0, 5).every((g) => g === 0);
-  if (head && (groups[5] === 0xffff || groups[5] === 0)) {
-    if (groups[5] === 0 && groups[6] === 0 && groups[7] <= 1) return false; // :: and ::1
-    return isPublicAddress(v4(groups[6]!, groups[7]!));
-  }
-  if (groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((g) => g === 0)) {
-    return isPublicAddress(v4(groups[6]!, groups[7]!));
-  }
-  if (groups[0] === 0x2002) return isPublicAddress(v4(groups[1]!, groups[2]!));
-  const first = groups[0]!;
-  return !(
-    (first & 0xfe00) === 0xfc00 || // fc00::/7, unique local
-    (first & 0xffc0) === 0xfe80 || // fe80::/10, link local
-    (first & 0xffc0) === 0xfec0 || // fec0::/10, site local
-    (first & 0xff00) === 0xff00 // multicast
-  );
-}
-
-/** The eight 16-bit groups of an IPv6 address, or null when it is not one. */
-function ipv6Groups(ip: string): number[] | null {
-  let text = ip.toLowerCase().split('%')[0]!;
-  if (isIP(text) !== 6) return null;
-  const quad = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
-  if (quad) {
-    const [a, b, c, d] = quad.slice(1).map(Number) as [number, number, number, number];
-    text = `${text.slice(0, quad.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
-  }
-  const [left, right] = text.split('::') as [string, string | undefined];
-  const parse = (part: string) => (part ? part.split(':').map((g) => parseInt(g, 16)) : []);
-  const l = parse(left);
-  const r = right === undefined ? [] : parse(right);
-  const groups =
-    right === undefined ? l : [...l, ...new Array(8 - l.length - r.length).fill(0), ...r];
-  return groups.length === 8 && groups.every((g) => g >= 0 && g <= 0xffff) ? groups : null;
+  return !isPrivateAddress(ip);
 }
 
 /**

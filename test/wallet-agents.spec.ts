@@ -548,6 +548,7 @@ describe('INITE wallet agents E2E', () => {
       'fec0::1',
       'ff02::1',
       'not-an-address',
+      '64:ff9b::a9fe:a9fe',
     ]) {
       expect(isPublicAddress(ip)).toBe(false);
     }
