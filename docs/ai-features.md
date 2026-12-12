@@ -156,6 +156,48 @@ flowchart TB
   debit --> done["200 · success:true<br/>creditsCharged · remainingBalance"]
 ```
 
+### Reserve before an LLM call: holds
+
+An LLM call's cost is known only after it returns. Hold the most it may cost, make the call, then
+settle by what it used — the rest goes back. A held credit has left `available` at once, so
+parallel calls can never spend the same credits (the balance row lock serialises them).
+
+Service callers only: the service's `x-api-key`, or an INITE Auth `client_credentials` token with
+`billing:checkout` (the same token as `/v1/service-checkout`). Holds and balances are always the
+calling service's own; `userId` is a person or an organisation (`org:<uuid>`).
+
+```bash
+curl -X POST https://billing.inite.ai/v1/credits/holds \
+  -H "Authorization: Bearer <service token>" -H "Content-Type: application/json" \
+  -d '{ "userId": "org:7d0c1a52-…", "featureCode": "edu.tutor.chat", "units": 8000,
+        "modelTier": "sonnet", "idempotencyKey": "chat-msg-42", "ttlSeconds": 300,
+        "metadata": { "actorUserId": "did:key:z6Mk…", "courseId": "c-1" } }'
+```
+
+```json
+// 201
+{ "holdId": "…uuid", "status": "held", "amount": 8, "expiresAt": "…", "balanceAfterHold": 992,
+  "userId": "org:…", "featureCode": "edu.tutor.chat", "modelTier": "sonnet", "createdAt": "…" }
+```
+
+| Call | Answer |
+|---|---|
+| `POST /v1/credits/holds` `{ userId, featureCode+units \| amount, modelTier?, idempotencyKey, ttlSeconds? (1–3600, default 300), description?, metadata? }` | `201` the hold. The same `idempotencyKey` again returns that hold (`replayed: true`) in whatever state it is now — a new hold needs a new key. `402 INSUFFICIENT_CREDITS { required, available }`, `403 QUOTA_EXCEEDED { quota }` |
+| `POST /v1/credits/holds/:holdId/settle` `{ units? \| amount?, modelTier? }` | `200 { holdId, usageId, charged, released, capped? }`. `units` are priced as the hold was (at `modelTier` if given); nothing given charges the whole hold. Retried: the first answer, `replayed: true`. `409 HOLD_RELEASED \| HOLD_EXPIRED` |
+| `POST /v1/credits/holds/:holdId/release` | `200 { holdId, status: "released", released }`; again: the same, `replayed: true`. `409 HOLD_SETTLED` |
+| `GET /v1/credits/holds/:holdId` | The hold: `status` `held \| settled \| released \| expired` |
+| `GET /v1/credits/balance?userId=` | `{ userId, balance, held, available, resetsAt }` — `available` is what a new hold or consume can take, `held` what open holds took, `balance` both |
+| `GET /v1/credits/usage?userId=&from=&to=&groupBy=feature\|actor&featureCode=` | `{ userId, from, to, groupBy, items }` — settled usage only (default the last 30 days); `actor` groups by `metadata.actorUserId` (`null` when none) |
+
+Every refusal carries a stable `code`; another service's hold id is `404 HOLD_NOT_FOUND`.
+
+- **No overage.** A settle for more than was held charges the hold and answers `capped: true`.
+  Size the hold to the most the call may use (e.g. `max_tokens` + the prompt).
+- **Expiry.** A hold not settled within `ttlSeconds` goes back by itself (a sweep every minute, and
+  any read of the hold or the balance); settling it then is `409 HOLD_EXPIRED`.
+- **Ledger.** A hold is a `CreditUsage` row: `type=hold`, then `consume` once settled (its id is
+  the `usageId`), or `release` with amount 0 once released or expired.
+
 Admin UI: `/admin/metering` (features, quotas, usage dashboards);
 users see per-feature breakdowns via `/v1/credits/me/usage/breakdown`.
 

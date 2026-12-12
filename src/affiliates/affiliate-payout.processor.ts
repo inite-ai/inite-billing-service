@@ -1,6 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
 import { PrismaService } from '../common/services/prisma.service';
 import { OutboxService } from '../outbox/outbox.service';
@@ -52,6 +53,12 @@ export class AffiliatePayoutProcessor extends WorkerHost {
       try {
         // Wrap per-affiliate payout logic in a transaction (H12)
         await this.prisma.$transaction(async (tx) => {
+          // The same row lock a withdrawal request takes, so the two never
+          // read one set of unpaid commissions and both pay it.
+          await tx.$queryRaw(Prisma.sql`
+            SELECT id FROM billing.affiliates WHERE id = ${affiliate.id}::uuid FOR UPDATE
+          `);
+
           // Check if payout already exists for this period
           const existingPayout = await tx.affiliatePayout.findFirst({
             where: {
@@ -123,6 +130,7 @@ export class AffiliatePayoutProcessor extends WorkerHost {
             await tx.affiliateCommission.updateMany({
               where: {
                 id: { in: currencyCommissions.map((c) => c.id) },
+                payoutId: null,
               },
               data: {
                 payoutId: payout.id,

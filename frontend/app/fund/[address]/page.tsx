@@ -8,6 +8,7 @@ import QRCode from 'qrcode'
 import { Bot, CreditCard, Loader2, Wallet as WalletIcon, Zap } from 'lucide-react'
 import TokenUSDC from '@web3icons/react/icons/tokens/TokenUSDC'
 import { API_URL } from '@/lib/config'
+import { PayFromWallet } from '@/components/checkout/PayFromWallet'
 import { LedgerShell } from '@/components/ledger/LedgerShell'
 import { CopyField } from '@/components/checkout/CryptoInvoice'
 import { PixInvoice, type PixPayment } from '@/components/checkout/PixInvoice'
@@ -50,6 +51,7 @@ const PIX_AMOUNTS = ['50', '100', '250']
  */
 export default function FundPage() {
   const t = useTranslations('fund')
+  const tw = useTranslations('ownWallet')
   const locale = useLocale()
   const [cardAmount, setCardAmount] = useState('25')
   const { address } = useParams<{ address: string }>()
@@ -58,6 +60,7 @@ export default function FundPage() {
   const [qr, setQr] = useState<string | null>(null)
   const [method, setMethod] = useState<Method>('usdc')
   const [amount, setAmount] = useState('50')
+  const [usdcAmount, setUsdcAmount] = useState('25')
   const [topup, setTopup] = useState<Topup | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -307,6 +310,19 @@ export default function FundPage() {
                   )}
                   <CopyField label={t('address')} value={wallet.address} />
                   <p className="note warn text-xs">{t('usdcWarning')}</p>
+                  <div className="space-y-3 border-t border-[color:var(--line-2)] pt-4">
+                    <label className="block">
+                      <span className="eyebrow mb-2 block">{tw('fundAmount')}</span>
+                      <input
+                        className="field"
+                        inputMode="decimal"
+                        value={usdcAmount}
+                        onChange={(e) => setUsdcAmount(e.target.value)}
+                        aria-label={tw('fundAmount')}
+                      />
+                    </label>
+                    <PayFromWallet to={wallet.address} amount={() => usdcAmount} onSent={load} />
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-4">

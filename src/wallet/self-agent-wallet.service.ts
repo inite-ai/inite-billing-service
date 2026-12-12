@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -25,7 +25,18 @@ import {
 } from '../adapters/crypto/x402/protocol';
 import { TurnkeyRequestError, TurnkeyWallets } from './turnkey-wallets';
 import { WalletService, joinSignature } from './wallet.service';
-import { SelfAgentError, checkKeyStamp, resolveAgentKey } from './self-agent';
+import {
+  UptoPlan,
+  loadPlan,
+  planUpto,
+  storePlan,
+  uptoHeader,
+  uptoPayloads,
+  walletUptoEnabled,
+} from './upto-pay';
+import { SelfAgentError, checkKeyStamp, resolveAgentKey, selfAgentId } from './self-agent';
+import { assertPayee } from './agent-payments.service';
+import { boundNonce, randomNonce, validKey } from './payment-binding';
 import {
   PaymentTerms,
   X402ClientError,
@@ -51,6 +62,10 @@ export interface SelfAgentPayInput {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  /** Repeating the call with the same key and the same request does not pay again. */
+  idempotencyKey?: string;
+  /** The DID of the agent being paid: its published addresses must include the one asked for. */
+  payeeDid?: string;
 }
 
 /**
@@ -118,6 +133,8 @@ export class SelfAgentWalletService {
         balance: balance === null ? null : formatUnits(balance, 6),
         custody: (wallet.ownerPrivateKey ? 'inite' : 'own') as Custody,
         ownerKey: wallet.ownerKey,
+        // Whether anyone may look this address up by the agent's DID.
+        published: wallet.addressPublished,
         createdAt: wallet.createdAt,
       },
       fund: `Send USDC on Base to ${wallet.address}, or give a person ${this.fundUrl(wallet.address)} (QR, PIX). Fees are paid by INITE; the wallet needs no ETH.`,
@@ -182,10 +199,14 @@ export class SelfAgentWalletService {
     const prepared = await this.prepare(did, input);
     const wallet = await this.require(did);
     if (!prepared.payment || !wallet.ownerPrivateKey) return prepared;
+    // Already paid under this key: there is nothing to stamp.
+    if (!('request' in prepared.payment)) return prepared;
+    const leave = (prepared.payment as { permitRequest?: string }).permitRequest;
     return this.confirm(
       did,
       prepared.payment.id,
       await this.stampFor(wallet, prepared.payment.request),
+      leave ? await this.stampFor(wallet, leave) : undefined,
     );
   }
 
@@ -221,6 +242,9 @@ export class SelfAgentWalletService {
     } catch {
       throw new BadRequestException('maxAmount is a USDC amount, e.g. "2.50"');
     }
+    if (input.idempotencyKey !== undefined && !validKey(input.idempotencyKey)) {
+      throw new BadRequestException('idempotencyKey is 16 to 128 characters, no spaces');
+    }
     const url = await checkSellerUrl(input.url).catch((e: Error) => {
       throw new BadRequestException(e.message);
     });
@@ -238,12 +262,15 @@ export class SelfAgentWalletService {
 
     let terms: PaymentTerms;
     try {
-      terms = readTerms(first);
+      terms = readTerms(first, { upto: walletUptoEnabled() });
     } catch (e) {
       if (e instanceof X402ClientError) throw new BadRequestException(e.message);
       throw e;
     }
     const amount = formatUnits(terms.amount, 6);
+    await assertPayee(input.payeeDid, terms.payTo, (_reason, message) => {
+      throw new BadRequestException(message);
+    });
     if (terms.amount > max) {
       throw new BadRequestException(`The site asks ${amount} USDC, more than maxAmount`);
     }
@@ -261,55 +288,122 @@ export class SelfAgentWalletService {
       value: terms.amount,
       validAfter: BigInt(now - 60),
       validBefore: BigInt(now + Math.min(terms.maxTimeoutSeconds, STAMP_WINDOW_SECONDS)),
-      nonce: `0x${randomBytes(32).toString('hex')}`,
+      nonce: input.idempotencyKey
+        ? boundNonce({
+            payer: wallet.id,
+            from: wallet.address,
+            method: call.method,
+            url: url.toString(),
+            body: input.body,
+            asset: usdcAddress(),
+            payTo: terms.payTo,
+            value: terms.amount,
+            key: input.idempotencyKey,
+            ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
+          })
+        : randomNonce(),
     };
-    const request = JSON.stringify({
-      type: 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2',
-      timestampMs: String(Date.now()),
-      organizationId: wallet.subOrganizationId,
-      parameters: {
-        signWith: wallet.address,
-        payload: typedDataPayload(authorization),
-        encoding: 'PAYLOAD_ENCODING_EIP712',
-        hashFunction: 'HASH_FUNCTION_NO_OP',
-      },
-    });
+    // Under an idempotency key the nonce is the request's own, so a repeat
+    // finds the first payment. One already paid is returned as it is; USDC
+    // would settle that nonce only once anyway.
+    const earlier = input.idempotencyKey
+      ? await this.prisma.walletPayment.findFirst({
+          where: { walletId: wallet.id, nonce: authorization.nonce },
+        })
+      : null;
+    if (earlier && ['paid', 'signing'].includes(earlier.status)) {
+      return { payment: { ...describe(earlier), replayed: true } };
+    }
+    const signRequest = (payload: string) =>
+      JSON.stringify({
+        type: 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2',
+        timestampMs: String(Date.now()),
+        organizationId: wallet.subOrganizationId,
+        parameters: {
+          signWith: wallet.address,
+          payload,
+          encoding: 'PAYLOAD_ENCODING_EIP712',
+          hashFunction: 'HASH_FUNCTION_NO_OP',
+        },
+      });
+    // A price that is a maximum is signed as a Permit2 transfer the seller
+    // settles for what the request cost; and, when the chain has no leave
+    // for Permit2 yet, as that leave too, which is a second thing to stamp.
+    let plan: UptoPlan | null = null;
+    if (terms.scheme === 'upto') {
+      const settings = await loadCryptoSettings(this.prisma);
+      try {
+        plan = await planUpto(baseClient(settings?.rpcUrls[X402_CHAIN]), {
+          from: wallet.address as `0x${string}`,
+          terms,
+          nonce: authorization.nonce,
+          validAfter: authorization.validAfter,
+          deadline: authorization.validBefore,
+        });
+      } catch (e) {
+        if (e instanceof X402ClientError) throw new BadRequestException(e.message);
+        throw e;
+      }
+    }
+    const payloads = plan ? uptoPayloads(plan) : null;
+    const request = signRequest(payloads ? payloads.payment : typedDataPayload(authorization));
+    const permitRequest = payloads?.permit ? signRequest(payloads.permit) : null;
     // One payment waits for the stamp at a time.
     await this.prisma.walletPayment.updateMany({
       where: { walletId: wallet.id, status: 'prepared' },
       data: { status: 'expired' },
     });
-    const payment = await this.prisma.walletPayment.create({
-      data: {
-        walletId: wallet.id,
-        url: url.toString().slice(0, 2000),
-        call,
-        terms: {
-          version: terms.version,
-          accepted: terms.accepted,
-          maxTimeoutSeconds: terms.maxTimeoutSeconds,
-        } as any,
-        payTo: terms.payTo,
-        valueRaw: terms.amount.toString(),
-        nonce: authorization.nonce,
-        validAfter: new Date(Number(authorization.validAfter) * 1000),
-        validBefore: new Date(Number(authorization.validBefore) * 1000),
-        request,
-      },
-    });
+    const data = {
+      walletId: wallet.id,
+      url: url.toString().slice(0, 2000),
+      call,
+      terms: {
+        version: terms.version,
+        accepted: terms.accepted,
+        maxTimeoutSeconds: terms.maxTimeoutSeconds,
+        ...(plan ? { upto: storePlan(plan), ...(permitRequest ? { permitRequest } : {}) } : {}),
+      } as any,
+      payTo: terms.payTo,
+      valueRaw: terms.amount.toString(),
+      nonce: authorization.nonce,
+      validAfter: new Date(Number(authorization.validAfter) * 1000),
+      validBefore: new Date(Number(authorization.validBefore) * 1000),
+      request,
+    };
+    // A payment under the same key that was never made is prepared again in its own row.
+    const payment = earlier
+      ? await this.prisma.walletPayment.update({
+          where: { id: earlier.id },
+          data: { ...data, status: 'prepared', httpStatus: null, txHash: null, error: null },
+        })
+      : await this.prisma.walletPayment.create({ data });
     return {
       payment: {
         ...describe(payment),
         description: terms.description ?? null,
         /** Stamp exactly this string with your key (Turnkey ApiKeyStamper), then confirm. */
         request,
-        confirm: `POST /v1/agent-wallet/payments/${payment.id}/confirm { "stamp": "<X-Stamp value>" }`,
+        ...(plan
+          ? {
+              scheme: 'upto',
+              note: 'The amount is the most this request can cost; the site settles what it did cost.',
+            }
+          : {}),
+        ...(permitRequest
+          ? {
+              /** The wallet's leave for Permit2 to move this payment, not on chain yet: stamp it too. */
+              permitRequest,
+              confirm: `POST /v1/agent-wallet/payments/${payment.id}/confirm { "stamp": "<X-Stamp of request>", "permitStamp": "<X-Stamp of permitRequest>" }`,
+            }
+          : {
+              confirm: `POST /v1/agent-wallet/payments/${payment.id}/confirm { "stamp": "<X-Stamp value>" }`,
+            }),
       },
     };
   }
 
   /** The agent stamped the prepared request: sign in Turnkey, pay the seller. */
-  async confirm(did: string, id: string, stamp: string) {
+  async confirm(did: string, id: string, stamp: string, permitStamp?: string) {
     const wallet = await this.require(did);
     const payment = await this.prisma.walletPayment.findFirst({
       where: { id, walletId: wallet.id },
@@ -321,8 +415,21 @@ export class SelfAgentWalletService {
       await this.mark(payment.id, { status: 'expired' });
       throw new ConflictException('This payment expired; prepare it again');
     }
+    const saved = payment.terms as {
+      version: 1 | 2;
+      accepted: Record<string, unknown>;
+      maxTimeoutSeconds: number;
+      upto?: unknown;
+      permitRequest?: string;
+    };
+    if (saved.permitRequest && !permitStamp) {
+      throw new BadRequestException(
+        'This payment has two requests to stamp: send permitStamp, the stamp of permitRequest, with stamp',
+      );
+    }
     try {
       checkKeyStamp(stamp, wallet.ownerKey ?? '');
+      if (saved.permitRequest) checkKeyStamp(permitStamp!, wallet.ownerKey ?? '');
     } catch (error) {
       if (error instanceof SelfAgentError) throw new BadRequestException(error.message);
       throw error;
@@ -334,6 +441,7 @@ export class SelfAgentWalletService {
     if (taken.count === 0) throw new ConflictException('This payment is already under way');
 
     let signature: `0x${string}`;
+    let permitSignature: `0x${string}` | undefined;
     try {
       const result = await this.turnkey.submitKeyStamped(
         SIGN_RAW_PAYLOAD_PATH,
@@ -341,6 +449,14 @@ export class SelfAgentWalletService {
         stamp,
       );
       signature = joinSignature(result.signRawPayloadResult);
+      if (saved.permitRequest) {
+        const leave = await this.turnkey.submitKeyStamped(
+          SIGN_RAW_PAYLOAD_PATH,
+          saved.permitRequest,
+          permitStamp!,
+        );
+        permitSignature = joinSignature(leave.signRawPayloadResult);
+      }
     } catch (error: any) {
       await this.mark(payment.id, { status: 'failed', error: String(error?.message ?? error) });
       if (error instanceof TurnkeyRequestError && error.status < 500) {
@@ -349,13 +465,9 @@ export class SelfAgentWalletService {
       throw new ServiceUnavailableException('The wallet could not sign; try again');
     }
 
-    const saved = payment.terms as {
-      version: 1 | 2;
-      accepted: Record<string, unknown>;
-      maxTimeoutSeconds: number;
-    };
     const terms: PaymentTerms = {
       version: saved.version,
+      scheme: saved.upto ? 'upto' : 'exact',
       accepted: saved.accepted,
       amount: BigInt(payment.valueRaw),
       payTo: payment.payTo as `0x${string}`,
@@ -375,7 +487,12 @@ export class SelfAgentWalletService {
     });
     const second = await callSeller(url, {
       ...call,
-      headers: { ...call.headers, ...paymentHeader(terms, authorization, signature) },
+      headers: {
+        ...call.headers,
+        ...(saved.upto
+          ? uptoHeader(terms, loadPlan(saved.upto), signature, permitSignature)
+          : paymentHeader(terms, authorization, signature)),
+      },
     }).catch((e: Error) => ({
       status: 0,
       headers: {} as Record<string, string>,
@@ -400,6 +517,57 @@ export class SelfAgentWalletService {
           }),
       response: answer(second),
     };
+  }
+
+  /**
+   * Publish, or stop publishing, the wallet's address under the agent's DID.
+   * The agent's choice: the address receives money, and the link from a DID
+   * to it is public once published.
+   */
+  async publish(did: string, published: boolean) {
+    const wallet = await this.find(did);
+    if (!wallet) throw new NotFoundException('The agent has no wallet yet: POST /v1/agent-wallet');
+    await this.prisma.wallet.update({
+      where: { id: wallet.id },
+      data: { addressPublished: published },
+    });
+    return {
+      published,
+      addresses: published ? this.addressesOf(wallet) : [],
+      lookup: this.lookupUrl(did),
+    };
+  }
+
+  /** Where anyone reads an agent's published addresses: the URL its DID document points to. */
+  lookupUrl(did: string): string {
+    const base = (this.config.get<string>('FRONTEND_URL') || 'https://billing.inite.ai').replace(
+      /\/$/,
+      '',
+    );
+    return `${base}/v1/agent-payment-addresses?did=${encodeURIComponent(did)}`;
+  }
+
+  /**
+   * The addresses an agent published, for whoever is about to pay it. Null
+   * for an agent that published none, has no wallet, or is not an agent of
+   * this issuer: one answer for all three, so the lookup does not say which
+   * agents hold a wallet.
+   */
+  async paymentAddresses(did: string) {
+    if (typeof did !== 'string' || !selfAgentId(did, this.issuer())) return null;
+    const wallet = await this.find(did);
+    if (!wallet?.addressPublished) return null;
+    return { did, addresses: this.addressesOf(wallet) };
+  }
+
+  private addressesOf(wallet: Wallet) {
+    return [
+      {
+        network: X402_NETWORK,
+        asset: `${X402_NETWORK}/erc20:${usdcAddress().toLowerCase()}`,
+        address: wallet.address,
+      },
+    ];
   }
 
   private find(did: string): Promise<Wallet | null> {

@@ -49,6 +49,8 @@ class ApproveAgentDto {
   @IsString() @MaxLength(12) daily!: string;
   @IsString() @MaxLength(12) monthly!: string;
   @IsOptional() @IsArray() @IsString({ each: true }) merchants?: string[];
+  /** Receiving addresses the agent may pay; with none, any address a listed site names. */
+  @IsOptional() @IsArray() @IsString({ each: true }) payees?: string[];
 }
 
 class AllowSiteDto {
