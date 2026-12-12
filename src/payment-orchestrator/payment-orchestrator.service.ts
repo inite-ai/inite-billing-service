@@ -17,6 +17,7 @@ import {
 } from '../common/interfaces/payment-rail-adapter.interface';
 import { ConnectorRegistry } from '../common/connectors/connector-registry.service';
 import { Connector, RenewalEvidence } from '../common/connectors/connector.interface';
+import { definedCredits, orderCompanyId, subscriptionCompanyId } from '../credits/credit-company';
 import { calculatePeriodEnd, orderAccessEndsAt } from './period.util';
 import { noteForOperator } from './operator-items';
 import { lockPaymentPath } from './lock-order';
@@ -24,6 +25,7 @@ import { bookedFor, chargeNamed, paidAgainAfter, subscriptionOfOrder } from './s
 import { reconcileAmount } from '../workers/reconcile-amount';
 import { isValidTransition, IntentStatus } from '../common/types/payment-state.types';
 import { OutboxService } from '../outbox/outbox.service';
+import { holdCommitmentForOrder, voidCommitmentForOrder } from '../commitments/commitment-hold';
 import { AffiliatesService } from '../affiliates/affiliates.service';
 import { FunnelService } from '../funnel/funnel.service';
 import { CreditsService } from '../credits/credits.service';
@@ -546,8 +548,16 @@ export class PaymentOrchestratorService implements OnModuleInit {
       await this.handleSubscriptionPayment(order, tx, paidBy);
     }
 
+    // A stake: the money is now held against its promise, in this same
+    // transaction (docs/commitments.md). A deposit is not a sale, so it earns
+    // no affiliate commission.
+    const isStake = await holdCommitmentForOrder(order, tx, {
+      outbox: this.outboxService,
+      credits: this.creditsService,
+    });
+
     // Handle affiliate commission (only for first payment)
-    await this.handleAffiliateCommission(order, tx);
+    if (!isStake) await this.handleAffiliateCommission(order, tx);
 
     // Grant credits if product defines them
     await this.handleCreditsGrant(order, tx);
@@ -659,6 +669,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
     });
 
     await this.releasePromoCodeUsage(order.id, tx);
+    await voidCommitmentForOrder(order.id, tx, { outbox: this.outboxService });
 
     // Emit event
     await this.outboxService.emit(
@@ -1208,6 +1219,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
       );
     }
 
+    const companyId = await subscriptionCompanyId(tx, subscription);
     const order = await tx.order.create({
       data: {
         userId: subscription.userId,
@@ -1225,6 +1237,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
           subscription_id: subscription.id,
           provider_charge_id: evidence.chargeId,
           ...(evidence.aliases?.length ? { provider_charge_aliases: evidence.aliases } : {}),
+          ...(companyId ? { company_id: companyId } : {}),
         },
       },
     });
@@ -1553,23 +1566,34 @@ export class PaymentOrchestratorService implements OnModuleInit {
   }
 
   /**
-   * Grant credits if product metadata defines creditsPerPeriod or credits
+   * Grant the credits an order bought, once per order. A subscription grants
+   * what its product defines per period; a one-time order grants what its
+   * price defines (a pack is sold in sizes, one price each), or failing that
+   * its product. Never both.
    */
   private async handleCreditsGrant(order: any, tx: any): Promise<void> {
-    const product = order.price?.product;
+    const price = order.price;
+    const product = price?.product;
     if (!product) return;
 
-    const metadata = product.metadata || {};
-    const creditsPerPeriod = metadata.creditsPerPeriod || metadata.credits;
-    if (!creditsPerPeriod) return;
+    const kind = subscriptionOrderKind(order);
+    const isSubscription = order.mode === 'SUBSCRIPTION' || !!kind;
+    const productCredits = definedCredits(
+      product.metadata?.creditsPerPeriod || product.metadata?.credits,
+    );
+    const amount = isSubscription
+      ? productCredits
+      : (definedCredits(price.metadata?.credits) ?? productCredits);
+    if (!amount) return;
 
     const serviceId = product.serviceId;
+    const companyId = orderCompanyId(order.metadata);
 
     // Credits are granted on the SAME transaction as the payment (tx) — never a
     // separate one. A failure here must roll the whole fulfilment back (the
     // webhook then retries) rather than be swallowed, otherwise a paid order can
     // silently grant nothing, and a later rollback would leave phantom credits.
-    if (order.mode === 'SUBSCRIPTION' || subscriptionOrderKind(order)) {
+    if (isSubscription) {
       // For subscriptions, find the subscription to get period end
       const subscription = order.subscriptionId
         ? await tx.subscription.findUnique({ where: { id: order.subscriptionId } })
@@ -1589,10 +1613,16 @@ export class PaymentOrchestratorService implements OnModuleInit {
         {
           userId: order.userId,
           serviceId,
-          newBalance: creditsPerPeriod,
+          newBalance: amount,
           resetsAt: periodEnd,
           // Stamped so a refund of this order can find what it granted.
           orderId: order.id,
+          source: {
+            source: 'subscription',
+            periodStart: subscription?.currentPeriodStart ?? undefined,
+            periodEnd,
+            companyId,
+          },
         },
         tx,
       );
@@ -1601,9 +1631,10 @@ export class PaymentOrchestratorService implements OnModuleInit {
         {
           userId: order.userId,
           serviceId,
-          amount: creditsPerPeriod,
+          amount,
           description: `Credits from order ${order.id}`,
           orderId: order.id,
+          source: { source: 'pack', companyId },
         },
         tx,
       );
@@ -1808,6 +1839,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
           serviceId: grant.creditBalance.serviceId ?? undefined,
           amount: grant.amount,
           orderId: order.id,
+          grant: { id: grant.id, metadata: grant.metadata },
         },
         tx,
       );

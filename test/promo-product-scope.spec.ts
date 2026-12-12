@@ -50,6 +50,30 @@ describe('promo codes scope by product', () => {
     expect(r.errorCode).toBe('wrong_product');
   });
 
+  /** A top-up is paid out in USDC at the list price: a code on it is free money. */
+  it('refuses any code on a wallet top-up, scoped or not', async () => {
+    for (const productCodes of [[], ['inite-wallet-topup']]) {
+      const prisma = {
+        promoCode: { findUnique: jest.fn().mockResolvedValue({ ...base, productCodes }) },
+        promoCodeUsage: { count: jest.fn().mockResolvedValue(0) },
+        price: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'price1',
+            amount: 100,
+            product: {
+              code: 'inite-wallet-topup',
+              serviceId: null,
+              metadata: { walletTopup: true },
+            },
+          }),
+        },
+      } as never;
+      const r = await new PromoCodesService(prisma).validatePromoCode('ATLAS50', 'price1', 'u1');
+      expect(r.isValid).toBe(false);
+      expect(r.errorCode).toBe('wrong_product');
+    }
+  });
+
   it('allows the product it was cut for', async () => {
     const svc = serviceWith({ productCodes: ['inite-atlas-premium'] }, 'inite-atlas-premium');
     expect((await svc.validatePromoCode('ATLAS50', 'price1', 'u1')).isValid).toBe(true);

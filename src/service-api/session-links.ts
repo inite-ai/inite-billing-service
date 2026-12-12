@@ -44,7 +44,6 @@ export class SessionLinksService {
    * One more link to a renewal's page, for a letter: the page does not move,
    * and a letter sent on the last day must not kill the link in the first one.
    * The newest is also the one link older code knows, so a rollback keeps it.
-   * (`reopen`, which replaced a session's link, had no caller left and went.)
    */
   async addRenewalLink(orderId: string, locale?: string): Promise<SessionLinks | null> {
     const link = newCheckoutLink();
@@ -63,6 +62,27 @@ export class SessionLinksService {
        WHERE id = ${orderId}::uuid AND status = 'created'
     `;
     if (added !== 1) return null;
+    return this.withX402({
+      sessionId: orderId,
+      checkoutUrl: `${checkoutPageUrl(resolveFrontendUrl(this.config), orderId, locale)}#t=${link.token}`,
+    });
+  }
+
+  /**
+   * A new link for an unpaid session whose first link the product no longer
+   * has (the person closed the page): a commitment asked for again. Only the
+   * hash is stored, so the old token cannot be shown again: the link rotates
+   * and every earlier one stops working.
+   */
+  async reopen(orderId: string, locale?: string): Promise<SessionLinks | null> {
+    const link = newCheckoutLink();
+    const rotated = await this.prisma.$executeRaw`
+      UPDATE billing.orders
+         SET metadata = (COALESCE(metadata, '{}'::jsonb) - 'linkTokenHashes')
+               || jsonb_build_object('linkTokenHash', ${link.hash}::text)
+       WHERE id = ${orderId}::uuid AND status = 'created'
+    `;
+    if (rotated !== 1) return null;
     return this.withX402({
       sessionId: orderId,
       checkoutUrl: `${checkoutPageUrl(resolveFrontendUrl(this.config), orderId, locale)}#t=${link.token}`,

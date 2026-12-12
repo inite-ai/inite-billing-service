@@ -128,6 +128,30 @@ describe('MCP server registration', () => {
     });
   });
 
+  it('takes the price of a credit for x402 only as a whole positive amount, on credit pricing', async () => {
+    const { prisma, service } = build(row());
+    await service.register('svc-a', input({ x402CreditPrice: '10000' }));
+    expect(prisma.mcpServer.create.mock.calls[0][0].data.x402CreditPrice).toBe('10000');
+
+    for (const bad of ['0', '0.01', '-5', '1e4', 10000, '']) {
+      await expect(
+        service.register('svc-a', input({ x402CreditPrice: bad as any })),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+    await expect(
+      service.register(
+        'svc-a',
+        input({ x402CreditPrice: '10000', featureCode: 'chat', creditsPerCall: undefined }),
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.register('svc-a', input({ x402CreditPrice: '10000', pricingMode: 'free' })),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await service.update('svc-a', 'srv-1', { x402CreditPrice: null });
+    expect(prisma.mcpServer.update.mock.calls[0][0].data.x402CreditPrice).toBeNull();
+  });
+
   it('does not re-check the upstream when it did not change', async () => {
     const { service } = build(row());
     guard.mockClear();

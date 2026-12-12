@@ -17,6 +17,7 @@ import toast from 'react-hot-toast';
 import RecommendedOffers from '@/components/dashboard/RecommendedOffers';
 import { getErrorMessage, getErrorStatus } from '@/lib/api-error';
 import { CryptoInvoice, type CryptoPayment } from '@/components/checkout/CryptoInvoice';
+import { API_URL } from '@/lib/config';
 import { RedirectWaiting } from '@/components/checkout/RedirectWaiting';
 import { PixInvoice, showablePix, type PixPayment } from '@/components/checkout/PixInvoice';
 import { CryptoAssetIcon } from '@/components/checkout/CryptoAssetIcon';
@@ -733,6 +734,7 @@ export default function CheckoutPage() {
               renewing={payLoading}
               onRenew={handlePay}
               onChangeNetwork={() => setPayment(null)}
+              signed={linkToken && link.headers ? { url: `${API_URL}/v1/x402/sessions/${sessionId}`, linkHeaders: link.headers } : undefined}
             />
           ) : (
             <>

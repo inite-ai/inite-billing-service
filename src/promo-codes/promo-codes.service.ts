@@ -88,6 +88,12 @@ export class PromoCodesService {
       return { isValid: false, error: 'not_found', errorCode: 'not_found' };
     }
 
+    // A wallet top-up is paid out in USDC, a dollar for a dollar. No code
+    // takes anything off it, whatever the code's scope says.
+    if ((price.product.metadata as Record<string, any> | null)?.walletTopup === true) {
+      return { isValid: false, error: 'wrong_product', errorCode: 'wrong_product' };
+    }
+
     // Check service scope
     if (promoCode.serviceId) {
       if (price.product.serviceId !== promoCode.serviceId) {

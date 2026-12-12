@@ -55,6 +55,30 @@ export class RegisterMcpServerDto {
   creditsPerCall?: number;
 
   @ApiPropertyOptional({
+    description:
+      'Credits for a call of a named tool, e.g. {"report": 20}. A tool not named costs creditsPerCall.',
+  })
+  @IsOptional()
+  @IsObject()
+  toolPrices?: Record<string, number>;
+
+  @ApiPropertyOptional({
+    description:
+      'What one credit costs a caller who pays a call directly by x402, in USDC smallest units (a string, "10000" is 0.01 USDC). Absent: the server is paid from the credit balance only.',
+  })
+  @IsOptional()
+  @IsString()
+  x402CreditPrice?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'The prices are ceilings: your server says in each result what the call used (`_meta["ai.inite/paid-calls"].usage`, whole credits) and that is charged, never more than the price.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  usagePriced?: boolean;
+
+  @ApiPropertyOptional({
     description: 'Charge through an existing metered feature instead, bringing its quotas along.',
   })
   @IsOptional()
@@ -125,6 +149,21 @@ export class UpdateMcpServerDto {
   @IsInt()
   @Min(0)
   creditsPerCall?: number;
+
+  @ApiPropertyOptional({ description: 'Per-tool prices; null removes them.' })
+  @IsOptional()
+  @IsObject()
+  toolPrices?: Record<string, number> | null;
+
+  @ApiPropertyOptional({ description: 'Price of a credit for x402, see above; null removes it.' })
+  @IsOptional()
+  @IsString()
+  x402CreditPrice?: string | null;
+
+  @ApiPropertyOptional({ description: 'Prices are ceilings, see above.' })
+  @IsOptional()
+  @IsBoolean()
+  usagePriced?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()

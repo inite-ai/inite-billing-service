@@ -1,7 +1,7 @@
 export const metadata = {
   title: 'Accept stablecoins',
   description:
-    'USDT and USDC on TRON, TON, Ethereum and Solana, paid straight into your own wallets — how invoices are recognised, confirmed and reconciled.',
+    'USDT and USDC on TRON, TON, Solana, Ethereum and six more EVM networks, paid straight into your own wallets — how invoices are recognised, confirmed and reconciled.',
   alternates: { canonical: '/docs/crypto' },
 }
 
@@ -54,6 +54,19 @@ no two open invoices ever share one, even when two checkouts race for the same p
 The checkout shows the amount with the identifying digits set apart, a copy button, a QR code (an
 EIP-681 / Solana Pay / `ton://` link where the chain has a standard), a countdown, and a warning
 naming the network.
+
+On a **USDC on Base** invoice there is also **Pay from a wallet in this browser**. It finds the
+wallet extensions in the customer's browser (MetaMask, Rabby, Coinbase Wallet and others, by
+EIP-6963) and asks the wallet for the exact amount, so nothing is copied by hand:
+
+- when the order was opened by your checkout link and [x402](/docs/wallet) is set up, the wallet
+  **signs** the invoice and billing sends the transfer. The customer pays no network fee and needs
+  no ETH;
+- otherwise the wallet **sends** an ordinary USDC transfer for the exact amount.
+
+Either way the payment arrives as a transfer into your wallet and is matched like any other.
+Mobile wallets by QR code (WalletConnect) are not supported; the QR code and the address work for
+them as before.
 
 ## Set it up
 

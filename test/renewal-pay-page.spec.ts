@@ -168,6 +168,27 @@ describe('the renewal pay page and its letters', () => {
     }
   });
 
+  it('a link that replaces the others stops every earlier one, and none is made for a paid order', async () => {
+    const sub = await plan();
+    await at('2026-04-07T12:00:00Z');
+    const { renewalOrderId: id } = await prisma.subscription.findUnique({ where: { id: sub.id } });
+    const tokenOf = (url: string) => decodeURIComponent(new URL(url).hash.slice(3));
+    const earlier = [
+      tokenOf((await links.addRenewalLink(id))!.checkoutUrl),
+      tokenOf((await links.addRenewalLink(id))!.checkoutUrl),
+    ];
+    const fresh = tokenOf((await links.reopen(id))!.checkoutUrl);
+    const { metadata } = await prisma.order.findUnique({ where: { id } });
+    expect(checkoutLinkMatches(metadata, fresh)).toBe(true);
+    expect(earlier.map((t) => checkoutLinkMatches(metadata, t))).toEqual([false, false]);
+    expect(metadata.linkTokenHashes).toBeUndefined();
+
+    await prisma.order.update({ where: { id }, data: { status: 'paid' } });
+    expect(await links.reopen(id)).toBeNull();
+    const after = await prisma.order.findUnique({ where: { id } });
+    expect(after.metadata.linkTokenHash).toBe(hashCheckoutLink(fresh));
+  });
+
   it('no answer of the API carries a link hash', async () => {
     const sub = await plan();
     await at('2026-04-07T12:00:00Z');
