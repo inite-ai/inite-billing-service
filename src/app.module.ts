@@ -40,6 +40,7 @@ import { InsightsModule } from './insights/insights.module';
 import { SubscriptionLifecycleModule } from './subscription-lifecycle/subscription-lifecycle.module';
 import { CommitmentsModule } from './commitments/commitments.module';
 import { ServiceApiModule } from './service-api/service-api.module';
+import { MerchantsModule } from './merchants/merchants.module';
 
 @Module({
   imports: [
@@ -85,6 +86,7 @@ import { ServiceApiModule } from './service-api/service-api.module';
     RiskModule,
     InsightsModule,
     ServiceApiModule,
+    MerchantsModule,
     SubscriptionLifecycleModule,
     CommitmentsModule,
   ],
