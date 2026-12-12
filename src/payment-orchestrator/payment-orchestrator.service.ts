@@ -14,6 +14,7 @@ import { PrismaService } from '../common/services/prisma.service';
 import { PaymentRailAdapter } from '../common/interfaces/payment-rail-adapter.interface';
 import { ConnectorRegistry } from '../common/connectors/connector-registry.service';
 import { Connector } from '../common/connectors/connector.interface';
+import { definedCredits, orderCompanyId, subscriptionCompanyId } from '../credits/credit-company';
 import { calculatePeriodEnd, orderAccessEndsAt } from './period.util';
 import { reconcileAmount } from '../workers/reconcile-amount';
 import {
@@ -22,10 +23,17 @@ import {
   IntentStatus,
 } from '../common/types/payment-state.types';
 import { OutboxService } from '../outbox/outbox.service';
+import { holdCommitmentForOrder, voidCommitmentForOrder } from '../commitments/commitment-hold';
 import { AffiliatesService } from '../affiliates/affiliates.service';
 import { FunnelService } from '../funnel/funnel.service';
 import { CreditsService } from '../credits/credits.service';
 import { MerchantRailsService } from '../merchants/merchant-rails.service';
+import {
+  applyPlanChangeNow,
+  applyPlanChangePayment,
+  applyRenewalPayment,
+  subscriptionOrderKind,
+} from './subscription-changes';
 
 /**
  * Interactive-transaction budget for the deep payment-fulfilment chain
@@ -360,7 +368,14 @@ export class PaymentOrchestratorService implements OnModuleInit {
       },
     });
 
-    if (order.mode === 'PAYMENT') {
+    // A renewal or a plan change billing opened is a one-off payment to the
+    // rail but a subscription to us (subscription-changes.ts).
+    const subscriptionKind = subscriptionOrderKind(order);
+    if (subscriptionKind?.kind === 'renewal') {
+      await applyRenewalPayment(this.changeDeps(), tx, order, subscriptionKind.meta);
+    } else if (subscriptionKind?.kind === 'plan_change') {
+      await applyPlanChangePayment(this.changeDeps(), tx, order, subscriptionKind.meta);
+    } else if (order.mode === 'PAYMENT') {
       // Grant entitlements for one-time payment
       await this.grantEntitlementsForOrder(order, tx);
     } else if (order.mode === 'SUBSCRIPTION') {
@@ -368,9 +383,17 @@ export class PaymentOrchestratorService implements OnModuleInit {
       await this.handleSubscriptionPayment(order, tx);
     }
 
+    // A stake: the money is now held against its promise, in this same
+    // transaction (docs/commitments.md). A deposit is not a sale, so it earns
+    // no affiliate commission.
+    const isStake = await holdCommitmentForOrder(order, tx, {
+      outbox: this.outboxService,
+      credits: this.creditsService,
+    });
+
     // Handle affiliate commission (only for first payment). Not on a
     // merchant's sale: that money is the merchant's, never INITE's to share.
-    if (!order.merchantId) await this.handleAffiliateCommission(order, tx);
+    if (!isStake && !order.merchantId) await this.handleAffiliateCommission(order, tx);
 
     // Grant credits if product defines them
     await this.handleCreditsGrant(order, tx);
@@ -415,7 +438,9 @@ export class PaymentOrchestratorService implements OnModuleInit {
     // revoked below, and subscription access is granted with
     // `source: 'subscription'`. The customer kept the product after getting
     // their money back, and the next period would have billed them again.
-    if (order.mode === 'SUBSCRIPTION') {
+    // A refunded renewal ends the period it paid for the same way. A refunded
+    // upgrade difference does not undo the upgrade: that is an admin's call.
+    if (order.mode === 'SUBSCRIPTION' || subscriptionOrderKind(order)?.kind === 'renewal') {
       await this.endSubscriptionForRefundedOrder(order, tx);
     }
 
@@ -485,6 +510,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
     });
 
     await this.releasePromoCodeUsage(order.id, tx);
+    await voidCommitmentForOrder(order.id, tx, { outbox: this.outboxService });
 
     // Emit event
     await this.outboxService.emit(
@@ -620,6 +646,9 @@ export class PaymentOrchestratorService implements OnModuleInit {
     });
 
     const isRenewal = !!subscription;
+    // A no-card trial (startTrial) has no rail; its first payment is the
+    // plan's first payment.
+    const wasUnpaidTrial = subscription?.status === 'trialing' && !subscription?.rail;
 
     if (subscription) {
       // Update existing subscription. Only overwrite provider linkage if it
@@ -719,6 +748,25 @@ export class PaymentOrchestratorService implements OnModuleInit {
       );
     }
 
+    // The first payment of a plan is its own event: `updated` fires on every
+    // renewal too, and a service could not tell a new customer from a
+    // returning period. `updated` still fires, for services that read it.
+    if (!isRenewal || wasUnpaidTrial) {
+      await this.outboxService.emit(
+        'billing.subscription.created',
+        {
+          subscription_id: subscription.id,
+          user_id: order.userId,
+          status: subscription.status,
+          price_code: price.code,
+          rail: subscription.rail ?? null,
+          current_period_end: periodEnd.toISOString(),
+          order_id: order.id,
+        },
+        { serviceId: product.serviceId ?? null, tx: tx },
+      );
+    }
+
     await this.outboxService.emit(
       'billing.subscription.updated',
       {
@@ -728,6 +776,22 @@ export class PaymentOrchestratorService implements OnModuleInit {
         current_period_end: periodEnd.toISOString(),
       },
       { serviceId: product.serviceId ?? null, tx: tx },
+    );
+  }
+
+  private changeDeps() {
+    return { outbox: this.outboxService, logger: this.logger };
+  }
+
+  /**
+   * Move a live subscription onto another price now, with no payment: a plan
+   * change during a no-card trial, or one whose prorated difference is zero.
+   * Entitlements move with it; a paid change comes through handleOrderPaid.
+   */
+  async changePlanWithoutPayment(subscriptionId: string, toPrice: any): Promise<boolean> {
+    return this.prisma.$transaction(
+      (tx) => applyPlanChangeNow(this.changeDeps(), tx, { subscriptionId, toPrice }),
+      FULFILMENT_TX_OPTIONS,
     );
   }
 
@@ -847,6 +911,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
       return;
     }
 
+    const companyId = await subscriptionCompanyId(tx, subscription);
     const order = await tx.order.create({
       data: {
         userId: subscription.userId,
@@ -860,6 +925,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
           renewal: true,
           subscription_id: subscription.id,
           provider_charge_id: renewalChargeId,
+          ...(companyId ? { company_id: companyId } : {}),
         },
       },
     });
@@ -1099,23 +1165,34 @@ export class PaymentOrchestratorService implements OnModuleInit {
   }
 
   /**
-   * Grant credits if product metadata defines creditsPerPeriod or credits
+   * Grant the credits an order bought, once per order. A subscription grants
+   * what its product defines per period; a one-time order grants what its
+   * price defines (a pack is sold in sizes, one price each), or failing that
+   * its product. Never both.
    */
   private async handleCreditsGrant(order: any, tx: any): Promise<void> {
-    const product = order.price?.product;
+    const price = order.price;
+    const product = price?.product;
     if (!product) return;
 
-    const metadata = product.metadata || {};
-    const creditsPerPeriod = metadata.creditsPerPeriod || metadata.credits;
-    if (!creditsPerPeriod) return;
+    const kind = subscriptionOrderKind(order);
+    const isSubscription = order.mode === 'SUBSCRIPTION' || !!kind;
+    const productCredits = definedCredits(
+      product.metadata?.creditsPerPeriod || product.metadata?.credits,
+    );
+    const amount = isSubscription
+      ? productCredits
+      : (definedCredits(price.metadata?.credits) ?? productCredits);
+    if (!amount) return;
 
     const serviceId = product.serviceId;
+    const companyId = orderCompanyId(order.metadata);
 
     // Credits are granted on the SAME transaction as the payment (tx) — never a
     // separate one. A failure here must roll the whole fulfilment back (the
     // webhook then retries) rather than be swallowed, otherwise a paid order can
     // silently grant nothing, and a later rollback would leave phantom credits.
-    if (order.mode === 'SUBSCRIPTION') {
+    if (isSubscription) {
       // For subscriptions, find the subscription to get period end
       const subscription = await tx.subscription.findFirst({
         where: {
@@ -1133,10 +1210,16 @@ export class PaymentOrchestratorService implements OnModuleInit {
         {
           userId: order.userId,
           serviceId,
-          newBalance: creditsPerPeriod,
+          newBalance: amount,
           resetsAt: periodEnd,
           // Stamped so a refund of this order can find what it granted.
           orderId: order.id,
+          source: {
+            source: 'subscription',
+            periodStart: subscription?.currentPeriodStart ?? undefined,
+            periodEnd,
+            companyId,
+          },
         },
         tx,
       );
@@ -1145,9 +1228,10 @@ export class PaymentOrchestratorService implements OnModuleInit {
         {
           userId: order.userId,
           serviceId,
-          amount: creditsPerPeriod,
+          amount,
           description: `Credits from order ${order.id}`,
           orderId: order.id,
+          source: { source: 'pack', companyId },
         },
         tx,
       );
@@ -1235,6 +1319,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
           serviceId: grant.creditBalance.serviceId ?? undefined,
           amount: grant.amount,
           orderId: order.id,
+          grant: { id: grant.id, metadata: grant.metadata },
         },
         tx,
       );

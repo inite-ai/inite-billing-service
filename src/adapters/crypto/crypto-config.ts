@@ -23,6 +23,12 @@ export interface X402Settings {
   relayerAddress?: string;
   /** The Turnkey API user the policy is written for — only to fill the policy in for the admin. */
   turnkeyUserId?: string;
+  /**
+   * Where x402 payments for single MCP tool calls land. Never one of the
+   * rail's `wallets`: a transfer into those is matched to an open invoice by
+   * its amount, so a tool call paid there could settle somebody's order.
+   */
+  callsAddress?: string;
 }
 
 export interface CryptoSettings {
@@ -126,8 +132,19 @@ export function parseCryptoSettings(
           ? text(config.x402?.relayerAddress)
           : undefined,
       turnkeyUserId: text(config.x402?.turnkeyUserId),
+      callsAddress: callsAddress(text(config.x402?.callsAddress), wallets),
     },
   };
+}
+
+/** A well-formed address that is not a wallet invoices are paid to; anything else is dropped. */
+function callsAddress(
+  value: string | undefined,
+  wallets: Partial<Record<ChainId, string>>,
+): string | undefined {
+  if (!value || !isValidAddress('ETH', value)) return undefined;
+  const taken = Object.values(wallets).some((w) => w?.toLowerCase() === value.toLowerCase());
+  return taken ? undefined : value;
 }
 
 export async function loadCryptoSettings(prisma: PrismaService): Promise<CryptoSettings | null> {

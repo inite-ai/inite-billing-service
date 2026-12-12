@@ -375,7 +375,13 @@
     "creditsPerPeriodCount": "{count} créditos por periodo",
     "detailIncludes": "Qué incluye",
     "detailService": "Servicio",
-    "detailProduct": "Producto"
+    "detailProduct": "Producto",
+    "backToService": "Volver a {service}",
+    "serviceTitle": "Tus planes en {service}",
+    "scheduledChange": "Pasa a {plan} el {date}",
+    "renewsByLink": "Se renueva con un enlace de pago enviado antes del {date}",
+    "heldByOrganization": "Tu organización",
+    "orgManagersOnly": "Solo un propietario o administrador de tu organización puede cambiar o cancelar este plan."
   },
   "catalog": {
     "title": "Precios",
@@ -1535,6 +1541,7 @@
         "organizationId": "ID de la organización en Turnkey",
         "relayerAddress": "Billetera de comisiones (cuenta Turnkey, 0x…)",
         "turnkeyUserId": "ID del usuario de API en Turnkey (para la política)",
+        "callsAddress": "Dirección para llamadas MCP pagadas con x402 (0x…, no una billetera receptora)",
         "balance": "Saldo de la billetera de comisiones: {eth} ETH",
         "save": "Guardar",
         "saved": "Configuración de x402 guardada",
@@ -1551,7 +1558,9 @@
         "policyTitle": "Política de Turnkey: liquidación",
         "policyHint": "Cree esta política en Turnkey. Permite al usuario de API firmar solo la liquidación de autorizaciones de USDC en Base: pagos x402 hacia nuestra billetera y retiros de billeteras INITE, con límite de comisión. El destinatario y el monto los fija la firma del pagador.",
         "walletsPolicyTitle": "Política de Turnkey: billeteras INITE",
-        "walletsPolicyHint": "Cree esta política para el mismo usuario de API. Permite a billing abrir billeteras INITE, cada una en una suborganización cuyo único usuario root es la passkey de la persona. Billing no puede firmar dentro de ellas. Billeteras abiertas: {count}."
+        "walletsPolicyHint": "Cree esta política para el mismo usuario de API. Permite a billing abrir billeteras INITE, cada una en una suborganización cuyo único usuario root es la passkey de la persona. Billing no puede firmar dentro de ellas. Billeteras abiertas: {count}.",
+        "uptoPolicyTitle": "Política de Turnkey: x402 upto",
+        "uptoPolicyHint": "Solo hace falta para servidores MCP con precio por uso pagados con el esquema upto de x402 (MCP_X402_UPTO_ENABLED). Permite al usuario de API llamar a settle en el proxy upto de x402 en Base, con un tope de comisión. La firma del pagador fija el destinatario y el máximo; esta billetera elige el importe hasta ese máximo."
       }
     }
   },
@@ -1717,5 +1726,18 @@
     "cardButton": "Pagar ${amount} con tarjeta",
     "cardNote": "Tras el pago, {amount} USDC llegan a esta billetera en un par de minutos.",
     "cardFailed": "No se pudo iniciar el pago con tarjeta"
+  },
+  "ownWallet": {
+    "button": "Pagar desde una wallet en este navegador",
+    "confirmInWallet": "Confirma en tu wallet",
+    "choose": "¿Qué wallet?",
+    "none": "Ninguna extensión de wallet respondió en este navegador. Envía el importe a la dirección de arriba desde cualquier wallet.",
+    "sent": "Enviado. Esperando la confirmación de la red.",
+    "failed": "El pago no se completó. No se envió nada.",
+    "wrongTerms": "La solicitud de pago no coincidía con esta factura, así que no se pidió firmar a la wallet. Recarga la página e inténtalo de nuevo.",
+    "badAmount": "Introduce un importe en USDC.",
+    "hintSigned": "USDC en Base. Tu wallet firma exactamente este importe y nosotros lo enviamos: sin comisión de red para ti.",
+    "hintSent": "USDC en Base. Tu wallet envía la transferencia y muestra la comisión de red antes de confirmar.",
+    "fundAmount": "Importe, USDC"
   }
 }
