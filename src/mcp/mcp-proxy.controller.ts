@@ -3,6 +3,7 @@ import { Request, Response } from 'express';
 import { ApiTags, ApiExcludeEndpoint } from '@nestjs/swagger';
 import { JwtOrServiceGuard } from '../auth/guards/jwt-or-service.guard';
 import { User, RequestUser } from '../auth/decorators/user.decorator';
+import { paidEnvelopeError } from './paid-envelope';
 import { McpProxyService, mcpRequestHeaders } from './mcp-proxy.service';
 import { McpCaller } from './mcp-tools.service';
 import { McpGatewayChallengeFilter, McpGatewayResourceGuard } from './mcp-gateway-resource';
@@ -59,13 +60,13 @@ export class McpProxyController {
     // it is only carrying.
     const rawBody = JSON.stringify(req.body ?? {});
 
-    const answer = await this.proxy.handle(
-      slug,
-      caller,
-      req.body,
-      rawBody,
-      mcpRequestHeaders(req.headers),
-    );
+    const headers = mcpRequestHeaders(req.headers);
+    const envelopeError = paidEnvelopeError(req.body, headers);
+    if (envelopeError) {
+      res.status(400).json({ jsonrpc: '2.0', id: req.body?.id ?? null, error: envelopeError });
+      return;
+    }
+    const answer = await this.proxy.handle(slug, caller, req.body, rawBody, headers);
     // An MCP answer is JSON or one SSE stream, nothing else. The upstream is
     // the operator's and it now sees the client's mcp-* headers, so the type
     // it claims is not trusted: this origin never serves the upstream's HTML.

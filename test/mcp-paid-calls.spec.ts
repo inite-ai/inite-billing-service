@@ -431,6 +431,41 @@ describe('MCP gateway: paid calls', () => {
     });
   });
 
+  it('uses tool errors for modern prepaid challenges and preserves the legacy error', async () => {
+    const { service, credits } = build();
+    const invoke = async (meta: any) =>
+      JSON.parse((await service.handle('weather', caller, call(meta), '{}')).body);
+    const modern = { ...DECLARED, 'io.modelcontextprotocol/protocolVersion': '2026-07-28' };
+    const result = (await invoke(modern)).result;
+    expect(result).toMatchObject({ resultType: 'complete', isError: true });
+    const legacy = await invoke(DECLARED);
+    expect(legacy.error.code).toBe(-32402);
+    expect(result._meta[PAID_CALLS]).toEqual(legacy.error.data);
+    expect((await invoke({ ...modern, ...pay('1') })).result._meta[PAID_CALLS].reason).toBe(
+      'over_max',
+    );
+    expect(forward).not.toHaveBeenCalled();
+    expect(credits.consume).not.toHaveBeenCalled();
+  });
+
+  it('does not consume credits while the tool awaits input', async () => {
+    const { service, credits } = build();
+    const body = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 7,
+      result: { resultType: 'input_required', inputRequests: {} },
+    });
+    forward.mockResolvedValueOnce({ status: 200, contentType: 'application/json', body });
+    const reply = await service.handle(
+      'weather',
+      caller,
+      call({ ...DECLARED, ...pay(), 'io.modelcontextprotocol/protocolVersion': '2026-07-28' }),
+      '{}',
+    );
+    expect(reply.body).toEqual(body);
+    expect(credits.consume).not.toHaveBeenCalled();
+  });
+
   describe('a call that is not paid for never reaches the operator', () => {
     const refused = async (meta: any, opts: any = {}) => {
       const built = build(opts);

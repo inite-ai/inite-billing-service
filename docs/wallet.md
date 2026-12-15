@@ -210,10 +210,12 @@ the connection and the credentials, and x402 puts the payment inside the
 call, in `params._meta["x402/payment"]`. So for a tool call the wallet signs
 and the agent sends:
 
-1. The agent calls the tool and is refused with x402 terms: a result with
-   `isError` whose `structuredContent` is x402's `PaymentRequired`, or an
-   error `-32402` of `ai.inite/paid-calls` whose `data.accepts` has an x402
-   entry.
+1. On MCP `2026-07-28`, declare x402 support in the paid-calls extension on
+   every request. Read the seller's `PaymentRequired` from `structuredContent`
+   on a completed tool result with `isError: true`. The text contains the same
+   JSON. The signed terms also appear under `result._meta["ai.inite/paid-calls"]`.
+   Older hosts can still pass `error.data` from the legacy `-32402` challenge.
+   Never sign from an error code or a human-readable message alone.
 2. It gives the terms to the wallet's tool `sign_tool_payment`, with the
    server's URL, the tool, the arguments, `maxAmount` and an `idempotencyKey`
    of 16 to 128 letters, digits, hyphens or underscores, new for each call.

@@ -371,6 +371,24 @@ describe('MCP gateway: a tool call paid by x402', () => {
     expect(forward).not.toHaveBeenCalled();
   });
 
+  it('releases an authorization without settling an intermediate result', async () => {
+    const { service } = build();
+    const body = call({ payment: await sign() });
+    Object.assign(body.params._meta, { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' });
+    const pending = {
+      ...ok(),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 7,
+        result: { resultType: 'input_required', inputRequests: {} },
+      }),
+    };
+    forward.mockResolvedValueOnce(pending);
+    const reply = await service.handle('weather', caller, body, JSON.stringify(body));
+    expect(reply.body).toEqual(pending.body);
+    expect(chain.sent).toHaveLength(0);
+  });
+
   it('runs the call, then settles the payment to the address for calls', async () => {
     const { service, prisma, rows, credits } = build();
     const result = parse(

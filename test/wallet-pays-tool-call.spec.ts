@@ -289,6 +289,38 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
       ),
     ).result.structuredContent;
 
+  it('2026-07-28: signs the first unpaid tool result and charges only on delivery', async () => {
+    const service = gateway();
+    const modern = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' };
+    const send = async (meta: Record<string, unknown>) => {
+      const body = request({ ...modern, ...meta });
+      return parse(await service.handle('weather', caller, body, JSON.stringify(body)));
+    };
+    const first = await send({});
+    expect(first.error).toBeUndefined();
+    expect(first.result).toMatchObject({
+      resultType: 'complete',
+      isError: true,
+      structuredContent: { x402Version: 2 },
+    });
+    const terms = first.result.structuredContent;
+    expect(JSON.parse(first.result.content[0].text)).toEqual(terms);
+    const statement = first.result._meta[PAID_CALLS];
+    expect(statement.reason).toBe('payment_required');
+    const row = statement.terms.find((t: any) => t.method === 'x402');
+    expect(terms.extensions[PAID_CALLS].info.termsHash).toBe(row.termsHash);
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(0);
+    const { service: payer } = wallet();
+    const signed = await payer.signToolPayment(context, ask(terms));
+    expect(signed.meta[PAID_CALLS]).toMatchObject({ binding: 'nonce', termsHash: row.termsHash });
+    const answer = await send(signed.meta);
+    expect(answer.result.resultType).toBe('complete');
+    expect(answer.result._meta[PAID_CALLS].charged.amount).toBe('20000');
+    expect(chain.sent).toHaveLength(1);
+    expect(forward).toHaveBeenCalledTimes(1);
+  });
+
   it('signs what the gateway asked for, and the gateway takes it as it is', async () => {
     const service = gateway();
     const terms = await refusedBy(service);
