@@ -469,7 +469,7 @@ model McpKeptAnswer {
   id             String   @id @default(uuid()) @db.Uuid
   mcpServerId    String   @map("mcp_server_id") @db.Uuid
   userId         String   @map("user_id") @db.VarChar(255)
-  idempotencyKey String   @map("idempotency_key") @db.VarChar(255)
+  operationKey String   @map("idempotency_key") @db.VarChar(255)
   /// What the call was, hex SHA-256: the answer is given only for that call.
   callDigest     String   @map("call_digest") @db.VarChar(64)
   contentType    String   @map("content_type") @db.VarChar(120)
@@ -480,7 +480,7 @@ model McpKeptAnswer {
 
   mcpServer McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
 
-  @@unique([mcpServerId, userId, idempotencyKey])
+  @@unique([mcpServerId, userId, operationKey])
   @@index([expiresAt])
   @@map("mcp_kept_answers")
   @@schema("billing")

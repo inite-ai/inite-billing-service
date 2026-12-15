@@ -192,12 +192,12 @@ function keptAnswers() {
   process.env.KEY_SEAL_SECRET ||= randomBytes(32).toString('base64');
   const rows: any[] = [];
   const at = (where: any) => {
-    const k = where.mcpServerId_userId_idempotencyKey;
+    const k = where.mcpServerId_userId_operationKey;
     return rows.find(
       (r) =>
         r.mcpServerId === k.mcpServerId &&
         r.userId === k.userId &&
-        r.idempotencyKey === k.idempotencyKey,
+        r.operationKey === k.operationKey,
     );
   };
   return {
@@ -429,7 +429,7 @@ async function main() {
       arguments: ASKED,
       paymentRequired: offered,
       maxAmount: '0.05',
-      idempotencyKey: key,
+      operationKey: key,
     },
   );
   show(
@@ -463,7 +463,7 @@ async function main() {
       arguments: ASKED,
       paymentRequired: offered,
       maxAmount: '0.05',
-      idempotencyKey: live ? `call_${randomBytes(16).toString('hex')}` : 'call_fedcba9876543210',
+      operationKey: live ? `call_${randomBytes(16).toString('hex')}` : 'call_fedcba9876543210',
     },
   );
   const changed = await send(gateway('5000'), fresh.meta);
@@ -486,15 +486,15 @@ async function main() {
   const proven =
     Boolean(offer && receipt) &&
     offer.termsHash === receipt.termsHash &&
-    boundNonce(receipt.termsHash, receipt.idempotencyKey) === receipt.nonce &&
+    boundNonce(receipt.termsHash, receipt.operationKey) === receipt.nonce &&
     resultHash(paid.result) === receipt.resultHash;
   show('6. What the gateway signed. The offer, from the refusal in step 1', offer);
   show('   and the receipt, from the result in step 3', receipt);
   console.log(
     `\n   both verify under the key in the server's DID document: ${Boolean(offer && receipt)}` +
       `\n   offer and receipt name the same terms: ${offer?.termsHash === receipt?.termsHash}` +
-      `\n   the payer's nonce is SHA-256(JCS({idempotencyKey, termsHash})), so the payer signed for these terms: ${
-        receipt && boundNonce(receipt.termsHash, receipt.idempotencyKey) === receipt.nonce
+      `\n   the payer's nonce is SHA-256(JCS({operationKey, termsHash})), so the payer signed for these terms: ${
+        receipt && boundNonce(receipt.termsHash, receipt.operationKey) === receipt.nonce
       }` +
       `\n   the answer is the one the receipt names: ${
         receipt && resultHash(paid.result) === receipt.resultHash

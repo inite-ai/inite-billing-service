@@ -289,7 +289,11 @@ describe('INITE wallet agents E2E', () => {
       balance: '20',
     });
     expect(pending.data.approve).toContain('/account#inite-wallet');
-    const refused = await call('pay', { url: 'https://shop.example/article', maxAmount: '2' });
+    const refused = await call('pay', {
+      operationKey: crypto.randomUUID(),
+      url: 'https://shop.example/article',
+      maxAmount: '2',
+    });
     expect(refused.data.reason).toBe('needs_approval');
   });
 
@@ -359,7 +363,7 @@ describe('INITE wallet agents E2E', () => {
     const res = await call('pay', {
       url: 'https://shop.example/article',
       maxAmount: '2',
-      idempotencyKey: KEY,
+      operationKey: KEY,
     });
     expect(res.isError).toBe(false);
     expect(res.data.paid).toMatchObject({ amount: '1.5', currency: 'USDC', payTo: SHOP });
@@ -379,7 +383,7 @@ describe('INITE wallet agents E2E', () => {
     const again = await call('pay', {
       url: 'https://shop.example/article',
       maxAmount: '2',
-      idempotencyKey: KEY,
+      operationKey: KEY,
     });
     expect(again.isError).toBe(false);
     expect(again.data.paid).toMatchObject({ amount: '1.5', payTo: SHOP, replayed: true });
@@ -402,13 +406,19 @@ describe('INITE wallet agents E2E', () => {
         await call('pay', {
           url: 'https://shop.example/article',
           maxAmount: '2',
-          idempotencyKey: 'short',
+          operationKey: 'short',
         })
       ).data.reason,
-    ).toBe('invalid_idempotency_key');
+    ).toBe('invalid_operation_key');
     const before = state.turnkey.length;
     expect(
-      (await call('pay', { url: 'https://shop.example/elsewhere', maxAmount: '2' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/elsewhere',
+          maxAmount: '2',
+        })
+      ).data.reason,
     ).toBe('payee_not_allowed');
     // Refused before anything was signed or counted.
     expect(state.turnkey.length).toBe(before);
@@ -417,24 +427,60 @@ describe('INITE wallet agents E2E', () => {
 
   it('refuses what is over maxAmount, the payment limit or the day', async () => {
     expect(
-      (await call('pay', { url: 'https://shop.example/article', maxAmount: '1' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/article',
+          maxAmount: '1',
+        })
+      ).data.reason,
     ).toBe('over_max_amount');
     expect(
-      (await call('pay', { url: 'https://shop.example/dear', maxAmount: '5' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/dear',
+          maxAmount: '5',
+        })
+      ).data.reason,
     ).toBe('over_payment_limit');
     // 1.5 + 1.5 fills the day exactly; the next one would pass it.
     expect(
-      (await call('pay', { url: 'https://shop.example/article', maxAmount: '2' })).data.paid,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/article',
+          maxAmount: '2',
+        })
+      ).data.paid,
     ).toBeTruthy();
     expect(
-      (await call('pay', { url: 'https://shop.example/article', maxAmount: '2' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/article',
+          maxAmount: '2',
+        })
+      ).data.reason,
     ).toBe('over_daily_limit');
     expect(
-      (await call('pay', { url: 'https://internal.example/x', maxAmount: '2' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://internal.example/x',
+          maxAmount: '2',
+        })
+      ).data.reason,
     ).toBe('invalid_url');
-    expect((await call('pay', { url: 'http://shop.example/x', maxAmount: '2' })).data.reason).toBe(
-      'invalid_url',
-    );
+    expect(
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'http://shop.example/x',
+          maxAmount: '2',
+        })
+      ).data.reason,
+    ).toBe('invalid_url');
   });
 
   it('takes the earlier policy away before an agent is approved again', async () => {
@@ -519,7 +565,11 @@ describe('INITE wallet agents E2E', () => {
     ).expect(201);
     const row = await prisma.walletAgent.findUniqueOrThrow({ where: { id: agent.id } });
     expect(row).toMatchObject({ status: 'revoked', apiPrivateKey: null });
-    const res = await call('pay', { url: 'https://shop.example/article', maxAmount: '2' });
+    const res = await call('pay', {
+      operationKey: crypto.randomUUID(),
+      url: 'https://shop.example/article',
+      maxAmount: '2',
+    });
     expect(res.isError).toBe(true);
     expect(res.data.message).toContain('no longer has access');
   });

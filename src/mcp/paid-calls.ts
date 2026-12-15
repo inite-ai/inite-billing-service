@@ -16,6 +16,9 @@
  */
 import { createHash } from 'node:crypto';
 
+// Experimental FSIG #20 lookup. The existing paid-calls operationKey is the lookup key.
+export const CALL_OUTCOME = 'io.github.kingyewchoo/call-outcome';
+export const GET_OUTCOME = 'io.github.kingyewchoo/get-outcome';
 export const PAID_CALLS = 'ai.inite/paid-calls';
 /** Credits have no currency: the unit is the gateway's own, under its own name. */
 export const CREDIT_UNIT = 'ai.inite/credit';
@@ -38,7 +41,7 @@ export interface Authorization {
   /** `max.amount` as it was written, for a method that does not count in credits. */
   max: string;
   unit: string;
-  idempotencyKey: string;
+  operationKey: string;
   method: string;
   /** The terms the caller says it pays under, when it names them. */
   termsHash?: string;
@@ -154,7 +157,7 @@ export const termsHash = (terms: unknown) => sha256(canonical(terms));
 
 /**
  * The nonce of an x402 payment that is bound to terms: SHA-256 over the JCS
- * text of `{ idempotencyKey, termsHash }`, as 32 bytes.
+ * text of `{ operationKey, termsHash }`, as 32 bytes.
  *
  * What a payer signs in x402 names an amount and a payee and nothing about
  * the tool or its arguments, so a `termsHash` beside the payment is only the
@@ -165,8 +168,8 @@ export const termsHash = (terms: unknown) => sha256(canonical(terms));
  * one, and the terms cannot be worked out from the public nonce by trying
  * candidates.
  */
-export const boundNonce = (hash: string, idempotencyKey: string): `0x${string}` =>
-  `0x${sha256(canonical({ idempotencyKey, termsHash: hash }))}`;
+export const boundNonce = (hash: string, operationKey: string): `0x${string}` =>
+  `0x${sha256(canonical({ operationKey, termsHash: hash }))}`;
 
 export function termsOf(call: {
   method: string;
@@ -211,8 +214,8 @@ export function keyUsed(id: unknown, earlier: Earlier, digest: string, charged?:
   return error(id, INVALID_PARAMS, 'Invalid params', {
     reason: 'key_used',
     detail: same
-      ? 'this idempotencyKey already paid for this call; the answer is not kept, a new call needs a new key'
-      : 'this idempotencyKey already paid for another call; a new call needs a new key',
+      ? 'this operationKey already paid for this call; the answer is not kept, a new call needs a new key'
+      : 'this operationKey already paid for another call; a new call needs a new key',
     sameCall: same,
     ...(same && paidFor ? { charged: paidFor, chargedAt: earlier.createdAt.toISOString() } : {}),
   });
@@ -249,9 +252,10 @@ export function authorization(payload: any): Authorization | null | { invalid: s
     return { invalid: 'max.amount must be a decimal string.' };
   }
   if (typeof max.unit !== 'string' || !max.unit) return { invalid: 'max.unit is required.' };
-  const key = given.idempotencyKey;
+  if ('idempotencyKey' in given) return { invalid: 'Send only operationKey for this purchase.' };
+  const key = given.operationKey;
   if (typeof key !== 'string' || key.length < 1 || key.length > 128) {
-    return { invalid: 'idempotencyKey must be a string of 1 to 128 characters.' };
+    return { invalid: 'operationKey must be a string of 1 to 128 characters.' };
   }
   if (given.method !== undefined && typeof given.method !== 'string') {
     return { invalid: 'method must be a string.' };
@@ -271,7 +275,7 @@ export function authorization(payload: any): Authorization | null | { invalid: s
     maxCredits: whole.length > 15 ? Number.MAX_SAFE_INTEGER : parseInt(whole, 10),
     max: max.amount,
     unit: max.unit,
-    idempotencyKey: key,
+    operationKey: key,
     method: given.method ?? 'prepaid',
     ...(given.termsHash ? { termsHash: given.termsHash as string } : {}),
     ...(given.binding ? { binding: 'nonce' as const } : {}),
@@ -430,12 +434,33 @@ export function replay(body: string, id: unknown): string | null {
   return found.put(found.message);
 }
 
+/** The lookup envelope stays outside the signed tool result, including for SSE upstreams. */
+export function outcome(id: unknown, body?: string): string {
+  const savedResult = body ? record(locate(body)?.message?.result) : null;
+  const receipt = savedResult?._meta?.[PAID_CALLS]?.receipt?.signature;
+  const result =
+    typeof receipt === 'string' && receipt
+      ? { outcome: 'occurred', answer: 'available', replayed: true, receipt, savedResult }
+      : { outcome: 'unknown' };
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    id: id ?? null,
+    result: { resultType: 'complete', ...result },
+  });
+}
+
 /** `initialize` / `server/discover`: the server charges, and says so. */
-export function advertise(body: string, x402Unit?: string | null, keyLifetime?: number): string {
+export function advertise(
+  body: string,
+  x402Unit?: string | null,
+  keyLifetime?: number,
+  lookup = false,
+): string {
   return withResult(body, (result) => {
     const capabilities = record(result.capabilities) ?? (result.capabilities = {});
     const extensions = record(capabilities.extensions) ?? (capabilities.extensions = {});
     extensions[PAID_CALLS] = capability(x402Unit, keyLifetime);
+    if (lookup) extensions[CALL_OUTCOME] = {};
   });
 }
 

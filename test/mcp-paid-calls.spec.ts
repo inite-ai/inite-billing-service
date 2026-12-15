@@ -84,7 +84,7 @@ describe('MCP gateway: paid calls', () => {
     },
   };
   const pay = (max = '5', key = 'key-1', extra: any = {}) => ({
-    [PAID_CALLS]: { max: { amount: max, unit: CREDIT_UNIT }, idempotencyKey: key, ...extra },
+    [PAID_CALLS]: { max: { amount: max, unit: CREDIT_UNIT }, operationKey: key, ...extra },
   });
   const call = (meta: any = { ...DECLARED, ...pay() }) => ({
     jsonrpc: '2.0',
@@ -624,7 +624,7 @@ describe('MCP gateway: paid calls', () => {
     it('in another unit, or by a method the gateway does not take', async () => {
       const usd = await refused({
         ...DECLARED,
-        [PAID_CALLS]: { max: { amount: '5', unit: 'USD' }, idempotencyKey: 'k' },
+        [PAID_CALLS]: { max: { amount: '5', unit: 'USD' }, operationKey: 'k' },
       });
       expect(usd.error.data.reason).toBe('unit_mismatch');
       forward.mockClear();
@@ -635,7 +635,7 @@ describe('MCP gateway: paid calls', () => {
     it('with an amount written as a number: refused, not rounded', async () => {
       const { error } = await refused({
         ...DECLARED,
-        [PAID_CALLS]: { max: { amount: 5, unit: CREDIT_UNIT }, idempotencyKey: 'k' },
+        [PAID_CALLS]: { max: { amount: 5, unit: CREDIT_UNIT }, operationKey: 'k' },
       });
 
       expect(error.code).toBe(-32602);
@@ -646,9 +646,16 @@ describe('MCP gateway: paid calls', () => {
   describe('the authorisation as written', () => {
     const of = (v: any) => authorization({ params: { _meta: { [PAID_CALLS]: v } } });
 
+    it('requires a single operationKey and refuses mixed or retired fields', () => {
+      const max = { amount: '1', unit: CREDIT_UNIT };
+      expect(of({ max, operationKey: 'one' })).toMatchObject({ operationKey: 'one' });
+      expect(of({ max, idempotencyKey: 'one' })).toHaveProperty('invalid');
+      expect(of({ max, operationKey: 'one', idempotencyKey: 'two' })).toHaveProperty('invalid');
+    });
+
     it('needs a key, so that a retry can be recognised', () => {
       expect(of({ max: { amount: '1', unit: CREDIT_UNIT } })).toHaveProperty('invalid');
-      expect(of({ max: { amount: '1', unit: CREDIT_UNIT }, idempotencyKey: '' })).toHaveProperty(
+      expect(of({ max: { amount: '1', unit: CREDIT_UNIT }, operationKey: '' })).toHaveProperty(
         'invalid',
       );
     });
@@ -656,7 +663,7 @@ describe('MCP gateway: paid calls', () => {
     it('takes a ceiling too large to count as a ceiling nothing exceeds', () => {
       const auth: any = of({
         max: { amount: '99999999999999999999', unit: CREDIT_UNIT },
-        idempotencyKey: 'k',
+        operationKey: 'k',
       });
       expect(auth.maxCredits).toBe(Number.MAX_SAFE_INTEGER);
     });

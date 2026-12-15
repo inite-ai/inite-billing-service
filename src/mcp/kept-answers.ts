@@ -59,16 +59,16 @@ export class KeptAnswers {
       };
       await this.prisma.mcpKeptAnswer.upsert({
         where: {
-          mcpServerId_userId_idempotencyKey: {
+          mcpServerId_userId_operationKey: {
             mcpServerId: call.serverId,
             userId: call.userId,
-            idempotencyKey: call.key,
+            operationKey: call.key,
           },
         },
         create: {
           mcpServerId: call.serverId,
           userId: call.userId,
-          idempotencyKey: call.key,
+          operationKey: call.key,
           ...row,
         },
         // A key is charged once, so a second answer under it is the same call
@@ -90,10 +90,10 @@ export class KeptAnswers {
     try {
       const row = await this.prisma.mcpKeptAnswer.findUnique({
         where: {
-          mcpServerId_userId_idempotencyKey: {
+          mcpServerId_userId_operationKey: {
             mcpServerId: call.serverId,
             userId: call.userId,
-            idempotencyKey: call.key,
+            operationKey: call.key,
           },
         },
       });

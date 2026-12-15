@@ -31,7 +31,7 @@ class PayDto {
   @IsOptional() @IsObject() headers?: Record<string, string>;
   @IsOptional() @IsString() @MaxLength(65_536) body?: string;
   /** The same key with the same request is not paid twice. */
-  @IsOptional() @IsString() @MaxLength(128) idempotencyKey?: string;
+  @IsString() @MaxLength(128) operationKey!: string;
   /** The DID of the agent being paid: nothing is paid to an address it did not publish. */
   @IsOptional() @IsString() @MaxLength(500) payeeDid?: string;
 }

@@ -128,7 +128,7 @@ export function toolMeta(input: {
     },
     [PAID_CALLS]: {
       max: { amount: input.max.toString(), unit: usdcUnit() },
-      idempotencyKey: input.key,
+      operationKey: input.key,
       method: 'x402',
       ...(input.termsHash ? { termsHash: input.termsHash } : {}),
       ...(input.termsHash && input.bound ? { binding: 'nonce' } : {}),

@@ -257,7 +257,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     arguments: { city: 'Lisbon' },
     paymentRequired: terms,
     maxAmount: '0.05',
-    idempotencyKey: KEY,
+    operationKey: KEY,
     ...over,
   });
 
@@ -281,7 +281,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
               amount: '50000',
               unit: 'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
             },
-            idempotencyKey: KEY,
+            operationKey: KEY,
             method: 'x402',
           },
         }),
@@ -386,7 +386,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     const payment = signed.meta['x402/payment'] as any;
     expect(said).toMatchObject({ termsHash: stated.termsHash, binding: 'nonce' });
     expect(payment.payload.authorization.nonce).toBe(
-      boundNonce(stated.termsHash, said.idempotencyKey),
+      boundNonce(stated.termsHash, said.operationKey),
     );
 
     const result = parse(
@@ -499,11 +499,11 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     expect(await refused(wallet({ merchants: ['https://other.example'] }).service, {})).toBe(
       'merchant_not_allowed',
     );
-    expect(await refused(wallet().service, { idempotencyKey: 'short' })).toBe(
-      'invalid_idempotency_key',
+    expect(await refused(wallet().service, { operationKey: 'short' })).toBe(
+      'invalid_operation_key',
     );
-    expect(await refused(wallet().service, { idempotencyKey: 'has spaces in the key!' })).toBe(
-      'invalid_idempotency_key',
+    expect(await refused(wallet().service, { operationKey: 'has spaces in the key!' })).toBe(
+      'invalid_operation_key',
     );
     expect(await refused(wallet().service, { paymentRequired: { nothing: true } })).toBe(
       'unsupported_terms',
@@ -512,7 +512,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     // The day's limit counts what was signed before.
     const day = wallet({ daily: '0.03' });
     expect(await refused(day.service, {})).toBe('signed');
-    expect(await refused(day.service, { idempotencyKey: 'call_another_0123456789' })).toBe(
+    expect(await refused(day.service, { operationKey: 'call_another_0123456789' })).toBe(
       'over_daily_limit',
     );
   });
