@@ -289,7 +289,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
         ...declares,
         [PAID_CALLS]: {
           max: { amount: opts.max ?? '20000', unit: usdcUnit() },
-          idempotencyKey: opts.key ?? KEY,
+          operationKey: opts.key ?? KEY,
           method: opts.method ?? 'x402',
         },
         ...(opts.payment ? { 'x402/payment': opts.payment } : {}),
@@ -587,7 +587,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
       const hash = 'ab'.repeat(32);
       expect(boundNonce(hash, KEY)).toBe(
         `0x${createHash('sha256')
-          .update(`{"idempotencyKey":${JSON.stringify(KEY)},"termsHash":"${hash}"}`)
+          .update(`{"operationKey":${JSON.stringify(KEY)},"termsHash":"${hash}"}`)
           .digest('hex')}`,
       );
       expect(boundNonce(hash, KEY)).not.toBe(boundNonce(hash, `${KEY}-2`));
@@ -725,6 +725,74 @@ describe('MCP gateway: a tool call paid by x402', () => {
       expect(other).not.toBe(one);
     });
 
+    it('does not forward or charge an unsupported outcome lookup', async () => {
+      const { service, credits } = build({ keep: false });
+      const reply = parse(
+        await service.handle(
+          'weather',
+          caller,
+          { id: 3, method: 'io.github.kingyewchoo/get-outcome' },
+          '{}',
+        ),
+      );
+      expect(reply.error.code).toBe(-32601);
+      expect(forward).not.toHaveBeenCalled();
+      expect(credits.consume).not.toHaveBeenCalled();
+      expect(chain.sent).toHaveLength(0);
+    });
+
+    it('reads one confirmed result for the original buyer without forwarding or paying again', async () => {
+      const { service, credits } = build({ keep: true });
+      const payment = await sign();
+      const first = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+      const request = {
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'io.github.kingyewchoo/get-outcome',
+        params: {
+          operationKey: KEY,
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {
+              extensions: { 'io.github.kingyewchoo/call-outcome': {} },
+            },
+          },
+        },
+      };
+      const query = async (who = caller, message: unknown = request) =>
+        parse(await service.handle('weather', who, message, JSON.stringify(message)));
+      const restored = await query();
+      expect(restored.id).toBe(8);
+      expect(restored.result).toMatchObject({
+        outcome: 'occurred',
+        answer: 'available',
+        receipt: first._meta[PAID_CALLS].receipt.signature,
+      });
+      expect(resultHash(restored.result.savedResult)).toBe(resultHash(first));
+      expect((await query({ ...caller, userId: 'different' })).result).toEqual({
+        resultType: 'complete',
+        outcome: 'unknown',
+      });
+      expect(
+        (await query(caller, { ...request, params: { ...request.params, idempotencyKey: KEY } }))
+          .error.code,
+      ).toBe(-32602);
+      expect(
+        (
+          await query(caller, {
+            ...request,
+            params: {
+              ...request.params,
+              _meta: { ...request.params._meta, 'x402/payment': payment },
+            },
+          })
+        ).error.code,
+      ).toBe(-32602);
+      expect(forward).toHaveBeenCalledTimes(1);
+      expect(chain.sent).toHaveLength(1);
+      expect(credits.consume).not.toHaveBeenCalled();
+    });
+
     it('signs the receipt: the payment’s nonce, the terms, the key and the answer given', async () => {
       const { service } = build();
       const extensions = await unpaid(service);
@@ -738,18 +806,18 @@ describe('MCP gateway: a tool call paid by x402', () => {
       const receipt = read(statement.receipt.signature, jwk)!.payload;
 
       expect(receipt).toMatchObject({
-        version: 1,
+        version: 2,
         network: 'eip155:8453',
         payer: payer.address,
         transaction: statement.settlement.transaction,
         termsHash,
-        idempotencyKey: KEY,
+        operationKey: KEY,
         nonce,
         bound: true,
         amount: '20000',
       });
       // Anyone holding the receipt can do the payer's sum again.
-      expect(boundNonce(receipt.termsHash, receipt.idempotencyKey)).toBe(receipt.nonce);
+      expect(boundNonce(receipt.termsHash, receipt.operationKey)).toBe(receipt.nonce);
       // The answer, without what the gateway put on it.
       expect(receipt.resultHash).toBe(resultHash(result));
       const { _meta: _left, ...answer } = result;
@@ -1001,7 +1069,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
       payTo: CALLS,
       asset: usdcUnit(),
       max: '20000',
-      idempotencyKey: KEY,
+      operationKey: KEY,
     };
     const one = callFingerprint({ ...base, arguments: { a: 1, b: 2 } });
     expect(callFingerprint({ ...base, arguments: { b: 2, a: 1 } })).toBe(one);

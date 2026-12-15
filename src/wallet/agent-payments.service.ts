@@ -14,7 +14,7 @@ import { AgentLimits, usdc } from './agent-limits';
 import { AgentContext, WalletAgentsService, dayAgo, startOfMonth } from './wallet-agents.service';
 import { TurnkeyWallets } from './turnkey-wallets';
 import { joinSignature } from './wallet.service';
-import { boundNonce, randomNonce, validKey } from './payment-binding';
+import { boundNonce, validKey } from './payment-binding';
 import { boundNonce as termsNonce } from '../mcp/paid-calls';
 import {
   PaymentTerms,
@@ -57,8 +57,8 @@ export interface ToolPaymentInput {
   /** What the server answered to the unpaid call: x402's PaymentRequired, or a paid-calls refusal's data. */
   paymentRequired: unknown;
   maxAmount: string;
-  /** The key of this call, also sent as the call's `idempotencyKey`. */
-  idempotencyKey: string;
+  /** The key of this call, also sent as the call's `operationKey`. */
+  operationKey: string;
   payeeDid?: string;
 }
 
@@ -70,7 +70,7 @@ export interface PayInput {
   /** The most the agent agrees to pay, in USDC. */
   maxAmount: string;
   /** Repeating the call with the same key and the same request does not pay again. */
-  idempotencyKey?: string;
+  operationKey: string;
   /**
    * The DID of the agent being paid. When given, the address the site names
    * must be one that DID published, or nothing is paid.
@@ -198,10 +198,10 @@ export class AgentPaymentsService {
     } catch {
       throw new PaymentRefused('invalid_max_amount', 'maxAmount is a USDC amount, e.g. "2.50"');
     }
-    if (input.idempotencyKey !== undefined && !validKey(input.idempotencyKey)) {
+    if (!validKey(input.operationKey)) {
       throw new PaymentRefused(
-        'invalid_idempotency_key',
-        'idempotencyKey is 16 to 128 characters, no spaces',
+        'invalid_operation_key',
+        'operationKey is 16 to 128 characters, no spaces',
       );
     }
     const url = await checkSellerUrl(input.url).catch((e: Error) => {
@@ -240,7 +240,7 @@ export class AgentPaymentsService {
         max,
         method: request.method,
         body: request.body,
-        key: input.idempotencyKey,
+        key: input.operationKey,
         payeeDid: input.payeeDid,
       });
 
@@ -280,7 +280,7 @@ export class AgentPaymentsService {
           transaction: payment.txHash ?? transaction,
           replayed: true,
         },
-        note: 'This request was already paid for under this idempotencyKey. The same authorization was sent again; it can be settled only once, and nothing more was counted against the limits.',
+        note: 'This request was already paid for under this operationKey. The same authorization was sent again; it can be settled only once, and nothing more was counted against the limits.',
         response: answer(second),
       };
     }
@@ -332,10 +332,10 @@ export class AgentPaymentsService {
     } catch {
       throw new PaymentRefused('invalid_max_amount', 'maxAmount is a USDC amount, e.g. "2.50"');
     }
-    if (!validToolKey(input.idempotencyKey)) {
+    if (!validToolKey(input.operationKey)) {
       throw new PaymentRefused(
-        'invalid_idempotency_key',
-        'idempotencyKey is 16 to 128 letters, digits, hyphens or underscores, and a new one for each call',
+        'invalid_operation_key',
+        'operationKey is 16 to 128 letters, digits, hyphens or underscores, and a new one for each call',
       );
     }
     if (typeof input.tool !== 'string' || !input.tool) {
@@ -374,7 +374,7 @@ export class AgentPaymentsService {
       max,
       method: 'MCP',
       body: toolCallText(input.tool, input.arguments),
-      key: input.idempotencyKey,
+      key: input.operationKey,
       payeeDid: input.payeeDid,
       bind: named,
     });
@@ -392,7 +392,7 @@ export class AgentPaymentsService {
       // Goes into the call's `params._meta` as it is.
       meta: toolMeta({
         header,
-        key: input.idempotencyKey,
+        key: input.operationKey,
         max: terms.amount,
         termsHash: named,
         bound: Boolean(named),
@@ -406,7 +406,7 @@ export class AgentPaymentsService {
         ...(signed.replayed ? { replayed: true } : {}),
       },
       note: signed.replayed
-        ? 'This call was already paid for under this idempotencyKey. The same payment was signed again; it can be settled only once.'
+        ? 'This call was already paid for under this operationKey. The same payment was signed again; it can be settled only once.'
         : 'Signed, not yet paid: send the tool call again with `meta` merged into its params._meta. The amount counts against the limits until the server settles it or it expires.',
     };
   }
@@ -427,7 +427,7 @@ export class AgentPaymentsService {
       max: bigint;
       method: string;
       body?: string;
-      key?: string;
+      key: string;
       payeeDid?: string;
       /**
        * The hash of the terms the seller stated and the wallet checked
@@ -490,23 +490,20 @@ export class AgentPaymentsService {
       value: terms.amount,
       validAfter: BigInt(now - 60),
       validBefore: BigInt(now + terms.maxTimeoutSeconds),
-      nonce:
-        call.key && call.bind
-          ? termsNonce(call.bind, call.key)
-          : call.key
-            ? boundNonce({
-                payer: agent.id,
-                from: wallet.address,
-                method: call.method,
-                url: url.toString(),
-                body: call.body,
-                asset: usdcAddress(),
-                payTo: terms.payTo,
-                value: terms.amount,
-                key: call.key,
-                ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
-              })
-            : randomNonce(),
+      nonce: call.bind
+        ? termsNonce(call.bind, call.key)
+        : boundNonce({
+            payer: agent.id,
+            from: wallet.address,
+            method: call.method,
+            url: url.toString(),
+            body: call.body,
+            asset: usdcAddress(),
+            payTo: terms.payTo,
+            value: terms.amount,
+            key: call.key,
+            ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
+          }),
     };
     // A price that is a maximum: the same nonce and window, signed as a
     // Permit2 transfer, with the wallet's leave for Permit2 when the chain
@@ -561,7 +558,7 @@ export class AgentPaymentsService {
    * Record the payment before it is signed, under a per-agent lock, so two
    * payments at once cannot both fit the same room in the day and month limits.
    *
-   * A payment under an idempotency key has a nonce derived from the request,
+   * A payment under an operation key has a nonce derived from the request,
    * so its repeat finds the first one's row. That row is used again instead
    * of a second one: counted once, and `replayed` if it was already paid.
    */

@@ -36,7 +36,7 @@ import {
 } from './upto-pay';
 import { SelfAgentError, checkKeyStamp, resolveAgentKey, selfAgentId } from './self-agent';
 import { assertPayee } from './agent-payments.service';
-import { boundNonce, randomNonce, validKey } from './payment-binding';
+import { boundNonce, validKey } from './payment-binding';
 import {
   PaymentTerms,
   X402ClientError,
@@ -63,7 +63,7 @@ export interface SelfAgentPayInput {
   headers?: Record<string, string>;
   body?: string;
   /** Repeating the call with the same key and the same request does not pay again. */
-  idempotencyKey?: string;
+  operationKey: string;
   /** The DID of the agent being paid: its published addresses must include the one asked for. */
   payeeDid?: string;
 }
@@ -242,8 +242,8 @@ export class SelfAgentWalletService {
     } catch {
       throw new BadRequestException('maxAmount is a USDC amount, e.g. "2.50"');
     }
-    if (input.idempotencyKey !== undefined && !validKey(input.idempotencyKey)) {
-      throw new BadRequestException('idempotencyKey is 16 to 128 characters, no spaces');
+    if (!validKey(input.operationKey)) {
+      throw new BadRequestException('operationKey is 16 to 128 characters, no spaces');
     }
     const url = await checkSellerUrl(input.url).catch((e: Error) => {
       throw new BadRequestException(e.message);
@@ -288,29 +288,25 @@ export class SelfAgentWalletService {
       value: terms.amount,
       validAfter: BigInt(now - 60),
       validBefore: BigInt(now + Math.min(terms.maxTimeoutSeconds, STAMP_WINDOW_SECONDS)),
-      nonce: input.idempotencyKey
-        ? boundNonce({
-            payer: wallet.id,
-            from: wallet.address,
-            method: call.method,
-            url: url.toString(),
-            body: input.body,
-            asset: usdcAddress(),
-            payTo: terms.payTo,
-            value: terms.amount,
-            key: input.idempotencyKey,
-            ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
-          })
-        : randomNonce(),
+      nonce: boundNonce({
+        payer: wallet.id,
+        from: wallet.address,
+        method: call.method,
+        url: url.toString(),
+        body: input.body,
+        asset: usdcAddress(),
+        payTo: terms.payTo,
+        value: terms.amount,
+        key: input.operationKey,
+        ...(terms.scheme === 'upto' ? { scheme: 'upto' as const } : {}),
+      }),
     };
-    // Under an idempotency key the nonce is the request's own, so a repeat
+    // Under an operation key the nonce is the request's own, so a repeat
     // finds the first payment. One already paid is returned as it is; USDC
     // would settle that nonce only once anyway.
-    const earlier = input.idempotencyKey
-      ? await this.prisma.walletPayment.findFirst({
-          where: { walletId: wallet.id, nonce: authorization.nonce },
-        })
-      : null;
+    const earlier = await this.prisma.walletPayment.findFirst({
+      where: { walletId: wallet.id, nonce: authorization.nonce },
+    });
     if (earlier && ['paid', 'signing'].includes(earlier.status)) {
       return { payment: { ...describe(earlier), replayed: true } };
     }

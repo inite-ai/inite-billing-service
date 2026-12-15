@@ -147,7 +147,7 @@ export function callFingerprint(call: {
   payTo: string;
   asset: string;
   max: string;
-  idempotencyKey: string;
+  operationKey: string;
 }): string {
   return sha256(
     canonical({
@@ -157,7 +157,7 @@ export function callFingerprint(call: {
       payTo: call.payTo.toLowerCase(),
       asset: call.asset,
       max: call.max,
-      idempotencyKey: call.idempotencyKey,
+      operationKey: call.operationKey,
     }),
   );
 }
@@ -303,10 +303,10 @@ export class McpX402Calls {
     const who = identity(paid);
 
     // One key, not two: x402's own identifier, when the payment carries it,
-    // is the call's idempotency key.
+    // is the call's operationKey.
     const id = identifier(input.raw);
     if (id !== undefined && id !== input.key) {
-      return { kind: 'invalid', detail: 'the payment-identifier id is not the idempotencyKey' };
+      return { kind: 'invalid', detail: 'the payment-identifier id is not the operationKey' };
     }
 
     const fingerprint = callFingerprint({
@@ -316,7 +316,7 @@ export class McpX402Calls {
       payTo: input.offer.payTo,
       asset: usdcUnit(),
       max: input.max,
-      idempotencyKey: input.key,
+      operationKey: input.key,
     });
     // A caller's keys are their own: the same key from two callers is two calls.
     const callKey = `${input.userId}:${input.key}`;
@@ -413,6 +413,12 @@ export class McpX402Calls {
     return { kind: 'claimed', paid, payer: getAddress(who.payer), row: claim.row };
   }
 
+  /** A lookup has no payment proof. Only a confirmed settlement permits a read. */
+  async settledDigest(serverId: string, userId: string, key: string): Promise<string | null> {
+    const row = await this.settlements.findCall(serverId, `${userId}:${key}`);
+    return row?.status === 'mined' ? row.fingerprint : null;
+  }
+
   /** Whether this caller has already sent a call under this key to this server. */
   async seen(serverId: string, userId: string, key: string): Promise<boolean> {
     return (await this.settlements.findCall(serverId, `${userId}:${key}`)) !== null;
@@ -421,18 +427,18 @@ export class McpX402Calls {
   /** The key was seen before: the same call again, or a misuse of the key. */
   private again(earlier: X402Payment, who: Identity, fingerprint: string): Begun {
     if (earlier.fingerprint !== fingerprint) {
-      return { kind: 'invalid', detail: 'this idempotencyKey was used for another call' };
+      return { kind: 'invalid', detail: 'this operationKey was used for another call' };
     }
     if (earlier.payer !== who.payer || earlier.nonce !== who.nonce) {
-      return { kind: 'invalid', detail: 'this idempotencyKey was used with another payment' };
+      return { kind: 'invalid', detail: 'this operationKey was used with another payment' };
     }
     if (earlier.status === 'claimed') {
-      return { kind: 'invalid', detail: 'a call with this idempotencyKey is still in progress' };
+      return { kind: 'invalid', detail: 'a call with this operationKey is still in progress' };
     }
     if (earlier.status === 'failed' || earlier.status === 'reverted') {
       return {
         kind: 'invalid',
-        detail: 'the payment for this idempotencyKey failed; use a new key',
+        detail: 'the payment for this operationKey failed; use a new key',
       };
     }
     return { kind: 'used', row: earlier };
