@@ -21,7 +21,9 @@ export const PAID_CALLS = 'ai.inite/paid-calls';
 export const CREDIT_UNIT = 'ai.inite/credit';
 export const PAYMENT_REQUIRED = -32402;
 const INVALID_PARAMS = -32602;
-const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
+export const MCP_VERSION = '2026-07-28';
+export const PROTOCOL_VERSION = 'io.modelcontextprotocol/protocolVersion';
+export const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
 
 export type Basis = 'fixed' | 'max';
 
@@ -56,6 +58,8 @@ const credits = (n: number): Amount => ({ amount: String(n), unit: CREDIT_UNIT }
 
 /** What a method other than `prepaid` adds to the terms: x402's own requirements, in its unit. */
 export interface X402Terms {
+  /** Built from the same offer used for accepts and the signed terms. */
+  required?: (error?: string) => Record<string, unknown>;
   unit: string;
   accepts: Record<string, unknown>;
 }
@@ -284,7 +288,7 @@ export function invalidPayment(id: unknown, why: string): string {
 
 /** The refusal: the terms in force now, and what would be accepted. */
 export function refusal(
-  id: unknown,
+  request: any,
   reason: RefusalReason,
   terms: {
     cost: number;
@@ -307,12 +311,44 @@ export function refusal(
   // The same top-up, payable by a wallet without a person: an x402 URL that
   // answers 402 with terms in USDC and takes the payment on the retry.
   if (terms.x402Url) prepaid.x402Url = terms.x402Url;
-  return error(id, PAYMENT_REQUIRED, 'Payment required', {
+  const id = request.id;
+  const challenge = {
     reason,
     price: terms.price ?? credits(terms.cost),
     basis: terms.basis ?? 'fixed',
     accepts: terms.x402 ? [prepaid, { method: 'x402', ...terms.x402.accepts }] : [prepaid],
     ...(terms.stated?.length ? { terms: terms.stated } : {}),
+  };
+  // Older hosts dispatch by error code. Only the modern tools/call profile
+  // consumes a CallToolResult. A capability alone never authorizes a debit.
+  if (!modernTool(request)) return error(id, PAYMENT_REQUIRED, 'Payment required', challenge);
+  const methods = request.params._meta[CLIENT_CAPABILITIES]?.extensions?.[PAID_CALLS]?.methods;
+  const x402 = Array.isArray(methods) && methods.includes('x402') && terms.x402?.required;
+  const content = x402 ? x402() : challenge;
+  return toolRefusal(id, content, { [PAID_CALLS]: challenge });
+}
+
+export function modernTool(request: any): boolean {
+  return (
+    request?.method === 'tools/call' && request.params?._meta?.[PROTOCOL_VERSION] === MCP_VERSION
+  );
+}
+
+function toolRefusal(
+  id: unknown,
+  content: Record<string, unknown>,
+  meta: Record<string, unknown>,
+): string {
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    id: id ?? null,
+    result: {
+      resultType: 'complete',
+      isError: true,
+      structuredContent: content,
+      content: [{ type: 'text', text: JSON.stringify(content) }],
+      _meta: meta,
+    },
   });
 }
 
@@ -370,6 +406,13 @@ function withResult(body: string, change: (result: Record<string, any>) => void)
   if (!found || !result) return body;
   change(result);
   return found.put(found.message);
+}
+
+/** Complete the envelope before signing or storing. Never modify a replay. */
+export function complete(body: string): string {
+  return withResult(body, (result) => {
+    result.resultType ??= 'complete';
+  });
 }
 
 /**
@@ -446,10 +489,13 @@ export function statement(
  * structured content and as text. A client written for x402 alone reads it.
  */
 export function x402Required(
-  id: unknown,
+  request: any,
   required: Record<string, unknown>,
   response?: Record<string, unknown>,
 ): string {
+  const id = request.id;
+  if (modernTool(request))
+    return toolRefusal(id, required, response ? { 'x402/payment-response': response } : {});
   return JSON.stringify({
     jsonrpc: '2.0',
     id: id ?? null,
@@ -547,5 +593,8 @@ export function isJsonRpcError(body: string): boolean {
  * are an upstream failure, not a result somebody owes for.
  */
 export function hasResult(body: string): boolean {
-  return Boolean(record(locate(body)?.message?.result));
+  const result = record(locate(body)?.message?.result);
+  // An intermediate exchange is not delivery. In particular an upstream
+  // elicitation must release the hold before the client supplies more input.
+  return !!result && (result.resultType === undefined || result.resultType === 'complete');
 }

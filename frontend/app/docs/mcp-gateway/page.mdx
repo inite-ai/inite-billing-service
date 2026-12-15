@@ -216,6 +216,8 @@ and authorises each call in the request's `_meta`:
 
 ```json
 "_meta": {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": { "name": "buyer", "version": "1.0.0" },
   "io.modelcontextprotocol/clientCapabilities": { "extensions": { "ai.inite/paid-calls": { "methods": ["prepaid"] } } },
   "ai.inite/paid-calls": { "max": { "amount": "5", "unit": "ai.inite/credit" }, "idempotencyKey": "6f1c0a2e-…" }
 }
@@ -240,10 +242,15 @@ and authorises each call in the request's `_meta`:
 - The result carries what was charged:
   `"_meta": { "ai.inite/paid-calls": { "charged": { "amount": "2", "unit": "ai.inite/credit" }, "chargeId": "…", "method": "prepaid", "replayed": false } }`.
   `chargeId` is the id of the call in the call log.
-- A call that is not paid for is a JSON-RPC error `-32402` whose `data` has the `reason`
-  (`payment_required`, `over_max`, `insufficient_funds`, `unit_mismatch`, `unsupported_method`),
-  the `price`, and under `accepts` the caller's balance and a `topUpUrl` when you set a
-  `priceCode`. It is an error and not a result because the one who reads it is the host.
+- On MCP `2026-07-28`, an unpaid tool call returns `resultType: "complete"`
+  and `isError: true`. The tool stays idle. Read the reason, price, available
+  methods and terms from `result._meta["ai.inite/paid-calls"]`. For x402 the
+  seller supplies the same PaymentRequired object in `structuredContent`
+  and as JSON in `content[0].text`. An intermediate `input_required` result
+  does not settle a payment.
+- Send matching `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers
+  for HTTP tool calls. Legacy paid-calls clients without the modern protocol
+  declaration still receive the challenge in `error.data` under code `-32402`.
 - A `200` from your server that carries a JSON-RPC error is not charged.
 
 The gateway keeps no session, so the declaration has to be on each request (protocol

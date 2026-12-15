@@ -69,6 +69,7 @@ const toolRuns: string[] = [];
 /* eslint-disable @typescript-eslint/no-var-requires */
 const { McpProxyService } = require('../src/mcp/mcp-proxy.service');
 const { McpX402Calls } = require('../src/mcp/mcp-x402-calls');
+const { declares, readChallenge } = require('./paid-call-client');
 const { PAID_CALLS, boundNonce, resultHash } = require('../src/mcp/paid-calls');
 const { didDocument, read, signerOf } = require('../src/mcp/signed-terms');
 const { Relayer, baseClient } = require('../src/adapters/crypto/x402/relayer');
@@ -385,19 +386,21 @@ const show = (title: string, value: unknown) =>
 
 async function main() {
   const caller = { userId: 'user-1', isService: false, roles: [] };
-  const declares = {
-    'io.modelcontextprotocol/clientCapabilities': {
-      extensions: { [PAID_CALLS]: { methods: ['x402', 'prepaid'] } },
-    },
-  };
+  let rpcId = 0;
   const request = (meta: Record<string, unknown> = {}) => ({
     jsonrpc: '2.0',
-    id: 7,
+    id: ++rpcId,
     method: 'tools/call',
     params: { name: 'forecast', arguments: ASKED, _meta: { ...declares, ...meta } },
   });
-  const send = async (service: any, meta?: Record<string, unknown>) =>
-    JSON.parse((await service.handle('weather', caller, request(meta), '{}')).body);
+  const send = async (service: any, meta?: Record<string, unknown>) => {
+    const body = request(meta);
+    const reply = JSON.parse(
+      (await service.handle('weather', caller, body, JSON.stringify(body))).body,
+    );
+    if (reply.id !== body.id) throw Error('Mismatched MCP response');
+    return reply;
+  };
 
   if (!(await funded())) process.exit(2);
   console.log('A paid MCP tool call. Gateway and wallet are the real code; the database, the');
@@ -409,9 +412,10 @@ async function main() {
 
   const service = gateway('10000');
   const refused = await send(service);
+  const offered = readChallenge(refused);
   show(
     '1. The agent calls the tool with no payment. The gateway refuses, with its terms',
-    refused.error,
+    refused.result ?? refused.error,
   );
   console.log(`\n   the operator's tool has run ${toolRuns.length} times`);
 
@@ -423,7 +427,7 @@ async function main() {
       server: 'https://93.184.216.34/mcp/s/weather',
       tool: 'forecast',
       arguments: ASKED,
-      paymentRequired: refused.error.data,
+      paymentRequired: offered,
       maxAmount: '0.05',
       idempotencyKey: key,
     },
@@ -457,7 +461,7 @@ async function main() {
       server: 'https://93.184.216.34/mcp/s/weather',
       tool: 'forecast',
       arguments: ASKED,
-      paymentRequired: refused.error.data,
+      paymentRequired: offered,
       maxAmount: '0.05',
       idempotencyKey: live ? `call_${randomBytes(16).toString('hex')}` : 'call_fedcba9876543210',
     },
@@ -465,14 +469,14 @@ async function main() {
   const changed = await send(gateway('5000'), fresh.meta);
   show(
     '5. The price changes between the terms and the payment. Refused, with the terms in force',
-    changed.error,
+    changed.result ?? changed.error,
   );
   console.log(
     `\n   the operator's tool has run ${toolRuns.length} time; transactions sent: ${sent.length}`,
   );
 
   // What the buyer now holds, and what somebody who trusts neither side can check.
-  const x402Terms = refused.error.data.terms.find((t: any) => t.method === 'x402');
+  const x402Terms = offered.terms.find((t: any) => t.method === 'x402');
   const did = didDocument(
     signerOf('11111111-1111-4111-8111-111111111111', 'https://billing.example/mcp/s/weather'),
   );
@@ -523,7 +527,7 @@ async function main() {
     sent.length !== 1 ||
     !paid.result ||
     again.result?._meta?.['ai.inite/paid-calls']?.replayed !== true ||
-    changed.error?.data?.reason !== 'terms_changed'
+    changed.result?._meta?.[PAID_CALLS]?.reason !== 'terms_changed'
   ) {
     console.error('\nNot what was expected.');
     process.exit(1);

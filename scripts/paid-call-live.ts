@@ -17,10 +17,12 @@
  * printed. Only the `exact` scheme: a price that is a maximum is refused here.
  */
 import { randomBytes } from 'node:crypto';
-import { formatUnits, parseUnits, toHex } from 'viem';
+import { formatUnits, parseUnits } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Authorization, typedData } from '../src/adapters/crypto/x402/protocol';
-import { PAID_CALLS } from '../src/mcp/paid-calls';
+import { boundNonce, PAID_CALLS, MCP_VERSION } from '../src/mcp/paid-calls';
+import { mcpNameHeader } from '../src/mcp/paid-envelope';
+import { declares, readChallenge } from './paid-call-client';
 import { paymentHeader } from '../src/wallet/x402-client';
 import { statedTermsHash, toolMeta, toolTerms } from '../src/wallet/tool-payment';
 
@@ -60,17 +62,15 @@ async function main() {
   const max = parseUnits(need('MAX_USDC'), 6);
   const pay = process.argv.includes('--pay');
 
-  const declares = {
-    'io.modelcontextprotocol/clientCapabilities': {
-      extensions: { [PAID_CALLS]: { methods: ['x402'] } },
-    },
-  };
   let id = 0;
   const send = async (meta: Record<string, unknown>) => {
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'MCP-Protocol-Version': MCP_VERSION,
+        'Mcp-Method': 'tools/call',
+        'Mcp-Name': mcpNameHeader(tool),
         Accept: 'application/json, text/event-stream',
         Authorization: `Bearer ${token}`,
       },
@@ -84,15 +84,13 @@ async function main() {
     const body = await response.text();
     if (!response.ok)
       throw new Error(`The gateway answered ${response.status}: ${body.slice(0, 300)}`);
-    return message(response.headers.get('content-type') ?? '', body);
+    const reply = message(response.headers.get('content-type') ?? '', body);
+    if (reply.jsonrpc !== '2.0' || reply.id !== id) throw Error('Mismatched MCP response');
+    return reply;
   };
 
   const unpaid = await send({});
-  if (unpaid.error?.code !== -32402) {
-    console.log(JSON.stringify(unpaid, null, 2));
-    throw new Error('The call was not refused for payment: it is free, or paid calls are off');
-  }
-  const offered = unpaid.error.data;
+  const offered = readChallenge(unpaid);
   const terms = toolTerms(offered, { upto: false });
   const named = statedTermsHash(offered, { tool, arguments: args }, terms);
   console.log(`Price: ${formatUnits(terms.amount, 6)} USDC, paid to ${terms.payTo}`);
@@ -103,6 +101,8 @@ async function main() {
     return;
   }
 
+  if (!named) throw Error('Cannot bind payment without stated terms');
+  const key = `live_${randomBytes(12).toString('hex')}`;
   const payer = privateKeyToAccount(need('PAYER_PRIVATE_KEY') as `0x${string}`);
   const now = BigInt(Math.floor(Date.now() / 1000));
   const authorization: Authorization = {
@@ -111,21 +111,21 @@ async function main() {
     value: terms.amount,
     validAfter: now - 60n,
     validBefore: now + BigInt(terms.maxTimeoutSeconds),
-    nonce: toHex(randomBytes(32)),
+    nonce: boundNonce(named, key),
   };
   const signature = await payer.signTypedData(typedData(authorization));
-  const key = `live_${randomBytes(12).toString('hex')}`;
   const meta = toolMeta({
     header: paymentHeader(terms, authorization, signature),
     key,
     max: terms.amount,
     termsHash: named,
+    bound: true,
   });
   console.log(`Payer: ${payer.address}. Key: ${key}. Sending the paid call…`);
 
   const paid = await send(meta);
   const statement = paid.result?._meta?.[PAID_CALLS];
-  if (!statement) {
+  if (!statement?.charged || statement.replayed !== false) {
     console.log(JSON.stringify(paid, null, 2));
     throw new Error('The call was not paid');
   }
