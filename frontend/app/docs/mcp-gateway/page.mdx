@@ -446,3 +446,11 @@ payment or executing a tool. The lookup result wraps the original
 `savedResult` and signed `receipt`. Treat `unknown` as unresolved. Never
 create another payment automatically. Existing pending purchases from the
 earlier nonce format need reconciliation before signing again.
+
+The server returns `result.observation` outside the signed answer. Its
+`source` is `retained-paid-calls`. The `window` covers one `current-record`
+for the requested `operationKey` within this seller and authenticated buyer.
+`checkedAt` records the server's UTC check time. `exhausted: true` means
+the current lookup completed, including an empty or expired result. A read
+failure leaves `exhausted: false`. Neither value covers historical records,
+the tool's own ledger or later writes. An empty read remains `unknown`.

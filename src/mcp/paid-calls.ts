@@ -468,7 +468,10 @@ export function replay(body: string, id: unknown): string | null {
 }
 
 /** The lookup envelope stays outside the signed tool result, including for SSE upstreams. */
-export function outcome(id: unknown, body?: string): string {
+export function outcome(
+  id: unknown,
+  { key, exhausted, body }: { key: string; exhausted: boolean; body?: string },
+): string {
   const savedResult = body ? record(locate(body)?.message?.result) : null;
   const receipt = savedResult?._meta?.[PAID_CALLS]?.receipt?.signature;
   const result =
@@ -478,7 +481,16 @@ export function outcome(id: unknown, body?: string): string {
   return JSON.stringify({
     jsonrpc: '2.0',
     id: id ?? null,
-    result: { resultType: 'complete', ...result },
+    result: {
+      resultType: 'complete',
+      ...result,
+      observation: {
+        source: 'retained-paid-calls',
+        window: { kind: 'current-record', operationKey: key },
+        checkedAt: new Date().toISOString(),
+        exhausted: exhausted && (!body || result.outcome === 'occurred'),
+      },
+    },
   });
 }
 

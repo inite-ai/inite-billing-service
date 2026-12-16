@@ -255,6 +255,14 @@ only returns a retained signed answer for a confirmed x402 settlement.
 Verify the original receipt and savedResult. Keep lookup fields outside
 savedResult. An unknown outcome requires reconciliation before paying again.
 
+The server returns `result.observation` outside the signed answer. Its
+`source` is `retained-paid-calls`. The `window` covers one `current-record`
+for the requested `operationKey` within this seller and authenticated buyer.
+`checkedAt` records the server's UTC check time. `exhausted: true` means
+the current lookup completed, including an empty or expired result. A read
+failure leaves `exhausted: false`. Neither value covers historical records,
+the tool's own ledger or later writes. An empty read remains `unknown`.
+
 The wallet does not see the call, so it cannot say whether it was paid. The
 payment is recorded as signed, counts against the limits, and is settled from
 the chain once its authorization lapses: used is paid, unused is expired and
