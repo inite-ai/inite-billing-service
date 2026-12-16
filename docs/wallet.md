@@ -211,7 +211,10 @@ call, in `params._meta["x402/payment"]`. So for a tool call the wallet signs
 and the agent sends:
 
 1. On MCP `2026-07-28`, declare x402 support in the paid-calls extension on
-   every request. Read the seller's `PaymentRequired` from `structuredContent`
+   every request. With `methods: ["x402"]`, Billing quotes the catalogue and
+   the call in atomic Base USDC. For example, `"20000"` means 0.02 USDC.
+   A paid tool with no available x402 offer returns `unsupported_method`.
+   Read the seller's `PaymentRequired` from `structuredContent`
    on a completed tool result with `isError: true`. The text contains the same
    JSON. The signed terms also appear under `result._meta["ai.inite/paid-calls"]`.
    Older hosts can still pass `error.data` from the legacy `-32402` challenge.

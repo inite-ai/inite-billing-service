@@ -28,7 +28,15 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { keptAnswerRows } from './support/kept-answers';
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
 import { McpX402Calls, callFingerprint, canonical, usdcUnit } from '../src/mcp/mcp-x402-calls';
-import { CREDIT_UNIT, PAID_CALLS, boundNonce, resultHash } from '../src/mcp/paid-calls';
+import {
+  CLIENT_CAPABILITIES,
+  PROTOCOL_VERSION,
+  MCP_VERSION,
+  CREDIT_UNIT,
+  PAID_CALLS,
+  boundNonce,
+  resultHash,
+} from '../src/mcp/paid-calls';
 import { didDocument, read, signerOf } from '../src/mcp/signed-terms';
 import { derivedSeed } from '../src/common/key-seal';
 import { Relayer } from '../src/adapters/crypto/x402/relayer';
@@ -358,6 +366,112 @@ describe('MCP gateway: a tool call paid by x402', () => {
       payTo: CALLS,
     });
     expect(forward).toHaveBeenCalledTimes(1);
+  });
+
+  describe('an agent that can pay only by x402', () => {
+    const meta = {
+      [PROTOCOL_VERSION]: MCP_VERSION,
+      [CLIENT_CAPABILITIES]: { extensions: { [PAID_CALLS]: { methods: ['x402'] } } },
+    };
+    const request = (method: string, params = {}) => ({
+      jsonrpc: '2.0',
+      id: 3,
+      method,
+      params: { _meta: meta, ...params },
+    });
+    const read = async (service: McpProxyService, method: string, result: object) => {
+      forward.mockResolvedValueOnce({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, result }),
+      });
+      return parse(await service.handle('weather', caller, request(method), '{}')).result;
+    };
+
+    it('quotes the same atomic USDC price in the catalogue, challenge and offer', async () => {
+      const { service, credits } = build({ row: server({ toolPrices: { forecast: 3, ping: 0 } }) });
+      const discovery = await read(service, 'server/discover', { capabilities: {} });
+      expect(discovery.capabilities.extensions[PAID_CALLS]).toMatchObject({
+        units: [usdcUnit()],
+        methods: ['x402'],
+        bindings: ['nonce'],
+      });
+      const list = await read(service, 'tools/list', {
+        tools: [{ name: 'forecast' }, { name: 'other' }, { name: 'ping' }],
+      });
+      const prices = list.tools.map((t: any) => t._meta[PAID_CALLS].price);
+      expect(prices).toEqual(
+        ['30000', '20000', '0'].map((amount) => ({ amount, unit: usdcUnit() })),
+      );
+      const bare = request('tools/call', { name: 'forecast' });
+      const { result } = parse(await service.handle('weather', caller, bare, '{}'));
+      expect(result.isError).toBe(true);
+      const challenge = result._meta[PAID_CALLS];
+      expect(challenge.price).toEqual(prices[0]);
+      expect(challenge.accepts).toEqual([
+        { method: 'x402', ...result.structuredContent.accepts[0] },
+      ]);
+      expect(challenge.terms).toMatchObject([
+        {
+          method: 'x402',
+          terms: {
+            amount: '30000',
+            currency: usdcUnit(),
+            payee: CALLS,
+          },
+        },
+      ]);
+      expect(result.structuredContent.accepts[0].amount).toBe('30000');
+      expect(JSON.stringify([discovery, list, result])).not.toMatch(/prepaid|ai\.inite\/credit/);
+      expect(credits.getBalance).not.toHaveBeenCalled();
+      expect(forward).toHaveBeenCalledTimes(2);
+    });
+
+    it('quotes a usage ceiling with integer precision beyond Number.MAX_SAFE_INTEGER', async () => {
+      const { service } = build({
+        upto: true,
+        row: server({ usagePriced: true, x402CreditPrice: '9007199254740993' }),
+      });
+      const list = await read(service, 'tools/list', { tools: [{ name: 'forecast' }] });
+      expect(list.tools[0]._meta[PAID_CALLS]).toMatchObject({
+        basis: 'max',
+        price: { amount: '18014398509481986', unit: usdcUnit() },
+      });
+    });
+
+    it('reports an unavailable method without offering a balance or running the tool', async () => {
+      const { service, credits } = build({ on: false });
+      const discovery = await read(service, 'server/discover', { capabilities: {} });
+      expect(discovery.capabilities.extensions[PAID_CALLS]).toMatchObject({
+        methods: [],
+        units: [],
+      });
+      const list = await read(service, 'tools/list', { tools: [{ name: 'forecast' }] });
+      expect(list.tools[0]._meta[PAID_CALLS]).toEqual({ reason: 'unsupported_method' });
+      const { result } = parse(
+        await service.handle('weather', caller, request('tools/call', { name: 'forecast' }), '{}'),
+      );
+      expect(result.isError).toBe(true);
+      expect(result._meta[PAID_CALLS]).toEqual({ reason: 'unsupported_method', accepts: [] });
+      expect(credits.consume).not.toHaveBeenCalled();
+      expect(forward).toHaveBeenCalledTimes(2);
+    });
+
+    it('never treats a missing method as authority to spend prepaid funds', async () => {
+      const { service, credits } = build();
+      const body = request('tools/call', {
+        name: 'forecast',
+        _meta: {
+          ...meta,
+          [PAID_CALLS]: { max: { amount: '2', unit: CREDIT_UNIT }, operationKey: KEY },
+        },
+      });
+      const { result } = parse(await service.handle('weather', caller, body, '{}'));
+      expect(result._meta[PAID_CALLS].reason).toBe('unsupported_method');
+      expect(JSON.stringify(result)).not.toMatch(/prepaid|ai\.inite\/credit/);
+      expect(credits.chargeByKey).not.toHaveBeenCalled();
+      expect(forward).not.toHaveBeenCalled();
+    });
   });
 
   it('answers an unpaid call in x402 form, without calling the server', async () => {
