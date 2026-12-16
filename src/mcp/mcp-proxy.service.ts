@@ -183,9 +183,16 @@ export class McpProxyService {
       return reply(paid.invalidPayment(id, 'Lookup takes operationKey and MCP metadata only.'));
     }
     const call = { method: paid.GET_OUTCOME, toolName: null, started: Date.now() };
-    const digest = await this.x402Calls.settledDigest(server.id, caller.userId, key);
-    const saved = digest ? await this.keptAnswer(server, caller, call, key, digest, id) : null;
-    return reply(paid.outcome(id, saved?.body));
+    // The logical source is the current confirmed call and its retained answer.
+    // A completed point read says nothing about prior records or late writes.
+    const digest = await this.x402Calls.settledDigest(server.id, caller.userId, key).catch(() => {
+      this.logger.warn('Could not read the settlement for an MCP lookup');
+      return undefined;
+    });
+    const read = digest
+      ? await this.keptAnswer(server, caller, call, key, digest, id)
+      : { answer: null, exhausted: digest === null };
+    return reply(paid.outcome(id, { key, exhausted: read.exhausted, body: read.answer?.body }));
   }
 
   private keptAnswers?: KeptAnswers;
@@ -193,7 +200,7 @@ export class McpProxyService {
   /**
    * The answer of a charged call, if it was kept: given again to the caller
    * who repeats that call under its key. Nothing runs and nothing is charged.
-   * Null with MCP_KEEP_ANSWERS_ENABLED off, and when there is no such answer.
+   * Only the lookup reports read coverage. Paid retries use the answer alone.
    */
   private async keptAnswer(
     server: any,
@@ -202,14 +209,15 @@ export class McpProxyService {
     key: string,
     digest: string,
     id: unknown,
-  ): Promise<ProxiedResponse | null> {
-    if (this.config?.get('MCP_KEEP_ANSWERS_ENABLED') !== 'true') return null;
+  ): Promise<{ answer: ProxiedResponse | null; exhausted: boolean }> {
+    if (this.config?.get('MCP_KEEP_ANSWERS_ENABLED') !== 'true')
+      return { answer: null, exhausted: false };
     this.keptAnswers ??= new KeptAnswers(this.prisma as any);
     const kept = await this.keptAnswers.find(
       { serverId: server.id, userId: caller.userId, key, digest },
       id,
     );
-    if (!kept) return null;
+    if (!kept.answer) return kept;
     await this.record(server.id, caller.userId, call.method, call.toolName, {
       outcome: 'replayed',
       detail: 'kept answer given again',
@@ -657,7 +665,7 @@ export class McpProxyService {
         // not refused because the terms changed since.
         if (earlier.metadata?.callDigest === digest) {
           const kept = await this.keptAnswer(server, caller, call, key!, digest, id);
-          if (kept) return kept;
+          if (kept.answer) return kept.answer;
         }
         return deny(paid.keyUsed(id, earlier, digest), 'key already charged');
       }
@@ -911,7 +919,7 @@ export class McpProxyService {
       const kept = begun.row.fingerprint
         ? await this.keptAnswer(server, caller, call, auth.operationKey, begun.row.fingerprint, id)
         : null;
-      if (kept) return kept;
+      if (kept?.answer) return kept.answer;
       return deny(
         paid.keyUsed(
           id,

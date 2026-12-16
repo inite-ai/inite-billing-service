@@ -856,7 +856,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
     });
 
     it('reads one confirmed result for the original buyer without forwarding or paying again', async () => {
-      const { service, credits } = build({ keep: true });
+      const { service, credits, prisma } = build({ keep: true });
       const payment = await sign();
       const first = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
       const request = {
@@ -883,10 +883,30 @@ describe('MCP gateway: a tool call paid by x402', () => {
         receipt: first._meta[PAID_CALLS].receipt.signature,
       });
       expect(resultHash(restored.result.savedResult)).toBe(resultHash(first));
-      expect((await query({ ...caller, userId: 'different' })).result).toEqual({
-        resultType: 'complete',
-        outcome: 'unknown',
-      });
+      const observation = {
+        source: 'retained-paid-calls',
+        window: { kind: 'current-record', operationKey: KEY },
+        checkedAt: expect.any(String),
+        exhausted: true,
+      };
+      expect(restored.result.observation).toEqual(observation);
+      expect(new Date(restored.result.observation.checkedAt).toISOString()).toBe(
+        restored.result.observation.checkedAt,
+      );
+      expect(restored.result.savedResult).not.toHaveProperty('observation');
+      const unknown = { resultType: 'complete', outcome: 'unknown', observation };
+      expect((await query({ ...caller, userId: 'different' })).result).toEqual(unknown);
+      expect(prisma.mcpKeptAnswer.findUnique).toHaveBeenCalledTimes(1);
+
+      const incomplete = { ...unknown, observation: { ...observation, exhausted: false } };
+      jest.spyOn(prisma.x402Payment, 'findUnique').mockRejectedValueOnce(new Error('offline'));
+      expect((await query()).result).toEqual(incomplete);
+      expect(prisma.mcpKeptAnswer.findUnique).toHaveBeenCalledTimes(1);
+      prisma.mcpKeptAnswer.findUnique.mockRejectedValueOnce(new Error('offline'));
+      expect((await query()).result).toEqual(incomplete);
+      expect((await query()).result.receipt).toBe(restored.result.receipt);
+      prisma.mcpKeptAnswer.rows[0].expiresAt = new Date(0);
+      expect((await query()).result).toEqual(unknown);
       expect(
         (await query(caller, { ...request, params: { ...request.params, idempotencyKey: KEY } }))
           .error.code,
