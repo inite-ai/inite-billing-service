@@ -208,7 +208,7 @@ describe('MCP gateway: the answer of a paid call is kept', () => {
       },
       1,
     );
-    expect(found).toBeNull();
+    expect(found).toEqual({ answer: null, exhausted: false });
   });
 
   it('forgets it when the key’s lifetime is over, and the sweep deletes it', async () => {

@@ -198,7 +198,15 @@ to clients that declare it on the request. Everyone else gets the gateway descri
 It is off unless the service runs with `MCP_PAID_CALLS_ENABLED=true`, and applies to `per_call`
 servers.
 
-A client that declares the extension sees the price on every tool in `tools/list`:
+On MCP `2026-07-28`, a client declaring `methods: ["x402"]` receives only x402
+terms. Billing multiplies the tool tariff by `x402CreditPrice` on the server.
+Both `tools/list` and the signed offer use atomic Base USDC. For example, a
+tariff of 2 at 10000 per unit gives `amount: "20000"` (0.02 USDC). The offer
+for the actual call determines what the wallet can sign. If x402 is unavailable,
+discovery returns empty payment methods and paid tools report `unsupported_method`.
+The gateway never falls back to spending the agent's prepaid balance.
+
+A prepaid client sees the following price in `tools/list`
 
 ```json
 {
@@ -438,3 +446,11 @@ payment or executing a tool. The lookup result wraps the original
 `savedResult` and signed `receipt`. Treat `unknown` as unresolved. Never
 create another payment automatically. Existing pending purchases from the
 earlier nonce format need reconciliation before signing again.
+
+The server returns `result.observation` outside the signed answer. Its
+`source` is `retained-paid-calls`. The `window` covers one `current-record`
+for the requested `operationKey` within this seller and authenticated buyer.
+`checkedAt` records the server's UTC check time. `exhausted: true` means
+the current lookup completed, including an empty or expired result. A read
+failure leaves `exhausted: false`. Neither value covers historical records,
+the tool's own ledger or later writes. An empty read remains `unknown`.

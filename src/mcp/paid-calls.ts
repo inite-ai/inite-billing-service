@@ -57,7 +57,7 @@ export type RefusalReason =
   | 'unit_mismatch'
   | 'terms_changed';
 
-const credits = (n: number): Amount => ({ amount: String(n), unit: CREDIT_UNIT });
+export const credits = (n: number): Amount => ({ amount: String(n), unit: CREDIT_UNIT });
 
 /** What a method other than `prepaid` adds to the terms: x402's own requirements, in its unit. */
 export interface X402Terms {
@@ -70,19 +70,35 @@ export interface X402Terms {
 const record = (v: unknown): Record<string, any> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : null;
 
-/** What the gateway advertises for a server that charges per call. */
-export function capability(
-  x402Unit?: string | null,
+// Negotiate afresh for each modern request. A client with no method list
+// still gets the full catalogue, as do older hosts.
+export function x402Only(request: any): boolean {
+  const meta = request?.params?._meta;
+  const methods = meta?.[CLIENT_CAPABILITIES]?.extensions?.[PAID_CALLS]?.methods;
+  return (
+    meta?.[PROTOCOL_VERSION] === MCP_VERSION &&
+    Array.isArray(methods) &&
+    methods.includes('x402') &&
+    !methods.includes('prepaid')
+  );
+}
+
+export function capability({
+  x402Unit,
   keyLifetime = KEY_LIFETIME_SECONDS,
-): Record<string, unknown> {
-  return x402Unit
-    ? {
-        units: [CREDIT_UNIT, x402Unit],
-        methods: ['prepaid', 'x402'],
-        keyLifetime,
-        bindings: ['nonce'],
-      }
-    : { units: [CREDIT_UNIT], methods: ['prepaid'], keyLifetime };
+  prepaid,
+}: {
+  x402Unit: string | null;
+  keyLifetime?: number;
+  prepaid: boolean;
+}) {
+  const methods = prepaid ? ['prepaid'] : [];
+  const units = prepaid ? [CREDIT_UNIT] : [];
+  if (x402Unit) {
+    methods.push('x402');
+    units.push(x402Unit);
+  }
+  return { methods, units, keyLifetime, ...(x402Unit ? { bindings: ['nonce'] } : {}) };
 }
 
 /** The least time a charged key is remembered and refused, unless configured. */
@@ -309,6 +325,23 @@ export function refusal(
     stated?: Stated[];
   },
 ): string {
+  // A wallet that only speaks x402 must see the payable asset throughout
+  // the response, including the metadata used to verify the signed offer.
+  if (modernTool(request) && x402Only(request)) {
+    const x402 = terms.x402;
+    if (!x402) {
+      const unavailable = { reason: 'unsupported_method', accepts: [] };
+      return toolRefusal(request.id, unavailable, { [PAID_CALLS]: unavailable });
+    }
+    const quote = {
+      reason,
+      price: { amount: x402.accepts.amount, unit: x402.unit },
+      basis: terms.basis ?? 'fixed',
+      accepts: [{ method: 'x402', ...x402.accepts }],
+      terms: terms.stated?.filter((row) => row.method === 'x402'),
+    };
+    return toolRefusal(request.id, x402.required?.() ?? quote, { [PAID_CALLS]: quote });
+  }
   const prepaid: Record<string, unknown> = { method: 'prepaid' };
   if (terms.balance !== undefined) prepaid.balance = credits(terms.balance);
   if (terms.topUpUrl) prepaid.topUpUrl = terms.topUpUrl;
@@ -435,7 +468,10 @@ export function replay(body: string, id: unknown): string | null {
 }
 
 /** The lookup envelope stays outside the signed tool result, including for SSE upstreams. */
-export function outcome(id: unknown, body?: string): string {
+export function outcome(
+  id: unknown,
+  { key, exhausted, body }: { key: string; exhausted: boolean; body?: string },
+): string {
   const savedResult = body ? record(locate(body)?.message?.result) : null;
   const receipt = savedResult?._meta?.[PAID_CALLS]?.receipt?.signature;
   const result =
@@ -445,21 +481,29 @@ export function outcome(id: unknown, body?: string): string {
   return JSON.stringify({
     jsonrpc: '2.0',
     id: id ?? null,
-    result: { resultType: 'complete', ...result },
+    result: {
+      resultType: 'complete',
+      ...result,
+      observation: {
+        source: 'retained-paid-calls',
+        window: { kind: 'current-record', operationKey: key },
+        checkedAt: new Date().toISOString(),
+        exhausted: exhausted && (!body || result.outcome === 'occurred'),
+      },
+    },
   });
 }
 
 /** `initialize` / `server/discover`: the server charges, and says so. */
 export function advertise(
   body: string,
-  x402Unit?: string | null,
-  keyLifetime?: number,
+  negotiated: ReturnType<typeof capability>,
   lookup = false,
 ): string {
   return withResult(body, (result) => {
     const capabilities = record(result.capabilities) ?? (result.capabilities = {});
     const extensions = record(capabilities.extensions) ?? (capabilities.extensions = {});
-    extensions[PAID_CALLS] = capability(x402Unit, keyLifetime);
+    extensions[PAID_CALLS] = negotiated;
     if (lookup) extensions[CALL_OUTCOME] = {};
   });
 }
@@ -467,7 +511,7 @@ export function advertise(
 /** `tools/list`: each tool carries what a call of it costs. */
 export function priceTools(
   body: string,
-  costOf: (tool: string | null) => number,
+  priceOf: (tool: string | null) => Amount | null,
   basis: Basis = 'fixed',
 ): string {
   return withResult(body, (result) => {
@@ -476,8 +520,13 @@ export function priceTools(
       const t = record(tool);
       if (!t) continue;
       const meta = record(t._meta) ?? (t._meta = {});
+      const price = priceOf(typeof t.name === 'string' ? t.name : null);
+      if (!price) {
+        meta[PAID_CALLS] = { reason: 'unsupported_method' };
+        continue;
+      }
       meta[PAID_CALLS] = {
-        price: credits(costOf(typeof t.name === 'string' ? t.name : null)),
+        price,
         basis,
         // The gateway cannot tell an operator's refusal from its answer: a
         // result is charged whether or not it says `isError`.
