@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { lockFundingWallet, sharedLimitExceeded } from './agent-budget';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Wallet, WalletAgent } from '@prisma/client';
 import { formatUnits, parseUnits } from 'viem';
@@ -525,8 +527,14 @@ export class AgentPaymentsService {
         throw e;
       }
     }
-    await this.reconcile(wallet, agent);
+    await this.reconcile(wallet);
     const { payment, replayed } = await this.reserve(agent, limits, {
+      operationHash:
+        call.method === 'MCP'
+          ? createHash('sha256')
+              .update(JSON.stringify([wallet.id, call.key]))
+              .digest('hex')
+          : null,
       url,
       terms,
       authorization,
@@ -545,9 +553,8 @@ export class AgentPaymentsService {
         signature = await this.sign(wallet, agent, authorization);
       }
     } catch (error: any) {
-      if (!replayed) {
-        await this.mark(payment.id, { status: 'failed', error: String(error?.message ?? error) });
-      }
+      // A lost signer response or a failed retry cannot rule out another
+      // usable signature. Keep the reservation until nonce reconciliation.
       this.logger.warn(`Agent ${agent.agentDid} could not sign: ${error?.message}`);
       throw new PaymentRefused('signing_failed', 'The wallet refused to sign this payment');
     }
@@ -555,7 +562,7 @@ export class AgentPaymentsService {
   }
 
   /**
-   * Record the payment before it is signed, under a per-agent lock, so two
+   * Record the payment before it is signed, under a wallet lock, so two
    * payments at once cannot both fit the same room in the day and month limits.
    *
    * A payment under an operation key has a nonce derived from the request,
@@ -565,32 +572,65 @@ export class AgentPaymentsService {
   private async reserve(
     agent: WalletAgent,
     limits: AgentLimits,
-    input: { url: URL; terms: PaymentTerms; authorization: Authorization },
+    input: {
+      operationHash: string | null;
+      url: URL;
+      terms: PaymentTerms;
+      authorization: Authorization;
+    },
   ) {
     const amount = input.terms.amount;
     const validBefore = new Date(Number(input.authorization.validBefore) * 1000);
     return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${agent.id}))`;
+      await lockFundingWallet(tx, agent.walletId);
+      const { operationHash } = input;
       const earlier = await tx.walletAgentPayment.findFirst({
-        where: { agentId: agent.id, nonce: input.authorization.nonce },
+        where: {
+          OR: [{ nonce: input.authorization.nonce }, ...(operationHash ? [{ operationHash }] : [])],
+        },
       });
+      if (
+        earlier &&
+        (earlier.agentId !== agent.id ||
+          earlier.nonce !== input.authorization.nonce ||
+          (earlier.operationHash && earlier.operationHash !== operationHash))
+      ) {
+        throw new PaymentRefused(
+          'operation_conflict',
+          'This payment cannot be signed for this operation. Check the original outcome.',
+        );
+      }
+      const now = new Date();
       // Still counted against the limits: paid, being signed, or refused but usable.
       const counted =
         earlier &&
         (earlier.status === 'paid' ||
           earlier.status === 'signing' ||
-          (earlier.status === 'refused' && earlier.validBefore > new Date()));
+          (earlier.status === 'refused' && earlier.validBefore > now));
       if (earlier && counted) {
         if (earlier.status === 'paid') return { payment: earlier, replayed: true };
         const payment = await tx.walletAgentPayment.update({
           where: { id: earlier.id },
-          data: { status: 'signing', validBefore },
+          data: { status: 'signing', validBefore, operationHash },
         });
         return { payment, replayed: false };
       }
+      if (earlier?.status === 'refused') {
+        throw new PaymentRefused(
+          'payment_unresolved',
+          'The previous authorization still needs reconciliation',
+        );
+      }
+      const windows = { day: dayAgo(now), month: startOfMonth(now) };
+      const exceeded = await sharedLimitExceeded(tx, agent.walletId, amount, windows);
+      if (exceeded)
+        throw new PaymentRefused(
+          'over_wallet_' + exceeded + '_limit',
+          'This payment exceeds the shared wallet ' + exceeded + ' limit',
+        );
       const [today, month] = await Promise.all([
-        this.agents.spentSince(agent.id, dayAgo()),
-        this.agents.spentSince(agent.id, startOfMonth()),
+        this.agents.spentSince(agent.id, windows.day, tx),
+        this.agents.spentSince(agent.id, windows.month, tx),
       ]);
       if (today + amount > usdc(limits.daily)) {
         throw new PaymentRefused(
@@ -608,13 +648,14 @@ export class AgentPaymentsService {
       if (earlier) {
         const payment = await tx.walletAgentPayment.update({
           where: { id: earlier.id },
-          data: { status: 'signing', validBefore, error: null, createdAt: new Date() },
+          data: { status: 'signing', validBefore, operationHash, error: null, createdAt: now },
         });
         return { payment, replayed: false };
       }
       const payment = await tx.walletAgentPayment.create({
         data: {
           agentId: agent.id,
+          operationHash,
           url: input.url.toString().slice(0, 2000),
           merchant: input.url.origin,
           payTo: input.terms.payTo,
@@ -637,10 +678,10 @@ export class AgentPaymentsService {
    * process stopped between the record and the seller's answer. Without the
    * second, such a row counted against the day and the month for good.
    */
-  private async reconcile(wallet: Wallet, agent: WalletAgent) {
+  private async reconcile(wallet: Wallet) {
     const lapsed = await this.prisma.walletAgentPayment.findMany({
       where: {
-        agentId: agent.id,
+        agent: { walletId: wallet.id, kind: 'agent' },
         status: { in: ['refused', 'signing'] },
         validBefore: { lte: new Date() },
       },
@@ -662,7 +703,17 @@ export class AgentPaymentsService {
       ])
         .then(([exact, upto]) => exact || upto)
         .catch(() => null);
-      if (used !== null) await this.mark(row.id, { status: used ? 'paid' : 'expired' });
+      // A concurrent retry may have extended this authorization during the RPC.
+      if (used !== null)
+        await this.prisma.walletAgentPayment.updateMany({
+          where: {
+            id: row.id,
+            status: row.status,
+            validBefore: row.validBefore,
+            updatedAt: row.updatedAt,
+          },
+          data: { status: used ? 'paid' : 'expired' },
+        });
     }
   }
 

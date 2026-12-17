@@ -44,6 +44,11 @@ class WithdrawDto {
   @IsString() @MaxLength(24) amount!: string;
 }
 
+class AgentBudgetDto {
+  @IsString() @MaxLength(19) daily!: string;
+  @IsString() @MaxLength(19) monthly!: string;
+}
+
 class ApproveAgentDto {
   @IsString() @MaxLength(12) perPayment!: string;
   @IsString() @MaxLength(12) daily!: string;
@@ -130,6 +135,24 @@ export class WalletController {
     @Body() body: ConfirmWithdrawalDto,
   ) {
     return this.wallets.confirmWithdrawal(person(user), id, body.stamp);
+  }
+
+  @Get('agent-budget')
+  @ApiOperation({ summary: 'Shared daily and monthly USDC limits for delegated agents' })
+  agentBudget(@User() user: RequestUser) {
+    return this.agents.budget(person(user));
+  }
+
+  @Put('agent-budget')
+  @ApiOperation({ summary: 'Set shared limits for all agents in your wallet' })
+  setAgentBudget(@User() user: RequestUser, @Body() body: AgentBudgetDto) {
+    return this.agents.setBudget(person(user), body);
+  }
+
+  @Delete('agent-budget')
+  @ApiOperation({ summary: 'Remove the shared limits, preserving individual grants' })
+  resetAgentBudget(@User() user: RequestUser) {
+    return this.agents.setBudget(person(user), null);
   }
 
   @Get('agents')

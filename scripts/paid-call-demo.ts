@@ -310,7 +310,13 @@ function wallet() {
   const prisma: any = {
     walletAgentPayment: {
       findFirst: async ({ where }: any) =>
-        payments.find((p) => p.agentId === where.agentId && p.nonce === where.nonce) ?? null,
+        payments.find((p) =>
+          where.OR.some(
+            (match: any) =>
+              match.nonce === p.nonce ||
+              (match.operationHash && match.operationHash === p.operationHash),
+          ),
+        ) ?? null,
       findMany: async () => [],
       create: async ({ data }: any) => {
         const made = { id: `pay-${payments.length + 1}`, status: 'signing', txHash: null, ...data };
@@ -323,6 +329,7 @@ function wallet() {
           data,
         ),
     },
+    wallet: { findUniqueOrThrow: async () => ({ agentDailyRaw: null, agentMonthlyRaw: null }) },
     walletAgent: { update: async () => undefined },
     $executeRaw: async () => undefined,
   };
@@ -332,6 +339,7 @@ function wallet() {
       wallet: { id: 'w-1', address: owner.address, subOrganizationId: 'sub-1' },
       agent: {
         id: 'agent-1',
+        walletId: 'w-1',
         agentDid: 'did:web:auth.example:agents:a',
         status: 'active',
         limits: { perPayment: '2', daily: '3', monthly: '50' },
