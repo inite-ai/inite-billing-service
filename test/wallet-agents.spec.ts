@@ -14,6 +14,7 @@ import { TestAppModule } from './test-app.module';
 import { PrismaService } from '../src/common/services/prisma.service';
 import { cleanupTestData } from './helpers/cleanup.helper';
 import { AgentPaymentsService } from '../src/wallet/agent-payments.service';
+import { WalletAgentsService } from '../src/wallet/wallet-agents.service';
 import { WalletService } from '../src/wallet/wallet.service';
 import {
   decodePayment,
@@ -354,6 +355,98 @@ describe('INITE wallet agents E2E', () => {
       '/public/v1/submit/create_users',
       '/public/v1/submit/create_policy',
     ]);
+  });
+
+  it('serializes two delegated agents on the user wallet before either can overspend', async () => {
+    const endpoint = '/v1/wallet/agent-budget';
+    const http = () => request(app.getHttpServer());
+    const set = (daily: string, monthly: string) =>
+      asPerson(http().put(endpoint)).send({ daily, monthly });
+    await asPerson(http().get(endpoint)).expect(200, { daily: null, monthly: null });
+    await set('0.0000001', '1').expect(400);
+    await set('-1', '1').expect(400);
+    await http()
+      .put(endpoint)
+      .set('Authorization', 'Bearer ' + token({ act: { sub: AGENT, client_id: 'dcr_agent' } }))
+      .send({ daily: '1', monthly: '1' })
+      .expect(403);
+    await set('0.03', '1').expect(200, { daily: '0.03', monthly: '1' });
+    const agents = app.get(WalletAgentsService);
+    const wallet = await agents.walletOf(PERSON);
+    const limits = { perPayment: '1', daily: '1', monthly: '1' };
+    const rows = await Promise.all(
+      ['a', 'b'].map((name) =>
+        prisma.walletAgent.create({
+          data: {
+            walletId: wallet.id,
+            agentDid: 'did:example:' + name,
+            clientId: name,
+            requested: limits,
+            limits,
+            status: 'active',
+          },
+        }),
+      ),
+    );
+    const enter = jest.spyOn(agents, 'enter').mockImplementation(async (ctx) => ({
+      wallet,
+      agent: rows.find((row) => row.agentDid === ctx.agentDid)!,
+    }));
+    const payer = app.get(AgentPaymentsService);
+    const signer = jest.spyOn(payer, 'sign').mockResolvedValue('0x01');
+    const server = 'https://shop.example/mcp';
+    const terms = paymentRequired(
+      { amountRaw: '20000', receiverAddress: SHOP, expiresAt: new Date(Date.now() + 600000) },
+      { url: server, description: 'Lookup' },
+    );
+    const pay = (index: number, operationKey: string) =>
+      payer.signToolPayment(
+        {
+          ownerDid: PERSON,
+          agentDid: rows[index].agentDid,
+          clientId: rows[index].clientId,
+          requested: limits,
+        },
+        {
+          server,
+          tool: 'lookup',
+          arguments: {},
+          maxAmount: '0.02',
+          operationKey,
+          paymentRequired: terms,
+        },
+      );
+    const keys = ['purchase_000000001', 'purchase_000000002'];
+    try {
+      const results = await Promise.allSettled(keys.map((key, index) => pay(index, key)));
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+        reason: { reason: 'over_wallet_daily_limit' },
+      });
+      const winner = results.findIndex((r) => r.status === 'fulfilled');
+      const other = 1 - winner;
+      await set('1', '0.03').expect(200);
+      await expect(pay(other, keys[other])).rejects.toMatchObject({
+        reason: 'over_wallet_monthly_limit',
+      });
+      await set('0.05', '1').expect(200);
+      await expect(pay(other, keys[winner])).rejects.toMatchObject({
+        reason: 'operation_conflict',
+      });
+      expect(signer).toHaveBeenCalledTimes(1);
+      await pay(other, keys[other]);
+      expect(signer).toHaveBeenCalledTimes(2);
+      expect(
+        await prisma.walletAgentPayment.count({
+          where: { agentId: { in: rows.map((row) => row.id) } },
+        }),
+      ).toBe(2);
+    } finally {
+      enter.mockRestore();
+      signer.mockRestore();
+      await prisma.walletAgent.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } });
+      await asPerson(http().delete(endpoint)).expect(200, { daily: null, monthly: null });
+    }
   });
 
   it('pays a 402 within the limits and returns the site’s answer', async () => {

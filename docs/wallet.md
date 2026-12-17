@@ -144,6 +144,34 @@ A payment the site refused stays counted until its authorization expires. After 
 `GET /.well-known/oauth-protected-resource/mcp/wallet` is the RFC 9728
 metadata: INITE Auth as the authorization server, scope `wallet:pay`.
 
+### Shared budget for delegated agents
+
+Only the person can read or change the budget. Use the account token for
+the following routes. Billing gets the owner from the verified subject.
+
+| Request | Effect |
+| --- | --- |
+| `GET /v1/wallet/agent-budget` | Read both caps. Each is null until configured. |
+| `PUT /v1/wallet/agent-budget` | Set both, for example `{"daily":"0.03","monthly":"1"}`. |
+| `DELETE /v1/wallet/agent-budget` | Clear both shared caps. Individual approvals remain in force. |
+
+Use non-negative USDC strings with up to six decimals. Zero blocks new
+reservations. Daily means the preceding 24 hours and monthly starts at
+00:00 UTC on the first day of the month. Payments count by reservation
+time. Unresolved signatures remain reserved across window boundaries until
+reconciled. Previously issued authorizations can still settle after a change.
+
+These caps cover delegated HTTP and MCP payments from one user wallet.
+Checkout, personal withdrawals and self-owned agent wallets are separate.
+Each agent still needs its own approval. A refusal reports
+`over_wallet_daily_limit` or `over_wallet_monthly_limit`.
+
+Use a fresh MCP operation key for each new purchase. Billing stores a
+wallet-scoped digest with new MCP reservations. Another agent attempting
+to sign the same key gets `operation_conflict`, even if the terms changed.
+Older rows only have nonce evidence. A replacement needs separate seller
+authorization to recover a result. Sharing the payer grants no such access.
+
 ### Person API for agents
 
 | Request | |

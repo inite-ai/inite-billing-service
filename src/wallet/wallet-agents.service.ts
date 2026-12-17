@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { AgentBudget, budgetColumns, describeBudget, lockFundingWallet } from './agent-budget';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, type Wallet, type WalletAgent } from '@prisma/client';
 import { formatUnits } from 'viem';
@@ -92,6 +93,19 @@ export class WalletAgentsService {
       );
     }
     return wallet;
+  }
+
+  async budget(ownerDid: string) {
+    return describeBudget(await this.walletOf(ownerDid));
+  }
+
+  async setBudget(ownerDid: string, input: AgentBudget | null) {
+    const data = budgetColumns(input);
+    const { id } = await this.walletOf(ownerDid);
+    return this.prisma.$transaction(async (tx) => {
+      await lockFundingWallet(tx, id);
+      return describeBudget(await tx.wallet.update({ where: { id, ownerDid }, data }));
+    });
   }
 
   /** The agent's record in the wallet, made pending on first use. Refuses a retired agent. */
@@ -286,8 +300,12 @@ export class WalletAgentsService {
    * known to have lapsed. A payment the seller refused still counts while its
    * authorization can be used; after that it counts only if it was used.
    */
-  async spentSince(agentId: string, since: Date): Promise<bigint> {
-    const rows = await this.prisma.walletAgentPayment.findMany({
+  async spentSince(
+    agentId: string,
+    since: Date,
+    tx: Prisma.TransactionClient = this.prisma,
+  ): Promise<bigint> {
+    const rows = await tx.walletAgentPayment.findMany({
       where: {
         agentId,
         createdAt: { gte: since },

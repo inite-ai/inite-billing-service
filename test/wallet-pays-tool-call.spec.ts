@@ -170,7 +170,13 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     const payments: any[] = [];
     const table = {
       findFirst: async ({ where }: any) =>
-        payments.find((p) => p.agentId === where.agentId && p.nonce === where.nonce) ?? null,
+        payments.find((p) =>
+          where.OR.some(
+            (match: any) =>
+              match.nonce === p.nonce ||
+              (match.operationHash && match.operationHash === p.operationHash),
+          ),
+        ) ?? null,
       findMany: async () => [],
       create: async ({ data }: any) => {
         const made = { id: `pay-${payments.length + 1}`, status: 'signing', txHash: null, ...data };
@@ -185,6 +191,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     };
     const prisma: any = {
       walletAgentPayment: table,
+      wallet: { findUniqueOrThrow: async () => ({ agentDailyRaw: null, agentMonthlyRaw: null }) },
       walletAgent: { update: jest.fn() },
       $executeRaw: jest.fn(),
     };
@@ -198,6 +205,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
         wallet: { id: 'w-1', address: owner.address, subOrganizationId: 'sub-1' },
         agent: {
           id: 'agent-1',
+          walletId: 'w-1',
           agentDid: 'did:web:auth.test:agents:a',
           status: 'active',
           limits: { perPayment: '2', daily: '3', monthly: '50', ...limits },
@@ -472,9 +480,18 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     // (From a server that states no terms of its own: stated for Lisbon, they
     // would rightly not be signed for Porto.)
     const { [PAID_CALLS]: _stated, ...plain } = terms.extensions;
+    await expect(
+      payer.signToolPayment(
+        context,
+        ask({ ...terms, extensions: plain }, { arguments: { city: 'Porto' } }),
+      ),
+    ).rejects.toMatchObject({ reason: 'operation_conflict' });
     const other = await payer.signToolPayment(
       context,
-      ask({ ...terms, extensions: plain }, { arguments: { city: 'Porto' } }),
+      ask(
+        { ...terms, extensions: plain },
+        { arguments: { city: 'Porto' }, operationKey: KEY + '-porto' },
+      ),
     );
     expect(nonce(other)).not.toBe(nonce(first));
     expect(payments).toHaveLength(2);
