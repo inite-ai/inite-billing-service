@@ -27,6 +27,7 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  IsUUID,
   Matches,
   Max,
   MaxLength,
@@ -84,6 +85,11 @@ class ServiceSessionDto {
   @IsOptional() @IsObject() metadata?: Record<string, unknown>;
   @IsOptional() @IsString() @MaxLength(16) locale?: string;
   /**
+   * Sell for this merchant of the service, paid straight to the merchant's own
+   * provider account (docs/connected-accounts.md): one open line only.
+   */
+  @IsOptional() @IsUUID() merchantId?: string;
+  /**
    * `SUBSCRIPTION` sells a plan (one `priceCode` of a subscription product):
    * renewed by the rail when it can recur, by billing otherwise. Default
    * `PAYMENT`, as before.
@@ -138,6 +144,23 @@ export class ServiceCheckoutController {
       throw new BadRequestException('A subscription is one priceCode, not a cart');
     }
     const open = dto.lines?.some((l) => l.productCode);
+    let merchantMetadata: Record<string, unknown> | undefined;
+    if (dto.merchantId) {
+      // A merchant's sale is one open line, the merchant's own order.
+      if (!open || dto.lines!.length !== 1) {
+        throw new BadRequestException("A merchant's sale is one open line");
+      }
+      const merchant = await this.prisma.merchant.findUnique({ where: { id: dto.merchantId } });
+      if (!merchant || merchant.serviceId !== user.serviceId) {
+        throw new NotFoundException('Merchant not found');
+      }
+      const ref = dto.lines![0].ref;
+      const reference = metadata?.clientReference;
+      if (reference !== undefined && reference !== ref) {
+        throw new BadRequestException('metadata.clientReference is the line ref (the order id)');
+      }
+      merchantMetadata = { ...(metadata ?? {}), clientReference: ref };
+    }
     if (dto.lines && open) {
       // One open line is the whole order: its grant is the order's.
       const [line] = dto.lines;
@@ -159,7 +182,11 @@ export class ServiceCheckoutController {
           },
           successUrl: dto.successUrl,
           errorUrl: dto.errorUrl,
-          ...(metadata ? { metadata } : {}),
+          ...(merchantMetadata
+            ? { metadata: merchantMetadata, merchantId: dto.merchantId }
+            : metadata
+              ? { metadata }
+              : {}),
           ...(dto.locale ? { locale: dto.locale } : {}),
         },
         key.trim(),
@@ -169,7 +196,10 @@ export class ServiceCheckoutController {
           clientId: (user as RequestUser & { clientId?: string }).clientId,
         },
       );
-      const links = await this.links.withX402(session);
+      // x402 pays into INITE's wallet rail: never for a merchant's sale.
+      const links = dto.merchantId
+        ? { sessionId: session.sessionId, checkoutUrl: session.checkoutUrl }
+        : await this.links.withX402(session);
       return {
         ...links,
         amount: session.amount,
@@ -232,6 +262,7 @@ export class ServiceCheckoutController {
       currency: order.currency,
       priceCode: order.price.code,
       userId: order.userId,
+      ...(order.merchantId ? { merchantId: order.merchantId } : {}),
       // An open line: what the service asked to sell, as billing kept it.
       ...(open
         ? {
