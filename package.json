@@ -64,7 +64,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@nestjs/bullmq": "^11.0.4",
     "@nestjs/common": "^11.1.28",
-    "@nestjs/config": "^4.0.4",
+    "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^11.1.28",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/passport": "^11.0.5",
