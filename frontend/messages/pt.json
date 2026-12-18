@@ -300,7 +300,9 @@
     "creditsUsed": "{used} de {total} usados",
     "resets": "Zera em {date}",
     "entitlementsHint": "O que seus planos liberam nos produtos INITE.",
-    "noEntitlements": "Nenhum acesso concedido ainda"
+    "noEntitlements": "Nenhum acesso concedido ainda",
+    "usageTitle": "Créditos gastos nos últimos 30 dias",
+    "usageUnits": "{units} unidades"
   },
   "orders": {
     "title": "Histórico de pedidos",
@@ -1739,5 +1741,18 @@
     "hintSigned": "USDC na Base. Sua carteira assina exatamente este valor e nós enviamos: sem taxa de rede para você.",
     "hintSent": "USDC na Base. Sua carteira envia a transferência e mostra a taxa de rede antes de confirmar.",
     "fundAmount": "Valor, USDC"
+  },
+  "demo": {
+    "button": "Experimentar a demonstração",
+    "banner": "Isto é uma demonstração: a empresa e os dados são fictícios, e nada pode ser alterado.",
+    "left": "Restam {time}.",
+    "exit": "Sair da demonstração",
+    "ended": "A demonstração terminou.",
+    "again": "Abrir de novo",
+    "hours": "h",
+    "minutes": "min",
+    "note": "Pagamentos, reembolsos e trocas de plano estão desligados na demonstração.",
+    "hint": "Sem login: veja as assinaturas, faturas e créditos de uma empresa fictícia.",
+    "unavailable": "A demonstração não está disponível agora. Tente mais tarde."
   }
 }
