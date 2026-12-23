@@ -167,8 +167,18 @@ export function receipt(
     bound: boolean;
     amount: string;
     asset: string;
-    resultHash: string;
+    /**
+     * Null when the answer is text no hash can name. The call ran and is
+     * paid for, so the receipt is still signed: it says `unattested` and
+     * names no answer. A missing hash alone would read as a format error.
+     */
+    resultHash: string | null;
   },
 ): Signed {
-  return signer.sign({ version: 2, ...r });
+  const { resultHash, ...rest } = r;
+  return signer.sign({
+    version: 2,
+    ...rest,
+    ...(resultHash ? { resultHash } : { unattested: 'result_not_hashable' }),
+  });
 }

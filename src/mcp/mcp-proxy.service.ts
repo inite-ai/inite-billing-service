@@ -945,6 +945,8 @@ export class McpProxyService {
       return response;
     }
 
+    // Asked of the text the server sent, before anything here parses it again.
+    const attestable = paid.hashable(response.body);
     if (paid.modernTool(payload)) response.body = paid.complete(response.body);
     const payer = begun.payer;
     // What the call used, never more than its price. An `exact` payment is
@@ -983,6 +985,7 @@ export class McpProxyService {
       replayed: false,
       under,
       bound,
+      attestable,
       receipt: (resultHash) =>
         signer &&
         signed.receipt(signer, {

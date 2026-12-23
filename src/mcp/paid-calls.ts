@@ -119,6 +119,82 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
+/** A UTF-16 surrogate without its other half. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * Whether JSON text names one value to every parser (RFC 7493, I-JSON). Three
+ * kinds of text pass `JSON.parse` and change on the way in, so a hash over the
+ * parsed value would no longer name one answer:
+ *
+ * - an integer written out beyond 2^53 - 1 (`…7890` and `…7891` are read as
+ *   the same double, so one receipt would cover either answer);
+ * - a name used twice in one object (which use wins depends on the parser);
+ * - a string with a lone surrogate (it has no UTF-8 form, and no RFC 8785 text).
+ *
+ * The gateway does not sign a `resultHash` over such a result.
+ */
+export function hashable(text: string): boolean {
+  let at = 0;
+  const space = () => {
+    while (at < text.length && ' \t\n\r'.includes(text[at])) at++;
+  };
+  const string = (): string | null => {
+    const from = at++;
+    while (at < text.length && text[at] !== '"') at += text[at] === '\\' ? 2 : 1;
+    if (at >= text.length) return null;
+    let value: unknown;
+    try {
+      value = JSON.parse(text.slice(from, ++at));
+    } catch {
+      return null;
+    }
+    return typeof value === 'string' && !LONE_SURROGATE.test(value) ? value : null;
+  };
+  const value = (): boolean => {
+    space();
+    const c = text[at];
+    if (c === '"') return string() !== null;
+    if (c === '{') {
+      const names = new Set<string>();
+      at++;
+      for (space(); text[at] !== '}'; space()) {
+        if (at >= text.length) return false;
+        if (names.size && text[at++] !== ',') return false;
+        space();
+        if (text[at] !== '"') return false;
+        const name = string();
+        if (name === null || names.has(name)) return false;
+        names.add(name);
+        space();
+        if (text[at++] !== ':' || !value()) return false;
+      }
+      at++;
+      return true;
+    }
+    if (c === '[') {
+      at++;
+      let some = false;
+      for (space(); text[at] !== ']'; space()) {
+        if (at >= text.length) return false;
+        if (some && text[at++] !== ',') return false;
+        some = true;
+        if (!value()) return false;
+      }
+      at++;
+      return true;
+    }
+    const token = /^(-?\d+(\.\d+)?([eE][+-]?\d+)?|true|false|null)/.exec(text.slice(at, at + 400));
+    if (!token) return false;
+    if (/^-?\d+$/.test(token[0]) && !Number.isSafeInteger(Number(token[0]))) return false;
+    at += token[0].length;
+    return true;
+  };
+  if (!value()) return false;
+  space();
+  return at === text.length;
+}
+
 /**
  * What a call paid from the balance is, in one digest: the server, the method
  * and everything the caller asked for. `_meta` is left out: it carries the
@@ -607,13 +683,19 @@ export function x402Statement(
     under?: Stated;
     /** The payment's nonce is `boundNonce` of the terms named here and the call's key. */
     bound?: boolean;
-    /** Signs the receipt, given the hash of the result as the operator's server gave it. */
-    receipt?: (resultHash: string) => { format: 'jws'; signature: string } | null;
+    /**
+     * Signs the receipt, given the hash of the result as the operator's server
+     * gave it, or null when that result cannot be hashed ({@link hashable}).
+     */
+    receipt?: (resultHash: string | null) => { format: 'jws'; signature: string } | null;
+    /** False when the server's answer is text no hash can name. Taken as true when absent. */
+    attestable?: boolean;
   },
 ): string {
   return withResult(body, (result) => {
     // Before anything is added: the receipt names the answer, not the statement on it.
-    const receipt = charge.receipt?.(resultHash(result)) ?? null;
+    const receipt =
+      charge.receipt?.(charge.attestable === false ? null : resultHash(result)) ?? null;
     const meta = record(result._meta) ?? (result._meta = {});
     meta['x402/payment-response'] = receipt
       ? {

@@ -36,6 +36,7 @@ import {
   PAID_CALLS,
   boundNonce,
   resultHash,
+  hashable,
 } from '../src/mcp/paid-calls';
 import { didDocument, read, signerOf } from '../src/mcp/signed-terms';
 import { derivedSeed } from '../src/common/key-seal';
@@ -989,6 +990,49 @@ describe('MCP gateway: a tool call paid by x402', () => {
       ).toBe(bare);
       // A member of the tool's own stays in the hash.
       expect(resultHash({ ...answer, _meta: { 'example.com/trace': 'abc' } })).not.toBe(bare);
+    });
+
+    it('tells text every parser reads alike from text that changes on the way in', () => {
+      expect(
+        hashable('{"a":[1,2.5,-0,1e21,1.2345678901234568e+20,true,null,"x\\"y"],"b":{},"c":[ ]}'),
+      ).toBe(true);
+      expect(hashable('[9007199254740991,-9007199254740991]')).toBe(true);
+      expect(hashable('["\\ud83d\\ude00"]')).toBe(true);
+      // Two answers that JSON.parse reads as one.
+      expect(JSON.parse('{"n":12345678901234567890}')).toEqual(
+        JSON.parse('{"n":12345678901234567891}'),
+      );
+      expect(hashable('{"n":12345678901234567890}')).toBe(false);
+      expect(hashable('[9007199254740992]')).toBe(false);
+      expect(hashable('{"a":1,"a":2}')).toBe(false);
+      expect(hashable('[{"x":{"a":1,"\\u0061":2}}]')).toBe(false);
+      expect(hashable('["\\ud800"]')).toBe(false);
+      expect(hashable('{"a":1} x')).toBe(false);
+      expect(hashable('{"a":')).toBe(false);
+    });
+
+    it('charges and delivers an answer no hash can name, and signs that it is unattested', async () => {
+      const { service } = build();
+      forward.mockResolvedValueOnce({
+        status: 200,
+        body: '{"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"big"}],"structuredContent":{"n":12345678901234567890}}}',
+        contentType: 'application/json',
+      });
+
+      const result = parse(
+        await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+      ).result;
+
+      // The tool ran and the buyer has its answer: the call is paid for.
+      expect(result.content[0].text).toBe('big');
+      expect(chain.sent).toHaveLength(1);
+      const receipt = read(
+        result._meta[PAID_CALLS].receipt.signature,
+        published().publicKeyJwk,
+      )!.payload;
+      expect(receipt.resultHash).toBeUndefined();
+      expect(receipt.unattested).toBe('result_not_hashable');
+      expect(receipt).toMatchObject({ version: 2, operationKey: KEY, amount: '20000' });
     });
 
     it('does not verify under another server’s key, or after a byte of it changed', async () => {
