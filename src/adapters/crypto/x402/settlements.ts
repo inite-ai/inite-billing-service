@@ -205,6 +205,32 @@ export class Settlements {
     return ok;
   }
 
+  /**
+   * The claimed authorization is on chain in a transaction that was not ours:
+   * somebody else broadcast it. The money moved as signed, so the claim is
+   * `mined` under that transaction. The claim is written again if a refused
+   * send had removed it. What we spent on a send of our own that reverted
+   * stays recorded.
+   */
+  async settledByAnother(row: X402Payment, hash: string): Promise<void> {
+    const data = { status: 'mined', txHash: hash, settledRaw: row.valueRaw, error: null };
+    await this.prisma.x402Payment.upsert({
+      where: { id: row.id },
+      update: data,
+      create: {
+        id: row.id,
+        mcpServerId: row.mcpServerId,
+        callKey: row.callKey,
+        fingerprint: row.fingerprint,
+        payer: row.payer,
+        nonce: row.nonce,
+        valueRaw: row.valueRaw,
+        validBefore: row.validBefore,
+        ...data,
+      },
+    });
+  }
+
   /** Throws an {@link X402Error} when no settlement can go out now: fees, or the day's budget. */
   async assertCanSettle(relayer: Relayer): Promise<void> {
     await relayer.assertCanSend(await this.spentSince(new Date(Date.now() - DAY_MS)));

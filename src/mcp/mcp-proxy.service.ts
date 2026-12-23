@@ -905,6 +905,7 @@ export class McpProxyService {
       offer,
       amount,
       ...(auth.binding ? { bound: paid.boundNonce(under.termsHash, auth.operationKey) } : {}),
+      binds: paid.boundNonce(under.termsHash, auth.operationKey),
     });
     if (begun.kind === 'required') {
       return deny(paid.x402Required(payload, required(begun.error)), `x402 ${begun.reason}`);
@@ -950,7 +951,7 @@ export class McpProxyService {
     // What the call used, never more than its price. An `exact` payment is
     // for the price; an `upto` one is settled for the use.
     const due = BigInt(this.used(server, response.body, cost)) * offer.perCredit;
-    const settled = await calls.settle(offer, begun.paid, begun.row, due);
+    const settled = await calls.settle(offer, begun.paid, begun.row, due, begun.landed);
     if (!settled.ok) {
       await log('unpaid', `x402 settlement failed: ${settled.reason}`);
       return answer(
