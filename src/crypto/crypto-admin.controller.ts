@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsInt,
   IsNumber,
@@ -72,6 +74,17 @@ class UpdateCryptoSettingsDto {
   @IsOptional()
   @IsObject()
   rpcUrls?: Record<string, string | null>;
+
+  /**
+   * Hosts a node address (`rpcUrls`, `solanaRpcUrl`) may point at: an exact
+   * host or `.suffix`. Null goes back to the built-in list.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MaxLength(254, { each: true })
+  rpcAllowedHosts?: string[] | null;
 
   /** `{ organizationId, relayerAddress, turnkeyUserId }` — x402 through Turnkey; null clears. */
   @IsOptional()

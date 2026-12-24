@@ -140,7 +140,7 @@ Notes:
 ```
 request → main.ts (helmet, ValidationPipe) + global ThrottlerGuard (app.module.ts)
         → controller (src/<module>/*.controller.ts, routes under /v1/…)
-        → guard: JwtAuthGuard (user JWT) | ServiceAuthGuard (x-api-key) | JwtOrServiceGuard | RolesGuard + @Roles('admin')
+        → guard: JwtAuthGuard (user JWT) | ServiceAuthGuard (x-api-key) | JwtOrServiceGuard | RolesGuard + @Roles('admin') (platform operator: `platform_role: "superadmin"`, see src/auth/platform-operator.ts)
         → service → PrismaService ($transaction for multi-step writes)
         → PaymentOrchestratorService.applyStateTransition → order/subscription/entitlement/credit side effects
         → OutboxService (billing.* events) → workers/outbox.processor → POST to each Service.webhookUrl

@@ -52,7 +52,12 @@ curl -H "Authorization: Bearer <jwt>" http://localhost:3000/v1/orders/me
 curl -H "x-api-key: sk_..." http://localhost:3000/v1/credits/consume -d '...'
 ```
 
-Admin endpoints additionally require the `admin` role in the JWT.
+Admin endpoints additionally require a **platform operator**: a token whose
+`platform_role` claim is `"superadmin"` (INITE Auth sets it for the platform's
+own operators, from the user's record). `admin` in the token's `roles` is not
+enough: that array also carries a person's role in their own organisation.
+A demo token (`demo: true`) is never an operator. The same rule gates the
+assistant's admin tools.
 
 ## Surface map
 
@@ -177,7 +182,7 @@ https origin listed in the service's `metadata.allowedOrigins`.
 `/v1/affiliates/me/{stats,referrals,commissions,payouts,balance,withdraw,tree}` (JWT) —
 self-service affiliate accounts, referral links, NET-15 payouts.
 
-### Admin (`/v1/admin/*`, role `admin`)
+### Admin (`/v1/admin/*`, platform operator)
 
 ~80 endpoints. Notable groups: services (API-key reveal/rotation), products,
 prices, orders (refund), subscriptions (force-cancel), customers,
