@@ -1,6 +1,12 @@
-import { Injectable, ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  ExecutionContext,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { PrismaService } from '../../common/services/prisma.service';
+import { refuseDemoWrite } from '../demo-session';
 
 /**
  * Guard that accepts either JWT token OR service API key
@@ -38,17 +44,21 @@ export class JwtOrServiceGuard extends AuthGuard('jwt') {
     try {
       const result = await super.canActivate(context);
       return result as boolean;
-    } catch {
+    } catch (error) {
+      // A verified token that is refused is not a missing one.
+      if (error instanceof ForbiddenException) throw error;
       throw new UnauthorizedException(
         'Authentication required: provide JWT token or service API key',
       );
     }
   }
 
-  handleRequest(err: any, user: any) {
+  handleRequest(err: any, user: any, _info?: any, context?: ExecutionContext) {
     if (err || !user) {
       throw err || new UnauthorizedException('Authentication required');
     }
+    // The token path only: a service key is the product's own identity.
+    refuseDemoWrite(user, context?.switchToHttp().getRequest());
     return user;
   }
 }

@@ -22,6 +22,7 @@ import { SubscriptionsService } from './subscriptions.service';
 import { ORG_MANAGERS_ONLY, mayManage } from './subscribers';
 import { isOrgSubscriber } from '../common/validators/is-user-id';
 import { publicApiValidation } from '../common/pipes/public-api-validation.pipe';
+import { callerMetadata } from '../credits/credit-company';
 import { StartTrialDto } from './dto/start-trial.dto';
 import { SubscriptionResponseDto } from '../common/dto/subscription.dto';
 
@@ -108,7 +109,7 @@ export class SubscriptionsController {
       userId,
       body.priceCode,
       callerServiceId,
-      body.metadata,
+      callerMetadata(req.user, body.metadata),
     );
   }
 
