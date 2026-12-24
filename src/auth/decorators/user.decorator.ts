@@ -2,7 +2,15 @@ import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 
 export interface RequestUser {
   userId: string;
+  /**
+   * The token's roles as billing uses them: `admin` is there only for a
+   * platform operator, never for the admin of an organisation.
+   */
   roles: string[];
+  /** `"superadmin"` for an operator of the platform (the token's `platform_role`). */
+  platformRole?: string;
+  /** The token of a public demo persona. */
+  demo?: boolean;
   email?: string;
   /** The identity provider confirmed `email` belongs to this user. */
   emailVerified?: boolean;
