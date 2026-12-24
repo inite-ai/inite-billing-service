@@ -7,6 +7,7 @@ import { paidEnvelopeError } from './paid-envelope';
 import { McpProxyService, mcpRequestHeaders } from './mcp-proxy.service';
 import { McpCaller } from './mcp-tools.service';
 import { McpGatewayChallengeFilter, McpGatewayResourceGuard } from './mcp-gateway-resource';
+import { Access, Machine, Token } from '../common/access-policy';
 
 /**
  * The billed front door to somebody else's MCP server.
@@ -30,6 +31,12 @@ export class McpProxyController {
 
   @All(':slug')
   @ApiExcludeEndpoint()
+  @Access(
+    Token({ audience: 'mcp-gateway', subject: ['person', 'agent-for-person'] }),
+    Token({ audience: 'mcp', scope: 'billing:account', subject: ['person', 'agent-for-person'] }),
+    Machine({ credential: 'key' }),
+    { enforced: false },
+  )
   async handle(
     @Param('slug') slug: string,
     @User() user: RequestUser,

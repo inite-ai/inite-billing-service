@@ -17,6 +17,7 @@ import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { RequestUser } from '../auth/decorators/user.decorator';
 import { primaryIssuer } from '../auth/token-contract';
+import { Access, Public } from '../common/access-policy';
 
 /**
  * Billing's MCP endpoint as an OAuth protected resource (RFC 9728).
@@ -114,6 +115,7 @@ export class McpMetadataController {
 
   @Get('.well-known/oauth-protected-resource/mcp')
   @ApiExcludeEndpoint()
+  @Access(Public())
   metadata(@Res() res: Response) {
     res
       .set('Access-Control-Allow-Origin', '*')

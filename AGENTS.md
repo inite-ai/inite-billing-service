@@ -61,6 +61,7 @@ https://github.com/inite-ai/inite-triad/blob/main/docs/compatibility.md
 | `src/auth/` (`token-contract.ts`, strategies, guards) | Token verification — governed by the Triad contract | **red** |
 | `src/checkout/`, `src/credits/`, `src/subscriptions/`, `src/entitlements/`, `src/affiliates/`, `src/crypto/`, `src/workers/` (other), `src/outbox/` | Money-adjacent flows | yellow |
 | `src/mcp/`, `src/assistant/` (incl. `actions/`), `src/outreach/`, `src/risk/` | Agent/AI surfaces with role gates | yellow |
+| `src/access/`, `src/common/access-policy.ts` | The declared access policy: who each route is for, the comparison of every request with it, its mode | yellow |
 | `src/admin/`, `src/catalog/`, `src/orders/`, `src/notifications/`, `src/insights/`, `src/funnel/`, `src/recommendations/`, `src/rag/` | Admin REST, catalog, read models | yellow |
 | `frontend/app/**` (incl. `admin/`), `frontend/components/`, `frontend/messages/` | UI pages, components, translations | green (yellow for `callback/`, `checkout/`, `lib/pkce.ts`, `lib/oauth-client.ts`) |
 | `mcp/` | Stdio MCP bridge published as `@inite/billing-mcp` | yellow |
@@ -141,6 +142,7 @@ Notes:
 request → main.ts (helmet, ValidationPipe) + global ThrottlerGuard (app.module.ts)
         → controller (src/<module>/*.controller.ts, routes under /v1/…)
         → guard: JwtAuthGuard (user JWT) | ServiceAuthGuard (x-api-key) | JwtOrServiceGuard | RolesGuard + @Roles('admin') (platform operator: `platform_role: "superadmin"`, see src/auth/platform-operator.ts)
+        → AccessPolicyInterceptor (src/access/): compares the caller with the route's `@Access(...)`; mode is the runtime setting ACCESS_POLICY_MODE (observe by default: record only), see docs/operations.md#access-policy-mode
         → service → PrismaService ($transaction for multi-step writes)
         → PaymentOrchestratorService.applyStateTransition → order/subscription/entitlement/credit side effects
         → OutboxService (billing.* events) → workers/outbox.processor → POST to each Service.webhookUrl
@@ -178,6 +180,8 @@ request → main.ts (helmet, ValidationPipe) + global ThrottlerGuard (app.module
 Where to add things:
 - **Endpoint** — controller + DTO (class-validator, Swagger `@Api*`
   decorators) in the module, register in its `*.module.ts`, test in `test/`.
+  Every route declares who it is for with `@Access(...)`
+  (`src/common/access-policy.ts`); `test/access-policy.spec.ts` fails without it.
 - **Payment rail** — new `src/adapters/<rail>/` (red zone; see
   `docs/operations.md#adding-a-payment-rail`).
 - **MCP tool** — an entry in `McpToolsService.list()` (zod schema,

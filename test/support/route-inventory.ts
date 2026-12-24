@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { RequestMethod } from '@nestjs/common';
-import { ACCESS_POLICY_KEY, type AccessPolicy } from '../../src/common/access-policy';
+import { declaredAccess, type AccessPolicy } from '../../src/common/access-policy';
 import { ROLES_KEY } from '../../src/auth/decorators/roles.decorator';
 import { SERVICE_SCOPE_KEY } from '../../src/service-api/service-token.guard';
 
@@ -25,6 +25,11 @@ export interface RouteRecord {
   serviceScope?: string;
   /** The declared access policy: the handler's, or else the controller's. */
   policy?: AccessPolicy;
+  /** `false` when the declared policy is a target the guards do not hold to yet. */
+  enforced?: boolean;
+  /** The controller class and the handler function, as Nest's ExecutionContext gives them. */
+  controllerClass: Class;
+  handlerRef: (...args: any[]) => unknown;
 }
 
 // Nest's own metadata keys (@nestjs/common/constants), stable across majors.
@@ -125,9 +130,10 @@ export function routesOf(rootModule: Class): RouteRecord[] {
             serviceScope:
               Reflect.getMetadata(SERVICE_SCOPE_KEY, handler) ??
               Reflect.getMetadata(SERVICE_SCOPE_KEY, controller),
-            policy:
-              Reflect.getMetadata(ACCESS_POLICY_KEY, handler) ??
-              Reflect.getMetadata(ACCESS_POLICY_KEY, controller),
+            policy: declaredAccess(handler, controller)?.policy,
+            enforced: declaredAccess(handler, controller)?.enforced,
+            controllerClass: controller,
+            handlerRef: handler,
           });
         }
       }
