@@ -27,6 +27,7 @@ import { Settlements } from '../adapters/crypto/x402/settlements';
 import { CheckoutService } from '../checkout/checkout.service';
 import { CheckoutMode } from '../common/dto/checkout.dto';
 import { agentPolicy } from './agent-limits';
+import { ownTopupAddress } from './topup-product';
 import { TurnkeyWallets } from './turnkey-wallets';
 import { joinSignature } from './wallet.service';
 
@@ -306,13 +307,18 @@ export class TreasuryService {
       take: 20,
     });
     for (const order of paid) {
-      const to = (order.metadata as any)?.walletTopup?.address;
-      if (!to || !isAddress(to, { strict: false })) continue;
+      // Only to the buyer's own INITE wallet: an order naming any other
+      // address is left unpaid for an admin to look at.
+      const to = await ownTopupAddress(this.prisma, order.userId, order.metadata);
+      if (!to) {
+        this.logger.warn(`Top-up order ${order.id} names no wallet of its buyer: not paid out`);
+        continue;
+      }
       // What the buyer paid, never the list price: an order whose amount was
       // lowered after it was priced must not be paid out in full.
       const value = payoutValue(order);
       if (value <= 0n) continue;
-      const payout = await this.open(t, order.id, getAddress(to), value);
+      const payout = await this.open(t, order.id, to, value);
       if (payout?.status === 'signing') await this.attempt(t, payout.id);
     }
   }
