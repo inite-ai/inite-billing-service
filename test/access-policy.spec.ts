@@ -186,6 +186,11 @@ describe('access policy', () => {
     );
   });
 
+  it('has no route left without a declared policy', () => {
+    expect(undeclared.map((r) => r.key)).toEqual([]);
+    expect(baseline).toEqual({});
+  });
+
   it('has no baseline entry for a route that is declared or gone', () => {
     const open = new Set(undeclared.map((r) => r.key));
     expect(Object.keys(baseline).filter((key) => !open.has(key))).toEqual([]);

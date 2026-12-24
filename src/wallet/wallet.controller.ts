@@ -21,6 +21,7 @@ import { RequestUser, User } from '../auth/decorators/user.decorator';
 import { WalletService } from './wallet.service';
 import { WalletAgentsService } from './wallet-agents.service';
 import { WalletMerchantsService } from './wallet-merchants.service';
+import { Access, Session } from '../common/access-policy';
 
 class PasskeyAttestationDto {
   @IsString() @MaxLength(256) challenge!: string;
@@ -84,6 +85,7 @@ class ConfirmWithdrawalDto {
 @ApiTags('Wallet')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, NoDemoGuard)
+@Access(Session(), { enforced: false })
 @Controller('v1/wallet')
 export class WalletController {
   constructor(

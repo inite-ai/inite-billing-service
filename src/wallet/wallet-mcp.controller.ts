@@ -19,6 +19,7 @@ import {
   walletWidgetMeta,
 } from './wallet-widget';
 import { primaryIssuer } from '../auth/token-contract';
+import { Access, Public, Token } from '../common/access-policy';
 
 const purchaseKey = z
   .string()
@@ -61,6 +62,7 @@ export class WalletMcpController {
   /** RFC 9728: where an agent gets a token for the wallet. */
   @Get(['.well-known/oauth-protected-resource/mcp/wallet'])
   @ApiExcludeEndpoint()
+  @Access(Public())
   metadata(@Res() res: Response) {
     res
       .set('Access-Control-Allow-Origin', '*')
@@ -78,6 +80,12 @@ export class WalletMcpController {
   @All('mcp/wallet')
   @UseGuards(AgentTokenGuard)
   @ApiExcludeEndpoint()
+  // An agent for a person needs the wallet grant; an agent on its own identity
+  // is asked for none, as AgentTokenGuard has it.
+  @Access(
+    Token({ audience: 'wallet-mcp', scope: 'wallet:pay', subject: ['agent-for-person'] }),
+    Token({ audience: 'wallet-mcp', subject: ['agent'] }),
+  )
   async handle(@User() user: RequestUser, @Req() req: Request, @Res() res: Response) {
     if (req.method !== 'POST') {
       res

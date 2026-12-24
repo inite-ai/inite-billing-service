@@ -10,6 +10,8 @@ import {
 import { evaluate } from '../src/access/evaluate';
 import { audienceKind, audienceMap, principalLabel, principalOf } from '../src/access/principal';
 import { groupOf } from '../src/access/access-routes';
+import { AppModule } from '../src/app.module';
+import { routesOf } from './support/route-inventory';
 import { AUDIENCES, BASE, REQUESTS, REQUEST_KINDS, principal } from './support/access-principals';
 
 /**
@@ -281,6 +283,26 @@ describe('access policy: who each door admits', () => {
         allowed: true,
       });
     }
+  });
+
+  it('keeps the wallet and the agent wallet to who each is for', () => {
+    const routes = routesOf(AppModule);
+    const admitted = (key: string) => {
+      const route = routes.find((r) => r.key === key)!;
+      return REQUEST_KINDS.filter(
+        (kind) => evaluate(route.policy!, principal(kind), 'POST').allowed,
+      );
+    };
+    expect(admitted('POST /v1/wallet/withdrawals')).toEqual([
+      'person',
+      'personUnverified',
+      'operator',
+    ]);
+    expect(admitted('POST /v1/agent-wallet/payments')).toEqual(['selfAgent']);
+    expect(admitted('POST /v1/checkout/sessions/:id/pay-from-wallet')).toEqual(['serviceKey']);
+    expect(admitted('POST /v1/admin/treasury/payout')).toEqual(['operator']);
+    expect(admitted('POST /webhooks/:railPath')).toEqual(REQUEST_KINDS);
+    expect(admitted('POST /v1/public/fund/:address/card')).toEqual(REQUEST_KINDS);
   });
 
   it('asks a service token for the scope of the door', () => {
