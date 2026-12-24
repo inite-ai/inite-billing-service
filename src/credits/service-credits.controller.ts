@@ -21,6 +21,7 @@ import {
   ServiceCreditGrantsService,
   decodeCursor,
 } from './service-credit-grants.service';
+import { Access, Machine } from '../common/access-policy';
 
 export class ServiceCreditGrantsQuery {
   /** Grants and revokes written at or after this instant (ISO 8601). */
@@ -47,6 +48,7 @@ export class ServiceCreditGrantsQuery {
 @ApiTags('Credits')
 @ApiBearerAuth()
 @UseGuards(ServiceTokenGuard)
+@Access(Machine({ scope: SCOPE_CHECKOUT }))
 @ServiceScope(SCOPE_CHECKOUT)
 @Controller('v1/service-credits')
 export class ServiceCreditsController {

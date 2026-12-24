@@ -17,6 +17,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { CryptoAdminService } from './crypto-admin.service';
+import { Access, Operator } from '../common/access-policy';
 
 class UpdateCryptoSettingsDto {
   @IsOptional()
@@ -114,6 +115,7 @@ const TRANSFER_STATUSES = ['unmatched', 'matched', 'ignored'];
 @ApiTags('Admin')
 @Controller('v1/admin/crypto')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class CryptoAdminController {
   constructor(private readonly crypto: CryptoAdminService) {}
