@@ -90,6 +90,16 @@ describe('the token’s organisation', () => {
     expect(mayManage(owner, OTHER_ORG)).toBe(false);
     expect(manageableSubscribers(member)).toEqual([DID]);
   });
+
+  it('shows the org’s plan to its own people, not to its customer', () => {
+    const customer = { userId: DID, orgId: ORG_ID, orgRole: 'customer' };
+    expect(visibleSubscribers(customer)).toEqual([DID]);
+    expect(visibleSubscribers({ ...customer, orgRole: 'Customer' })).toEqual([DID]);
+    expect(mayManage(customer, ORG)).toBe(false);
+    expect(manageableSubscribers(customer)).toEqual([DID]);
+    // A role the organisation named itself is still one of its people.
+    expect(visibleSubscribers({ ...customer, orgRole: 'teacher' })).toEqual([DID, ORG]);
+  });
 });
 
 describe('the customer page with an organisation', () => {
