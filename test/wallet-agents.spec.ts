@@ -449,6 +449,71 @@ describe('INITE wallet agents E2E', () => {
     }
   });
 
+  it('keeps the latest end of the window when repeats of one call arrive out of order', async () => {
+    const agents = app.get(WalletAgentsService);
+    const wallet = await agents.walletOf(PERSON);
+    const limits = { perPayment: '1', daily: '1', monthly: '1' };
+    const agent = await prisma.walletAgent.create({
+      data: {
+        walletId: wallet.id,
+        agentDid: 'did:example:window',
+        clientId: 'window',
+        requested: limits,
+        limits,
+        status: 'active',
+      },
+    });
+    const payer = app.get(AgentPaymentsService);
+    const signer = jest.spyOn(payer, 'sign').mockResolvedValue('0x01');
+    // The agent is a row made here, not one that came in through the identity service.
+    const enter = jest.spyOn(agents, 'enter').mockResolvedValue({ wallet, agent });
+    const server = 'https://shop.example/mcp';
+    const terms = paymentRequired(
+      { amountRaw: '20000', receiverAddress: SHOP, expiresAt: new Date(Date.now() + 600000) },
+      { url: server, description: 'window' },
+    );
+    const sign = () =>
+      payer.signToolPayment(
+        { ownerDid: PERSON, agentDid: agent.agentDid, clientId: agent.clientId, requested: limits },
+        {
+          server,
+          tool: 'lookup',
+          arguments: {},
+          maxAmount: '0.02',
+          operationKey: 'window_0000000001',
+          paymentRequired: terms,
+        },
+      );
+    const row = () => prisma.walletAgentPayment.findFirstOrThrow({ where: { agentId: agent.id } });
+    const real = Date.now;
+    try {
+      const first = await sign();
+      const kept = (await row()).validBefore;
+      expect(kept.toISOString()).toBe(first.signed.validUntil);
+
+      // A repeat whose clock reading is older, as when it read the time
+      // first and reached the record second.
+      jest.spyOn(Date, 'now').mockImplementation(() => real() - 30_000);
+      const late = await sign();
+      expect(new Date(late.signed.validUntil).getTime()).toBeLessThan(kept.getTime());
+      expect((await row()).validBefore).toEqual(kept);
+      (Date.now as jest.Mock).mockRestore();
+
+      // A later repeat still moves the end forward.
+      jest.spyOn(Date, 'now').mockImplementation(() => real() + 30_000);
+      const next = await sign();
+      expect((await row()).validBefore.toISOString()).toBe(next.signed.validUntil);
+      expect(await prisma.walletAgentPayment.count({ where: { agentId: agent.id } })).toBe(1);
+      expect(signer).toHaveBeenCalledTimes(3);
+    } finally {
+      Date.now = real;
+      signer.mockRestore();
+      enter.mockRestore();
+      await prisma.walletAgentPayment.deleteMany({ where: { agentId: agent.id } });
+      await prisma.walletAgent.delete({ where: { id: agent.id } });
+    }
+  });
+
   it('pays a 402 within the limits and returns the site’s answer', async () => {
     const free = await call('wallet_balance');
     expect(free.data).toMatchObject({ status: 'active', left: { today: '3', month: '50' } });
