@@ -80,7 +80,12 @@ describe('MCP gateway: a tool call paid by x402', () => {
     refuses: null as string | null,
     /** What was simulated, as calldata. */
     simulated: [] as Hex[],
+    /** Authorizations somebody else put on chain: "payer:nonce" to what the transaction did. */
+    landed: new Map<string, { hash: Hex; to: string; value: bigint; status?: string }>(),
+    /** An authorization that lands while the tool runs, once the send is refused. */
+    lands: null as null | (() => void),
   };
+  const topic = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
   let receipt: 'success' | 'reverted' = 'success';
   const client = {
     verifyTypedData: (args: any) => verifyTypedData(args),
@@ -99,6 +104,29 @@ describe('MCP gateway: a tool call paid by x402', () => {
       if (chain.refuses)
         throw Object.assign(new Error(chain.refuses), { shortMessage: chain.refuses });
       return { data: '0x' };
+    },
+    getBlockNumber: async () => 9_000n,
+    request: async ({ params }: any) => {
+      const [, from, nonce] = params[0].topics;
+      const hit = chain.landed.get(`0x${from.slice(26)}:${nonce}`);
+      return hit ? [{ transactionHash: hit.hash }] : [];
+    },
+    getTransactionReceipt: async ({ hash }: any) => {
+      const [key, hit] = [...chain.landed].find(([, v]) => v.hash === hash)!;
+      return {
+        status: hit.status ?? 'success',
+        logs: [
+          {
+            address: usdcAddress(),
+            topics: [
+              '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
+              topic(key.split(':')[0]),
+              topic(hit.to),
+            ],
+            data: `0x${hit.value.toString(16).padStart(64, '0')}`,
+          },
+        ],
+      };
     },
     estimateGas: async () => 80_000n,
     estimateFeesPerGas: async () => ({ maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1n }),
@@ -170,6 +198,12 @@ describe('MCP gateway: a tool call paid by x402', () => {
           rows.find((r) => r.id === where.id),
           data,
         ),
+      upsert: async ({ where, update, create }: any) => {
+        const row = rows.find((r) => r.id === where.id);
+        if (row) return Object.assign(row, update);
+        rows.push({ createdAt: new Date(), ...create });
+        return rows.at(-1);
+      },
       delete: async ({ where }: any) =>
         rows.splice(
           rows.findIndex((r) => r.id === where.id),
@@ -328,6 +362,8 @@ describe('MCP gateway: a tool call paid by x402', () => {
     chain.permitNonce = 0n;
     chain.refuses = null;
     chain.simulated.length = 0;
+    chain.landed.clear();
+    chain.lands = null;
     receipt = 'success';
   });
 
@@ -1205,6 +1241,179 @@ describe('MCP gateway: a tool call paid by x402', () => {
       errorReason: 'settlement_reverted',
     });
     expect(outcomes(prisma).at(-1).outcome).toBe('unpaid');
+  });
+
+  /**
+   * An `exact` authorization is settled by whoever broadcasts it, and it is
+   * public once any transaction carried it (FSIG issue 22, case 10d). The
+   * money then reached the payee without this gateway sending anything.
+   */
+  describe('a payment somebody else put on chain', () => {
+    const OTHER = `0x${'ab'.repeat(32)}` as Hex;
+    const termsOf = async (service: any) =>
+      parse(await service.handle('weather', caller, call(), '{}')).result.structuredContent
+        .extensions[PAID_CALLS].info.termsHash as string;
+    /** Somebody else lands the payment: the nonce is spent and the transfer is on chain. */
+    const land = (payment: any, did: { to?: string; value?: bigint; status?: string } = {}) => {
+      const a = payment.payload.authorization;
+      chain.used.add(`${a.from.toLowerCase()}:${a.nonce}`);
+      chain.landed.set(`${a.from.toLowerCase()}:${a.nonce}`, {
+        hash: OTHER,
+        to: did.to ?? CALLS,
+        value: did.value ?? 20_000n,
+        ...(did.status ? { status: did.status } : {}),
+      });
+    };
+
+    it('runs the call it paid for and names that transaction, sending nothing', async () => {
+      const { service, rows } = build();
+      const payment = await sign({ nonce: boundNonce(await termsOf(service), KEY) });
+      land(payment);
+
+      const result = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+
+      expect(result.content[0].text).toBe('sunny');
+      expect(chain.sent).toHaveLength(0);
+      expect(result._meta['x402/payment-response']).toMatchObject({
+        success: true,
+        transaction: OTHER,
+      });
+      expect(result._meta[PAID_CALLS].settlement.transaction).toBe(OTHER);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: 'mined', txHash: OTHER, settledRaw: '20000' });
+      expect(forward).toHaveBeenCalledTimes(1);
+
+      // And only once: the key is spent, and a repeat does not run the tool again.
+      await service.handle('weather', caller, call({ payment }), '{}');
+      expect(forward).toHaveBeenCalledTimes(1);
+      expect(rows).toHaveLength(1);
+    });
+
+    it('honours it after its window has closed and with fees too high to send', async () => {
+      const { service } = build();
+      const now = BigInt(Math.floor(Date.now() / 1000));
+      const payment = await sign({
+        nonce: boundNonce(await termsOf(service), KEY),
+        validBefore: now - 5n,
+      });
+      land(payment);
+      (client as any).estimateFeesPerGas = async () => ({
+        maxFeePerGas: 10n ** 18n,
+        maxPriorityFeePerGas: 1n,
+      });
+      try {
+        const result = parse(
+          await service.handle('weather', caller, call({ payment }), '{}'),
+        ).result;
+        expect(result.content[0].text).toBe('sunny');
+        expect(chain.sent).toHaveLength(0);
+      } finally {
+        (client as any).estimateFeesPerGas = async () => ({
+          maxFeePerGas: 10_000_000n,
+          maxPriorityFeePerGas: 1n,
+        });
+      }
+    });
+
+    it('keeps the call owed when the server fails: the same payment pays for the next try', async () => {
+      const { service, rows } = build();
+      const payment = await sign({ nonce: boundNonce(await termsOf(service), KEY) });
+      land(payment);
+      forward.mockResolvedValueOnce({
+        status: 200,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 7, error: { code: -32000, message: 'boom' } }),
+        contentType: 'application/json',
+      });
+
+      const failed = parse(await service.handle('weather', caller, call({ payment }), '{}'));
+      expect(failed.error.message).toBe('boom');
+      expect(rows).toHaveLength(0);
+
+      const result = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+      expect(result.content[0].text).toBe('sunny');
+      expect(chain.sent).toHaveLength(0);
+    });
+
+    it('does not take a payment read off the chain: one not bound to this call is refused', async () => {
+      const { service } = build();
+      // A random nonce: whoever saw the transaction knows everything this payment holds.
+      const payment = await sign();
+      land(payment);
+
+      const refused = parse(
+        await service.handle('weather', caller, call({ payment }), '{}'),
+      ).result;
+
+      expect(refused.isError).toBe(true);
+      expect(refused.structuredContent.error).toMatch(/already used/);
+      expect(forward).not.toHaveBeenCalled();
+    });
+
+    it('does not take another caller’s key for it: the nonce holds the key', async () => {
+      const { service } = build();
+      const payment = await sign({ nonce: boundNonce(await termsOf(service), KEY) });
+      land(payment);
+      const key = 'another-key-0001';
+      payment.extensions['payment-identifier'].info.id = key;
+
+      const refused = parse(
+        await service.handle('weather', caller, call({ payment, key }), '{}'),
+      ).result;
+
+      expect(refused.isError).toBe(true);
+      expect(forward).not.toHaveBeenCalled();
+    });
+
+    it('refuses a nonce that is spent with no transfer behind it: cancelled, or reverted', async () => {
+      const { service } = build();
+      const termsHash = await termsOf(service);
+      const cancelled = await sign({ nonce: boundNonce(termsHash, KEY) });
+      const a = cancelled.payload.authorization;
+      chain.used.add(`${a.from.toLowerCase()}:${a.nonce}`);
+      const first = parse(
+        await service.handle('weather', caller, call({ payment: cancelled }), '{}'),
+      ).result;
+      expect(first.isError).toBe(true);
+      expect(first.structuredContent.error).toMatch(/already used/);
+
+      // A transaction that names the nonce and failed moved nothing.
+      land(cancelled, { status: 'reverted' });
+      const second = parse(
+        await service.handle('weather', caller, call({ payment: cancelled }), '{}'),
+      ).result;
+      expect(second.isError).toBe(true);
+      expect(forward).not.toHaveBeenCalled();
+    });
+
+    it('gives the answer when it landed while the tool ran and our own send reverted', async () => {
+      const { service, rows } = build();
+      const payment = await sign();
+      forward.mockImplementationOnce(async () => {
+        land(payment);
+        return ok();
+      });
+      receipt = 'reverted';
+
+      const result = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toBe('sunny');
+      expect(result._meta['x402/payment-response']).toMatchObject({
+        success: true,
+        transaction: OTHER,
+      });
+      expect(rows[0]).toMatchObject({ status: 'mined', txHash: OTHER });
+    });
+
+    it('still withholds the answer when our send reverted and nobody paid', async () => {
+      const { service } = build();
+      receipt = 'reverted';
+      const result = parse(
+        await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+      ).result;
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain('sunny');
+    });
   });
 
   it('is not offered while switched off, without an address, or without a price', async () => {

@@ -116,7 +116,14 @@ export type Begun =
   | { kind: 'invalid'; detail: string }
   /** This key already paid for this very call. It does not open the call again. */
   | { kind: 'used'; row: X402Payment }
-  | { kind: 'claimed'; paid: Paid; payer: string; row: X402Payment };
+  | {
+      kind: 'claimed';
+      paid: Paid;
+      payer: string;
+      row: X402Payment;
+      /** The transaction that already spent this payment, sent by somebody else. */
+      landed?: `0x${string}`;
+    };
 
 export type Settled =
   | { ok: true; transaction: string; confirmed: boolean }
@@ -274,6 +281,8 @@ export class McpX402Calls {
     amount: bigint;
     /** The nonce the caller says its payment has: the one that binds it to the terms it names. */
     bound?: string;
+    /** The nonce a payment bound to this call's terms and key would have, said or not. */
+    binds?: string;
     now?: Date;
   }): Promise<Begun> {
     const now = input.now ?? new Date();
@@ -335,8 +344,21 @@ export class McpX402Calls {
       };
     }
 
+    // An `exact` authorization is settled by whoever broadcasts it, and it
+    // is public once any transaction carried it. If this one is on chain
+    // already and nothing here has claimed it, the payer has paid the payee
+    // for this call and is owed it: its window and the relayer's fees no
+    // longer matter. Only for a payment bound to this call: the nonce then
+    // holds the caller's key, which no transaction shows, so reading the
+    // chain is not enough to present somebody else's payment.
+    const landed = await this.landedFor(input, paid, who);
+
     try {
-      if (paid.scheme === 'upto') {
+      // For a payment already on chain there is nothing left to check: the
+      // token took the signature and moved the money as it was signed.
+      if (landed) {
+        // falls through to the claim
+      } else if (paid.scheme === 'upto') {
         checkUpto(
           paid.payment,
           {
@@ -368,7 +390,10 @@ export class McpX402Calls {
     // The payment has to outlive the call it pays for and the wait for its
     // transaction; one signed to lapse sooner would buy the work and then
     // fail to settle.
-    if (who.validBefore < BigInt(Math.floor(now.getTime() / 1000) + MIN_CALL_VALIDITY_SECONDS)) {
+    if (
+      !landed &&
+      who.validBefore < BigInt(Math.floor(now.getTime() / 1000) + MIN_CALL_VALIDITY_SECONDS)
+    ) {
       return {
         kind: 'required',
         error: `The payment must stay valid for at least ${MIN_CALL_VALIDITY_SECONDS} seconds`,
@@ -380,9 +405,12 @@ export class McpX402Calls {
       // Whether the relayer can settle at all is asked before the work, not
       // after it: with fees too high or today's budget spent, the call would
       // run and its answer be withheld.
-      await this.settlements.assertCanSettle(input.offer.relayer);
-      if (paid.scheme === 'upto') await input.offer.relayer.verifyUpto(paid.payment);
-      else await input.offer.relayer.verifyBeforeWork(paid.payment);
+      // Not for a payment already on chain: nothing will be sent for it.
+      if (!landed) {
+        await this.settlements.assertCanSettle(input.offer.relayer);
+        if (paid.scheme === 'upto') await input.offer.relayer.verifyUpto(paid.payment);
+        else await input.offer.relayer.verifyBeforeWork(paid.payment);
+      }
     } catch (error) {
       if (error instanceof X402Error) {
         return { kind: 'required', error: error.message, reason: error.reason };
@@ -410,7 +438,36 @@ export class McpX402Calls {
       if (same) return this.again(same, who, fingerprint);
       return { kind: 'invalid', detail: 'this payment is already taken for something else' };
     }
-    return { kind: 'claimed', paid, payer: getAddress(who.payer), row: claim.row };
+    return {
+      kind: 'claimed',
+      paid,
+      payer: getAddress(who.payer),
+      row: claim.row,
+      ...(landed ? { landed } : {}),
+    };
+  }
+
+  /**
+   * The transaction that already spent the payment of this call, when
+   * somebody other than this gateway sent it. Null for anything else.
+   */
+  private async landedFor(
+    input: { offer: Offer; amount: bigint; binds?: string },
+    paid: Paid,
+    who: Identity,
+  ): Promise<`0x${string}` | null> {
+    if (paid.scheme !== 'exact' || !input.binds) return null;
+    if (who.nonce.toLowerCase() !== input.binds.toLowerCase()) return null;
+    const a = paid.payment.authorization;
+    if (getAddress(a.to) !== getAddress(input.offer.payTo) || a.value !== input.amount) return null;
+    const relayer = input.offer.relayer;
+    try {
+      if (!(await relayer.used(paid.payment))) return null;
+    } catch {
+      return null;
+    }
+    if (!(await relayer.signed(paid.payment))) return null;
+    return relayer.landed(paid.payment);
   }
 
   /** A lookup has no payment proof. Only a confirmed settlement permits a read. */
@@ -454,7 +511,17 @@ export class McpX402Calls {
    * payment moves what was signed whatever `amount` says; an `upto` one moves
    * `amount`, and nothing at all when the call used nothing.
    */
-  async settle(offer: Offer, paid: Paid, row: X402Payment, amount: bigint): Promise<Settled> {
+  async settle(
+    offer: Offer,
+    paid: Paid,
+    row: X402Payment,
+    amount: bigint,
+    landed?: `0x${string}`,
+  ): Promise<Settled> {
+    if (landed) {
+      await this.settlements.settledByAnother(row, landed);
+      return { ok: true, transaction: landed, confirmed: true };
+    }
     let hash: `0x${string}`;
     try {
       if (paid.scheme === 'upto') {
@@ -470,13 +537,39 @@ export class McpX402Calls {
         hash = await this.settlements.submit(offer.relayer, paid.payment, row.id);
       }
     } catch (error: any) {
+      const other = await this.byAnother(offer, paid, row);
+      if (other) return other;
       if (error instanceof X402Error) return { ok: false, reason: error.reason };
       this.logger.error(`x402 settlement of call ${row.callKey} failed: ${error?.message}`);
       return { ok: false, reason: 'unexpected_settle_error' };
     }
     const mined = await this.settlements.confirm(offer.relayer, hash, row.id);
-    if (mined === false) return { ok: false, reason: 'settlement_reverted', transaction: hash };
+    if (mined === false) {
+      return (
+        (await this.byAnother(offer, paid, row)) ?? {
+          ok: false,
+          reason: 'settlement_reverted',
+          transaction: hash,
+        }
+      );
+    }
     return { ok: true, transaction: hash, confirmed: mined === true };
+  }
+
+  /**
+   * Our settlement was refused or reverted. If that is because somebody else
+   * put the same authorization on chain while the tool ran, the call is paid:
+   * the payer's money reached the payee, and withholding the answer would
+   * take it for nothing. This claim was ours before the work, so it needs no
+   * binding to be honoured.
+   */
+  private async byAnother(offer: Offer, paid: Paid, row: X402Payment): Promise<Settled | null> {
+    if (paid.scheme !== 'exact') return null;
+    const hash = await offer.relayer.landed(paid.payment);
+    if (!hash) return null;
+    await this.settlements.settledByAnother(row, hash);
+    this.logger.warn(`x402 payment of call ${row.callKey} was settled by another sender: ${hash}`);
+    return { ok: true, transaction: hash, confirmed: true };
   }
 
   /** x402's `SettlementResponse`, for `result._meta["x402/payment-response"]`. */
