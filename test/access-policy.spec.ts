@@ -8,6 +8,7 @@ import {
   Public,
   Session,
   Token,
+  declaredAccess,
   isAgentCallable,
   type AccessDoor,
 } from '../src/common/access-policy';
@@ -23,12 +24,18 @@ import { controllersOf, routesOf, type RouteRecord } from './support/route-inven
  * - The baseline only loses entries. A new route cannot be added to it by
  *   the update command below, and a route in it whose guards change fails
  *   here until the change is written into the file, where a reviewer sees it.
- * - A declaration has to be one the guards beside it can honour.
+ * - A declaration has to be one the guards beside it can honour, or say that
+ *   it is a target: `@Access(..., { enforced: false })`. The guards on such a
+ *   route admit more callers than the policy names; the interceptor in
+ *   src/access compares each request with it and, by default, only records
+ *   the ones it would refuse. Those routes are listed in
+ *   `access-policy.targets.json`, and that list only loses entries too.
  *
  * After declaring a baseline route, drop its entry:
  *   UPDATE_ACCESS_BASELINE=1 npx jest test/access-policy.spec.ts
  */
 const BASELINE_FILE = join(__dirname, 'access-policy.baseline.json');
+const TARGETS_FILE = join(__dirname, 'access-policy.targets.json');
 
 type Baseline = Record<string, string[]>;
 
@@ -60,6 +67,18 @@ function admitted(route: RouteRecord): Set<DoorKind> {
   if (route.guards.length === 0) return new Set<DoorKind>(['public']);
   return new Set(route.guards.flatMap((g) => GUARD_ADMITS[g] ?? []));
 }
+
+/**
+ * Guards that let in any token the identity provider signed for any accepted
+ * audience. A policy beside one of them names fewer callers than it admits,
+ * unless the route is an operator's (RolesGuard narrows it to the claim).
+ */
+const ADMITS_ANY_TOKEN = [
+  'JwtAuthGuard',
+  'JwtOrServiceGuard',
+  'CheckoutLinkOrJwtGuard',
+  'CheckoutLinkOrJwtOrServiceGuard',
+];
 
 const operatorOnly = (route: RouteRecord) =>
   route.guards.includes('RolesGuard') && route.roles.includes('admin');
@@ -117,6 +136,8 @@ describe('access policy', () => {
   const routes = routesOf(AppModule);
   const baseline: Baseline = JSON.parse(readFileSync(BASELINE_FILE, 'utf8'));
   const undeclared = routes.filter((r) => !r.policy);
+  const targets: string[] = JSON.parse(readFileSync(TARGETS_FILE, 'utf8'));
+  const unenforced = routes.filter((r) => r.policy && r.enforced === false);
 
   if (process.env.UPDATE_ACCESS_BASELINE) {
     // Shrink only: keeps the entries that are still undeclared routes, adds none.
@@ -125,6 +146,11 @@ describe('access policy', () => {
     writeFileSync(BASELINE_FILE, `${JSON.stringify(next, null, 2)}\n`);
     Object.keys(baseline).forEach((key) => delete baseline[key]);
     Object.assign(baseline, next);
+    // The same for the targets: entries leave when a route's guards hold to its policy.
+    const open = new Set(unenforced.map((r) => r.key));
+    const still = targets.filter((key) => open.has(key));
+    writeFileSync(TARGETS_FILE, `${JSON.stringify(still, null, 2)}\n`);
+    targets.splice(0, targets.length, ...still);
   }
 
   it('finds every controller in the source tree', () => {
@@ -176,9 +202,43 @@ describe('access policy', () => {
 
   it('declares nothing the guards on the route cannot honour', () => {
     const wrong = routes
-      .filter((r) => r.policy)
+      .filter((r) => r.policy && r.enforced !== false)
       .flatMap((r) => contradictions(r).map((problem) => `${r.key}: ${problem}`));
     expect(wrong).toEqual([]);
+  });
+
+  it('marks as a target every policy beside a guard that admits any token', () => {
+    const unmarked = routes
+      .filter((r) => r.policy && r.enforced !== false && !operatorOnly(r))
+      .filter((r) => r.guards.some((g) => ADMITS_ANY_TOKEN.includes(g)))
+      .map((r) => `${r.key}: [${r.guards.join(', ')}] admits more than the policy names`);
+    expect(unmarked).toEqual([]);
+  });
+
+  it('lists every target policy, and the list only shrinks', () => {
+    const listed = new Set(targets);
+    expect(unenforced.filter((r) => !listed.has(r.key)).map((r) => r.key)).toEqual([]);
+    const open = new Set(unenforced.map((r) => r.key));
+    expect(targets.filter((key) => !open.has(key))).toEqual([]);
+  });
+
+  it('reads a target from the same place as its policy', () => {
+    @Access(Session(), { enforced: false })
+    class Sample {
+      @Access(Operator())
+      own() {}
+      inherited() {}
+    }
+    expect(declaredAccess(Sample.prototype.own, Sample)).toEqual({
+      policy: [{ door: 'operator' }],
+      enforced: true,
+    });
+    expect(declaredAccess(Sample.prototype.inherited, Sample)).toEqual({
+      policy: [{ door: 'session' }],
+      enforced: false,
+    });
+    expect(declaredAccess(Sample.prototype.inherited, class {})).toBeUndefined();
+    expect(() => Access({ enforced: false })).toThrow(/at least one door/);
   });
 
   it('refuses an empty policy', () => {

@@ -1562,6 +1562,45 @@
         "uptoPolicyTitle": "Política de Turnkey: x402 upto",
         "uptoPolicyHint": "Solo hace falta para servidores MCP con precio por uso pagados con el esquema upto de x402 (MCP_X402_UPTO_ENABLED). Permite al usuario de API llamar a settle en el proxy upto de x402 en Base, con un tope de comisión. La firma del pagador fija el destinatario y el máximo; esta billetera elige el importe hasta ese máximo."
       }
+    },
+    "access": {
+      "title": "Política de acceso",
+      "subtitle": "Qué ocurre con una solicitud que la política declarada de la ruta rechazaría",
+      "modeLabel": "Modo (ACCESS_POLICY_MODE)",
+      "mode": {
+        "off": "Apagado",
+        "observe": "Observar",
+        "enforce": "Aplicar"
+      },
+      "modeHelp": {
+        "off": "Las políticas declaradas no se consultan.",
+        "observe": "Todas las solicitudes pasan como antes. Las que una política rechazaría se cuentan abajo.",
+        "enforce": "Una solicitud que la política rechaza recibe 403 access_policy_denied."
+      },
+      "notShared": "Redis no está configurado: este modo y los recuentos viven en un solo proceso y se pierden cuando se reinicia.",
+      "group": "Grupo de rutas",
+      "routes": "Rutas con política",
+      "targets": "Aún no garantizadas por los guards",
+      "wouldDeny": "Rechazaría, {days} d",
+      "groupMode": "Modo del grupo",
+      "groupModeFor": "Modo de {group}",
+      "inherit": "Igual que el modo de arriba",
+      "enforceConfirm": "Aplicar rechaza solicitudes que hoy se aceptan. Revise antes los recuentos de abajo. ¿Aplicar?",
+      "saved": "Modo de la política de acceso guardado",
+      "saveFailed": "No se pudo guardar",
+      "updatedAt": "Cambiado el {at}",
+      "countsTitle": "Solicitudes que las políticas rechazarían",
+      "countsHelp": "{total} en el periodo, por ruta, tipo de llamador y cliente. No se identifica a ninguna persona.",
+      "period": "Periodo",
+      "lastDays": "Últimos {days} d",
+      "empty": "Nada sería rechazado",
+      "emptyHelp": "Ninguna solicitud del periodo quedó fuera de la política de su ruta.",
+      "route": "Ruta",
+      "principal": "Llamador",
+      "client": "Cliente",
+      "reason": "Motivo",
+      "count": "Solicitudes",
+      "lastSeen": "Visto por última vez"
     }
   },
   "forms": {

@@ -17,6 +17,7 @@ import {
   StorefrontResponseDto,
 } from '../common/dto/catalog.dto';
 import { OptionalServiceGuard } from './optional-service.guard';
+import { Access, Public } from '../common/access-policy';
 
 @ApiTags('Catalog')
 @Controller('v1/products')
@@ -30,6 +31,7 @@ export class CatalogController {
   @Get('search')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Semantic product search (falls back to substring match)' })
+  @Access(Public())
   async search(
     @Req() req: any,
     @Query('q') q?: string,
@@ -52,6 +54,7 @@ export class CatalogController {
     summary: 'Public storefront: active services with their listed products and prices',
   })
   @ApiResponse({ status: 200, type: StorefrontResponseDto })
+  @Access(Public())
   async getStorefront(): Promise<StorefrontResponseDto> {
     return this.catalogService.getStorefront();
   }
@@ -60,6 +63,7 @@ export class CatalogController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get active products (filtered by service if x-api-key provided)' })
   @ApiResponse({ status: 200, type: [ProductResponseDto] })
+  @Access(Public())
   async getProducts(
     @Req() req: any,
     @Query('serviceId') serviceId?: string,
@@ -72,6 +76,7 @@ export class CatalogController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get prices, optionally filtered by product code' })
   @ApiResponse({ status: 200, type: [PriceResponseDto] })
+  @Access(Public())
   async getPrices(
     @Req() req: any,
     @Query('product_code') productCode?: string,

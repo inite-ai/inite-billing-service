@@ -4,6 +4,7 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { HealthService, ReadinessReport } from './health.service';
 import { BacklogReport, BacklogService } from './backlog.service';
 import { JwtOrServiceGuard } from '../auth/guards/jwt-or-service.guard';
+import { Access, Machine, Operator, Public } from '../common/access-policy';
 
 @ApiTags('Health')
 @Controller('health')
@@ -16,6 +17,7 @@ export class HealthController {
   /** Liveness: the process is up and serving. Deliberately dependency-free. */
   @Get()
   @ApiOperation({ summary: 'Liveness check' })
+  @Access(Public())
   check() {
     return { status: 'ok', timestamp: new Date().toISOString() };
   }
@@ -30,6 +32,7 @@ export class HealthController {
   @ApiOperation({ summary: 'Readiness check (database + redis)' })
   @ApiResponse({ status: 200, description: 'All dependencies reachable' })
   @ApiResponse({ status: 503, description: 'A dependency is unreachable' })
+  @Access(Public())
   async ready(@Res({ passthrough: true }) res: Response): Promise<ReadinessReport> {
     const report = await this.healthService.check();
     if (report.status !== 'ok') {
@@ -48,6 +51,7 @@ export class HealthController {
   @UseGuards(JwtOrServiceGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Outbox and webhook backlog (counts and oldest age)' })
+  @Access(Machine({ credential: 'key' }), Operator(), { enforced: false })
   async backlog(): Promise<BacklogReport> {
     return this.backlogService.report();
   }

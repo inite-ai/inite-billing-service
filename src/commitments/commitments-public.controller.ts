@@ -21,7 +21,7 @@ import { CharitiesService } from './charities.service';
 import { CommitmentsService } from './commitments.service';
 import { CommitmentCatalogService } from './commitment-catalog.service';
 import { CharityDto, CharityPayoutDto, CharityPayoutSentDto, OverrideDto } from './commitments.dto';
-import { Access, Operator } from '../common/access-policy';
+import { Access, Operator, Public, Session } from '../common/access-policy';
 
 /**
  * What anyone may read: each charity, what it was given and the batches that
@@ -38,6 +38,7 @@ export class CommitmentsPublicController {
   @Get('charities')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @ApiOperation({ summary: 'Charities with totals forfeited, paid out and owed (public)' })
+  @Access(Public())
   list() {
     return this.charities.listPublic();
   }
@@ -45,6 +46,7 @@ export class CommitmentsPublicController {
   @Get('charities/:code/ledger')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @ApiOperation({ summary: "One charity's forfeits and payout batches (public)" })
+  @Access(Public())
   ledger(@Param('code') code: string) {
     return this.charities.ledgerPublic(code);
   }
@@ -52,6 +54,7 @@ export class CommitmentsPublicController {
   /** A person's own stakes, from their own token. */
   @Get('mine')
   @UseGuards(JwtAuthGuard)
+  @Access(Session({ demo: 'read' }), { enforced: false })
   mine(@User() user: RequestUser) {
     return this.commitments.mine(user.userId);
   }

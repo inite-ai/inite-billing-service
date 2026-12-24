@@ -25,6 +25,7 @@ import { publicApiValidation } from '../common/pipes/public-api-validation.pipe'
 import { callerMetadata } from '../credits/credit-company';
 import { StartTrialDto } from './dto/start-trial.dto';
 import { SubscriptionResponseDto } from '../common/dto/subscription.dto';
+import { Access, Machine, Session } from '../common/access-policy';
 
 @ApiTags('Subscriptions')
 @Controller('v1/subscriptions')
@@ -36,6 +37,7 @@ export class SubscriptionsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cancel subscription at period end' })
   @ApiResponse({ status: 200 })
+  @Access(Session(), { enforced: false })
   async cancelSubscription(
     @User() user: RequestUser,
     // A single primitive body field bypasses the global pipe entirely, so a
@@ -50,6 +52,7 @@ export class SubscriptionsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Resume subscription' })
   @ApiResponse({ status: 200 })
+  @Access(Session(), { enforced: false })
   async resumeSubscription(
     @User() user: RequestUser,
     @Body('subscriptionId', new ParseUUIDPipe()) subscriptionId: string,
@@ -64,6 +67,7 @@ export class SubscriptionsController {
     summary: "The signed-in person's subscriptions and their organisation's (token org_id)",
   })
   @ApiResponse({ status: 200, type: [SubscriptionResponseDto] })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMySubscriptions(
     @User() user: RequestUser,
     // The customer page for one service (`/subscriptions?service=<code>`).
@@ -81,6 +85,9 @@ export class SubscriptionsController {
   @UseGuards(JwtOrServiceGuard)
   @ApiOperation({ summary: 'Start a trial subscription (no payment required)' })
   @ApiResponse({ status: 201, type: SubscriptionResponseDto })
+  @Access(Session({ contact: 'verified-email' }), Machine({ credential: 'key' }), {
+    enforced: false,
+  })
   async startTrial(
     @Req() req: any,
     @Body(publicApiValidation()) body: StartTrialDto,
@@ -118,6 +125,7 @@ export class SubscriptionsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get subscriptions for a user (service-scoped)' })
   @ApiResponse({ status: 200, type: [SubscriptionResponseDto] })
+  @Access(Machine({ credential: 'key' }), { enforced: false })
   async getUserSubscriptions(
     @Param('userId') userId: string,
     @Req() req: any,
