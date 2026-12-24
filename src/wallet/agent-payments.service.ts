@@ -609,9 +609,17 @@ export class AgentPaymentsService {
           (earlier.status === 'refused' && earlier.validBefore > now));
       if (earlier && counted) {
         if (earlier.status === 'paid') return { payment: earlier, replayed: true };
+        // Every repeat signs its own window, and all of those signatures are
+        // usable. The row keeps the latest end among them, whichever repeat
+        // got here last, or `reconcile` would call the payment expired while
+        // a signature already handed out can still land.
         const payment = await tx.walletAgentPayment.update({
           where: { id: earlier.id },
-          data: { status: 'signing', validBefore, operationHash },
+          data: {
+            status: 'signing',
+            validBefore: earlier.validBefore > validBefore ? earlier.validBefore : validBefore,
+            operationHash,
+          },
         });
         return { payment, replayed: false };
       }
