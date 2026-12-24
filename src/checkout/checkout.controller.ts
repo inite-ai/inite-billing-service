@@ -22,6 +22,7 @@ import { CheckoutLinkOrJwtGuard, CheckoutLinkOrJwtOrServiceGuard } from './check
 import { CHECKOUT_LINK_HEADER } from './checkout-link';
 import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { CatalogService } from '../catalog/catalog.service';
+import { callerMetadata } from '../credits/credit-company';
 import {
   CheckoutSessionResponseDto,
   CreateCheckoutSessionDto,
@@ -70,6 +71,7 @@ export class CheckoutController {
     }
     // Strip userId from dto so it never leaks into metadata or downstream logic
     delete dto.userId;
+    dto.metadata = callerMetadata(req.user, dto.metadata);
     const session = await this.checkoutService.createSession(
       userId,
       dto,

@@ -39,6 +39,8 @@ export interface JwtPayload {
   platform_role?: string;
   /** `true` on the token of a public demo persona. */
   demo?: boolean;
+  /** The organisation as its company id (`co_…`). */
+  org?: string;
 }
 
 const ORG_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;

@@ -14,6 +14,8 @@
  * it carries. Absent, misspelt or of another type: not an operator.
  */
 
+import { isDemoSession, isDemoToken } from './demo-session';
+
 /** The value of `platform_role` that names a platform operator. */
 export const PLATFORM_OPERATOR_ROLE = 'superadmin';
 
@@ -23,12 +25,11 @@ export const PLATFORM_ROLES: readonly string[] = ['admin'];
 interface OperatorClaims {
   platform_role?: unknown;
   demo?: unknown;
+  org_id?: unknown;
+  org?: unknown;
 }
 
-/** A token of a demo persona: anything but an absent or `false` `demo` claim. */
-export function isDemoToken(claims: Pick<OperatorClaims, 'demo'>): boolean {
-  return claims.demo !== undefined && claims.demo !== false;
-}
+export { isDemoToken };
 
 /** Whether verified token claims name a platform operator. */
 export function isPlatformOperatorToken(claims: OperatorClaims): boolean {
@@ -51,8 +52,11 @@ export function effectiveRoles(claims: OperatorClaims & { roles?: unknown }): st
 
 /** Whether the request's user (what a guard put on `req.user`) is a platform operator. */
 export function isPlatformOperator(
-  user: { platformRole?: unknown; demo?: unknown; isService?: unknown } | null | undefined,
+  user:
+    | { platformRole?: unknown; demo?: unknown; orgId?: unknown; isService?: unknown }
+    | null
+    | undefined,
 ): boolean {
   if (!user || user.isService) return false;
-  return user.platformRole === PLATFORM_OPERATOR_ROLE && user.demo !== true;
+  return user.platformRole === PLATFORM_OPERATOR_ROLE && !isDemoSession(user);
 }

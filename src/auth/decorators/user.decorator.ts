@@ -9,7 +9,7 @@ export interface RequestUser {
   roles: string[];
   /** `"superadmin"` for an operator of the platform (the token's `platform_role`). */
   platformRole?: string;
-  /** The token of a public demo persona. */
+  /** A demo session: the token's `demo` claim, or a token of the demo organisation. */
   demo?: boolean;
   email?: string;
   /** The identity provider confirmed `email` belongs to this user. */

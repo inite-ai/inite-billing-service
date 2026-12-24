@@ -59,6 +59,14 @@ enough: that array also carries a person's role in their own organisation.
 A demo token (`demo: true`) is never an operator. The same rule gates the
 assistant's admin tools.
 
+A demo session (a token with `demo: true`, or a token of the demo
+organisation) is read-only: every other method answers 403 with
+`error: "demo_read_only"`, and the wallet is closed to it altogether. A
+request made with a service key is the service's own and is not affected.
+
+`metadata.company_id` on a checkout or a trial is taken from a service key
+only; from a person's token it is dropped.
+
 ## Surface map
 
 ### Catalog & checkout

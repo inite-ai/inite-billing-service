@@ -16,6 +16,7 @@ import { Throttle } from '@nestjs/throttler';
 import { IsArray, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { NoDemoGuard } from '../auth/guards/no-demo.guard';
 import { RequestUser, User } from '../auth/decorators/user.decorator';
 import { WalletService } from './wallet.service';
 import { WalletAgentsService } from './wallet-agents.service';
@@ -78,10 +79,11 @@ class ConfirmWithdrawalDto {
  * Only the person: a token an agent holds for them (one with `act`) is
  * refused here. Agents pay through their own grant, within the limits the
  * person set, never by opening, topping up or emptying the wallet.
+ * A demo session has no wallet: the persona is shared by every visitor.
  */
 @ApiTags('Wallet')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, NoDemoGuard)
 @Controller('v1/wallet')
 export class WalletController {
   constructor(
