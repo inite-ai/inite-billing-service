@@ -79,10 +79,15 @@ refuse is a runtime setting, changed on `/admin/access` (or
 - `GET /v1/admin/access/would-deny?days=7` (operator only) returns the counts
   by route, kind of caller, client and reason. Read it before enforcing a
   group: it is the list of who would be refused.
-- The setting and the counters are kept in Redis (counters for 40 days). If
-  the setting cannot be read, the last value read stays in force; a process
-  that has never read it runs in `observe`. Without `REDIS_URL` both live in
-  the one process.
+- The setting and the counters are kept in Redis (counters for 40 days). A
+  request never waits for Redis: each process keeps the setting and re-reads
+  it in the background every 15 s. If it cannot be read, the last value read
+  stays in force; a process that has never read it runs in `observe`. Without
+  `REDIS_URL` both live in the one process.
+- A failure inside the comparison itself is logged as `access.policy_error`
+  (route, step, error class; once a minute per case). In `observe` the request
+  continues. In `enforce` it is answered 503 `access_policy_unavailable`,
+  except on a route with a public door.
 - A policy marked `{ enforced: false }` is a target: the guards on that route
   admit more callers than it names. `test/access-policy.targets.json` lists
   those routes and only shrinks.

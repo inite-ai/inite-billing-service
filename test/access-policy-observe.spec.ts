@@ -18,8 +18,11 @@ import { AccessAdminController } from '../src/access/access-admin.controller';
 import { AccessObservationsService } from '../src/access/access-observations.service';
 import {
   ACCESS_POLICY_DENIED,
+  ACCESS_POLICY_UNAVAILABLE,
   AccessPolicyInterceptor,
 } from '../src/access/access-policy.interceptor';
+import * as evaluation from '../src/access/evaluate';
+import * as principals from '../src/access/principal';
 import {
   AccessSettingsService,
   parseSettings,
@@ -309,6 +312,258 @@ describe('access policy, enforce mode: the routes that move money or change a pl
       reason: 'acts_for_person',
     });
     expect(await outcome(interceptor, routeOf('POST /v1/checkout/sessions'), as)).toBe(HANDLED);
+  });
+});
+
+/**
+ * The comparison is not allowed to be the reason a request fails. Each step
+ * is made to throw in turn.
+ */
+describe('access policy: a failure inside the comparison', () => {
+  const route = () => routeOf('POST /v1/subscriptions/cancel');
+  const publicRoute = () => routeOf('POST /v1/checkout/sessions/:id/pay');
+  const asApp = { method: 'POST', ...REQUESTS.thirdPartyApp };
+  const SECRET = 'eyJhbGciOi.secret-token-content';
+
+  function failing(mode: AccessPolicyMode) {
+    const built = build(mode);
+    const lines: string[] = [];
+    jest
+      .spyOn((built.interceptor as any).logger, 'error')
+      .mockImplementation((line: any) => void lines.push(String(line)));
+    return { ...built, lines };
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each(['evaluate', 'principalOf'] as const)(
+    'observe: %s throwing leaves the answer as it was, and says so once a minute',
+    async (step) => {
+      const { interceptor, ready, lines } = failing('observe');
+      await ready;
+      const before = await outcome(interceptor, route(), { method: 'POST', ...REQUESTS.person });
+      if (step === 'evaluate') {
+        jest.spyOn(evaluation, 'evaluate').mockImplementation(() => {
+          throw new TypeError(`cannot read ${SECRET}`);
+        });
+      } else {
+        jest.spyOn(principals, 'principalOf').mockImplementation(() => {
+          throw new RangeError(`bad ${SECRET}`);
+        });
+      }
+      for (const kind of REQUEST_KINDS) {
+        expect(await outcome(interceptor, route(), { method: 'POST', ...REQUESTS[kind] })).toBe(
+          before,
+        );
+      }
+      expect(before).toBe(HANDLED);
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0])).toEqual({
+        event: 'access.policy_error',
+        route: 'POST /v1/subscriptions/cancel',
+        step: 'evaluate',
+        error_class: step === 'evaluate' ? 'TypeError' : 'RangeError',
+      });
+      expect(lines[0]).not.toContain('secret');
+
+      // A minute later the same failure is said again; another route has its own line.
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(now + 61_000);
+      await outcome(interceptor, route(), asApp);
+      await outcome(interceptor, routeOf('POST /v1/subscriptions/resume'), asApp);
+      expect(lines).toHaveLength(3);
+    },
+  );
+
+  it('observe: the mode, the record and the error log all failing still hands the request on', async () => {
+    const { interceptor, settings, observations, ready } = failing('observe');
+    await ready;
+    jest.spyOn(settings, 'modeFor').mockRejectedValue(new Error('mode'));
+    jest.spyOn(observations, 'record').mockImplementation(() => {
+      throw new Error('record');
+    });
+    (interceptor as any).logger.error.mockImplementation(() => {
+      throw new Error('log');
+    });
+    expect(await outcome(interceptor, route(), asApp)).toBe(HANDLED);
+    jest.spyOn(evaluation, 'evaluate').mockImplementation(() => {
+      throw new Error('evaluate');
+    });
+    expect(await outcome(interceptor, route(), asApp)).toBe(HANDLED);
+  });
+
+  it('a declaration that cannot be read is treated as none', async () => {
+    const { interceptor, ready, lines } = failing('enforce');
+    await ready;
+    jest.spyOn(interceptor as any, 'routeOf').mockImplementation(() => {
+      throw new Error('metadata');
+    });
+    expect(await outcome(interceptor, route(), asApp)).toBe(HANDLED);
+    expect(JSON.parse(lines[0])).toMatchObject({ event: 'access.policy_error', step: 'route' });
+  });
+
+  it('enforce: a failure to evaluate fails closed with 503, for every caller', async () => {
+    const { interceptor, ready, lines } = failing('enforce');
+    await ready;
+    jest.spyOn(evaluation, 'evaluate').mockImplementation(() => {
+      throw new Error(SECRET);
+    });
+    for (const kind of ['person', 'thirdPartyApp', 'serviceKey'] as const) {
+      expect(
+        await outcome(interceptor, route(), { method: 'POST', ...REQUESTS[kind] }),
+      ).toMatchObject({ status: 503, statusCode: 503, error: ACCESS_POLICY_UNAVAILABLE });
+    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('secret');
+  });
+
+  it('enforce: a route with a public door continues when the evaluation fails', async () => {
+    const { interceptor, ready } = failing('enforce');
+    await ready;
+    jest.spyOn(evaluation, 'evaluate').mockImplementation(() => {
+      throw new Error('evaluate');
+    });
+    expect(publicRoute().policy!.some((d) => d.door === 'public')).toBe(true);
+    expect(await outcome(interceptor, publicRoute(), { method: 'POST', ...REQUESTS.link })).toBe(
+      HANDLED,
+    );
+    expect(await outcome(interceptor, routeOf('GET /health'), { method: 'GET' })).toBe(HANDLED);
+  });
+
+  it('enforce: a refusal stands when it cannot be recorded', async () => {
+    const { interceptor, observations, ready } = failing('enforce');
+    await ready;
+    jest.spyOn(observations, 'record').mockImplementation(() => {
+      throw new Error('record');
+    });
+    expect(await outcome(interceptor, route(), asApp)).toMatchObject({
+      status: 403,
+      error: ACCESS_POLICY_DENIED,
+    });
+  });
+
+  it('enforce: with a mode that cannot be told, the default applies', async () => {
+    const { interceptor, settings, ready } = failing('enforce');
+    await ready;
+    jest.spyOn(settings, 'modeFor').mockRejectedValue(new Error('mode'));
+    expect(await outcome(interceptor, route(), asApp)).toBe(HANDLED);
+  });
+});
+
+/** The mode is kept in the process; the store is asked rarely and never waited for. */
+describe('access policy mode: the store behind it', () => {
+  const stored = (mode: string) => JSON.stringify({ mode, groups: { checkout: 'off' } });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  let clock: number;
+
+  beforeEach(() => {
+    clock = 1_800_000_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => clock);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  function withStore(get: jest.Mock) {
+    const settings = new AccessSettingsService({ get } as unknown as AccessStore);
+    jest.spyOn((settings as any).logger, 'warn').mockImplementation();
+    return settings;
+  }
+
+  it('reads the store once for many requests, and again only after the copy is stale', async () => {
+    const get = jest.fn().mockResolvedValue(stored('enforce'));
+    const settings = withStore(get);
+    for (let i = 0; i < 500; i += 1) {
+      expect(await settings.modeFor('subscriptions')).toBe('enforce');
+      expect(await settings.modeFor('checkout')).toBe('off');
+    }
+    expect(get).toHaveBeenCalledTimes(1);
+    clock += 14_000;
+    await settings.modeFor('subscriptions');
+    expect(get).toHaveBeenCalledTimes(1);
+    clock += 2_000;
+    for (let i = 0; i < 50; i += 1) await settings.modeFor('subscriptions');
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('picks up a change made elsewhere at the next re-read, without making a request wait', async () => {
+    let release: (value: string) => void = () => undefined;
+    const get = jest
+      .fn()
+      .mockResolvedValueOnce(stored('observe'))
+      .mockImplementationOnce(() => new Promise<string>((resolve) => (release = resolve)));
+    const settings = withStore(get);
+    expect(await settings.modeFor('subscriptions')).toBe('observe');
+    clock += 16_000;
+    // The re-read has not answered: the request gets the copy in hand at once.
+    expect(await settings.modeFor('subscriptions')).toBe('observe');
+    release(stored('enforce'));
+    await tick();
+    expect(await settings.modeFor('subscriptions')).toBe('enforce');
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('store down from the start: observe, asked once per period, not per request', async () => {
+    const get = jest.fn().mockRejectedValue(new Error('ECONNREFUSED'));
+    const settings = withStore(get);
+    for (let i = 0; i < 100; i += 1)
+      expect(await settings.modeFor('subscriptions')).toBe('observe');
+    expect(get).toHaveBeenCalledTimes(1);
+    clock += 16_000;
+    for (let i = 0; i < 100; i += 1)
+      expect(await settings.modeFor('subscriptions')).toBe('observe');
+    await tick();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('store hanging at the start: the first request waits briefly and runs in observe', async () => {
+    const get = jest.fn().mockReturnValue(new Promise(() => undefined));
+    const settings = withStore(get);
+    jest.restoreAllMocks(); // real clock for the real wait
+    jest.spyOn((settings as any).logger, 'warn').mockImplementation();
+    const started = Date.now();
+    expect(await settings.modeFor('subscriptions')).toBe('observe');
+    expect(Date.now() - started).toBeLessThan(2_000);
+    const again = Date.now();
+    expect(await settings.modeFor('subscriptions')).toBe('observe');
+    expect(Date.now() - again).toBeLessThan(100);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('store going down later: the last value read stays in force', async () => {
+    const get = jest.fn().mockResolvedValueOnce(stored('enforce'));
+    const settings = withStore(get);
+    expect(await settings.modeFor('subscriptions')).toBe('enforce');
+    get.mockRejectedValue(new Error('ECONNRESET'));
+    for (let round = 0; round < 3; round += 1) {
+      clock += 16_000;
+      expect(await settings.modeFor('subscriptions')).toBe('enforce');
+      await tick();
+      expect(await settings.modeFor('checkout')).toBe('off');
+    }
+    expect(get).toHaveBeenCalledTimes(4);
+  });
+
+  it('with the store down the interceptor hands every request on', async () => {
+    const store = new AccessStore(configService);
+    jest.spyOn(store, 'get').mockRejectedValue(new Error('ECONNREFUSED'));
+    jest.spyOn(store, 'increment').mockRejectedValue(new Error('ECONNREFUSED'));
+    jest.spyOn(store, 'size').mockRejectedValue(new Error('ECONNREFUSED'));
+    const settings = new AccessSettingsService(store);
+    jest.spyOn((settings as any).logger, 'warn').mockImplementation();
+    const observations = new AccessObservationsService(store);
+    jest.spyOn((observations as any).logger, 'warn').mockImplementation();
+    jest.spyOn((observations as any).logger, 'debug').mockImplementation();
+    const interceptor = new AccessPolicyInterceptor(settings, observations, configService);
+    for (const key of MONEY_AND_PLAN_ROUTES) {
+      for (const kind of REQUEST_KINDS) {
+        expect(
+          await outcome(interceptor, routeOf(key), { method: 'POST', ...REQUESTS[kind] }),
+        ).toBe(HANDLED);
+      }
+    }
+    await tick();
+    // One failed write pauses the counters: the store is not tried per request.
+    expect((store.size as jest.Mock).mock.calls.length).toBeLessThanOrEqual(2);
+    expect(store.increment).not.toHaveBeenCalled();
   });
 });
 

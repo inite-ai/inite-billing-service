@@ -44,6 +44,8 @@ const MAX_FIELDS_PER_DAY = 5_000;
 /** One log line per distinct refusal per minute; the counter counts them all. */
 const LOG_EVERY_MS = 60_000;
 const MAX_LOG_KEYS = 10_000;
+/** How long the counters are not written after a write failed. */
+const STORE_PAUSE_MS = 30_000;
 
 const day = (at: Date) => at.toISOString().slice(0, 10);
 
@@ -51,6 +53,7 @@ const day = (at: Date) => at.toISOString().slice(0, 10);
 export class AccessObservationsService {
   private readonly logger = new Logger('AccessPolicy');
   private readonly lastLogged = new Map<string, { at: number; suppressed: number }>();
+  private pausedUntil = 0;
   private readonly seen = { day: '', fields: new Set<string>(), full: false };
 
   constructor(private readonly store: AccessStore) {}
@@ -59,9 +62,13 @@ export class AccessObservationsService {
   record(event: WouldDeny, now = new Date()): void {
     try {
       this.log(event, now.getTime());
-      void this.count(event, now).catch((error) =>
-        this.logger.debug(`would-deny counter not written: ${error?.message}`),
-      );
+      // After a failed write the store is left alone for a while: with it
+      // down, requests must not each leave a write waiting on its timeout.
+      if (now.getTime() < this.pausedUntil) return;
+      void this.count(event, now).catch((error) => {
+        this.pausedUntil = now.getTime() + STORE_PAUSE_MS;
+        this.logger.debug(`would-deny counter not written: ${error?.name ?? 'Error'}`);
+      });
     } catch (error: any) {
       this.logger.debug(`would-deny not recorded: ${error?.message}`);
     }

@@ -15,8 +15,12 @@ import { AccessStore } from './access-store';
  * after `/v1`: `checkout`, `subscriptions`, `admin`, ...), so enforcement can
  * be switched on one group at a time.
  *
- * The stored value is read at most every few seconds. While it cannot be
- * read, the last value read stays; before any was read, the default.
+ * A request never waits for the store. The value is kept in this process
+ * and re-read in the background once it is older than REFRESH_MS, so a
+ * change made on another instance arrives within that time. While the store
+ * cannot be read, the last value read stays in force. Only the first read of
+ * a process is waited for, and for no longer than FIRST_READ_WAIT_MS: a
+ * process that has read nothing yet runs in the default, `observe`.
  */
 export const ACCESS_POLICY_MODES = ['off', 'observe', 'enforce'] as const;
 export type AccessPolicyMode = (typeof ACCESS_POLICY_MODES)[number];
@@ -29,7 +33,8 @@ export interface AccessPolicySettings {
 }
 
 const SETTINGS_KEY = 'access-policy:settings';
-const REFRESH_MS = 5_000;
+const REFRESH_MS = 15_000;
+const FIRST_READ_WAIT_MS = 300;
 const GROUP = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 
 const isMode = (value: unknown): value is AccessPolicyMode =>
@@ -70,11 +75,29 @@ export class AccessSettingsService {
 
   constructor(private readonly store: AccessStore) {}
 
-  /** The settings, re-read when the copy in hand is older than a few seconds. */
+  /**
+   * The settings in hand. Starts a re-read when they are older than
+   * REFRESH_MS and does not wait for it, except for the first read of the
+   * process, which is waited for briefly. Never throws.
+   */
   async current(): Promise<AccessPolicySettings> {
-    if (Date.now() - this.readAt >= REFRESH_MS) {
-      this.reading ??= this.read().finally(() => (this.reading = null));
-      await this.reading;
+    if (Date.now() - this.readAt >= REFRESH_MS && !this.reading) {
+      // Stamped before the read: a store that is slow or down is asked once
+      // per REFRESH_MS, not once per request.
+      const first = this.readAt === 0;
+      this.readAt = Date.now();
+      this.reading = this.read().finally(() => (this.reading = null));
+      if (first) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          this.reading,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, FIRST_READ_WAIT_MS);
+            timer.unref?.();
+          }),
+        ]);
+        clearTimeout(timer);
+      }
     }
     return this.cached;
   }
@@ -83,10 +106,9 @@ export class AccessSettingsService {
     try {
       this.cached = parseSettings(await this.store.get(SETTINGS_KEY));
     } catch (error: any) {
-      this.logger.warn(`access policy settings could not be read: ${error?.message}`);
+      // The last value read stays.
+      this.logger.warn(`access policy settings could not be read: ${error?.name ?? 'Error'}`);
     }
-    // Also after a failure: a store that is down is not asked on every request.
-    this.readAt = Date.now();
   }
 
   /** The mode for a group of routes: its own override, or the general mode. */
