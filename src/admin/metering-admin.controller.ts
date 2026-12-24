@@ -16,6 +16,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { MeteringService } from '../credits/metering.service';
+import { Access, Operator } from '../common/access-policy';
 
 class CreateFeatureDto {
   @IsString()
@@ -133,6 +134,7 @@ class UpdateQuotaDto {
 @ApiTags('Admin')
 @Controller('v1/admin/metering')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class MeteringAdminController {
   constructor(private readonly meteringService: MeteringService) {}

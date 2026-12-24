@@ -18,6 +18,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { PrismaService } from '../common/services/prisma.service';
 import { canSeal } from '../common/key-seal';
 import { sealWebhookSecret } from '../workers/outbox-signature';
+import { Access, Operator } from '../common/access-policy';
 
 /**
  * A service's own webhook secret. A service that signs in to billing only
@@ -29,6 +30,7 @@ import { sealWebhookSecret } from '../workers/outbox-signature';
 @ApiTags('Admin')
 @Controller('v1/admin/services/:id/webhook-secret')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class ServiceWebhookSecretController {
   constructor(private readonly prisma: PrismaService) {}

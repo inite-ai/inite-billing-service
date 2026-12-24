@@ -1,0 +1,330 @@
+{
+  "GET /.well-known/oauth-protected-resource/mcp": [],
+  "GET /.well-known/oauth-protected-resource/mcp/s/:slug": [],
+  "GET /.well-known/oauth-protected-resource/mcp/wallet": [],
+  "GET /health": [],
+  "GET /health/backlog": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /health/ready": [],
+  "ALL /mcp": [
+    "JwtOrServiceGuard",
+    "McpResourceGuard"
+  ],
+  "ALL /mcp/s/:slug": [
+    "JwtOrServiceGuard",
+    "McpGatewayResourceGuard"
+  ],
+  "GET /mcp/s/:slug/did.json": [],
+  "ALL /mcp/wallet": [
+    "AgentTokenGuard"
+  ],
+  "GET /v1/admin/treasury": [
+    "JwtAuthGuard",
+    "RolesGuard"
+  ],
+  "POST /v1/admin/treasury": [
+    "JwtAuthGuard",
+    "RolesGuard"
+  ],
+  "POST /v1/admin/treasury/payout": [
+    "JwtAuthGuard",
+    "RolesGuard"
+  ],
+  "POST /v1/affiliates": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/affiliates/me": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/affiliates/me/balance": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/affiliates/me/commissions": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/affiliates/me/payouts": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/affiliates/me/referrals": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/affiliates/me/stats": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/affiliates/me/tree": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/affiliates/me/withdraw": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/agent-payment-addresses": [],
+  "GET /v1/agent-wallet": [
+    "SelfAgentGuard"
+  ],
+  "POST /v1/agent-wallet": [
+    "SelfAgentGuard"
+  ],
+  "POST /v1/agent-wallet/payments": [
+    "SelfAgentGuard"
+  ],
+  "POST /v1/agent-wallet/payments/:id/confirm": [
+    "SelfAgentGuard"
+  ],
+  "PUT /v1/agent-wallet/published": [
+    "SelfAgentGuard"
+  ],
+  "POST /v1/agent-wallet/withdrawals": [
+    "SelfAgentGuard"
+  ],
+  "POST /v1/agent-wallet/withdrawals/:id/confirm": [
+    "SelfAgentGuard"
+  ],
+  "GET /v1/assistant/actions": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/assistant/actions/:id/confirm": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/assistant/actions/:id/reject": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/assistant/chat": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/assistant/generate-features": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/checkout/payment-methods": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/checkout/sessions": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/checkout/sessions/:id": [
+    "CheckoutLinkOrJwtOrServiceGuard"
+  ],
+  "POST /v1/checkout/sessions/:id/pay": [
+    "CheckoutLinkOrJwtGuard"
+  ],
+  "POST /v1/checkout/sessions/:id/pay-from-wallet": [
+    "ServiceAuthGuard"
+  ],
+  "POST /v1/checkout/sessions/:id/refresh": [
+    "CheckoutLinkOrJwtGuard"
+  ],
+  "POST /v1/checkout/sessions/:id/validate-promo": [
+    "CheckoutLinkOrJwtGuard"
+  ],
+  "POST /v1/checkout/validate-promo": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/commitments/charities": [],
+  "GET /v1/commitments/charities/:code/ledger": [],
+  "GET /v1/commitments/mine": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/conversations": [
+    "JwtOrServiceGuard"
+  ],
+  "POST /v1/conversations": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/conversations/:id/messages": [
+    "JwtOrServiceGuard"
+  ],
+  "POST /v1/conversations/:id/messages": [
+    "JwtOrServiceGuard"
+  ],
+  "POST /v1/conversations/:id/messages/:messageId/feedback": [
+    "JwtOrServiceGuard"
+  ],
+  "POST /v1/conversations/:id/resolve": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/credits/:userId": [
+    "JwtOrServiceGuard"
+  ],
+  "POST /v1/credits/adjust": [
+    "JwtOrServiceGuard"
+  ],
+  "POST /v1/credits/consume": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/credits/features": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/credits/me": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/credits/me/usage": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/credits/me/usage/breakdown": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/entitlements/:userId": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/entitlements/me": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/notifications/me": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/notifications/me/preferences": [
+    "JwtAuthGuard"
+  ],
+  "PUT /v1/notifications/me/preferences": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/notifications/me/read": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/notifications/me/unread-count": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/notifications/unsubscribe": [],
+  "POST /v1/notifications/webhooks/resend": [],
+  "GET /v1/orders/:id": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/orders/me": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/orders/me/claim-guest-purchases": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/orders/payment-intents/:id": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/products": [
+    "OptionalServiceGuard"
+  ],
+  "GET /v1/products/prices": [
+    "OptionalServiceGuard"
+  ],
+  "GET /v1/products/search": [
+    "OptionalServiceGuard"
+  ],
+  "GET /v1/products/storefront": [
+    "OptionalServiceGuard"
+  ],
+  "GET /v1/public/fund/:address": [],
+  "POST /v1/public/fund/:address/card": [],
+  "POST /v1/public/fund/:address/pix": [],
+  "GET /v1/public/fund/:address/topups/:id": [],
+  "GET /v1/recommendations/:userId": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/recommendations/checkout/:sessionId": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/recommendations/me": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/subscriptions/:id/change": [
+    "JwtOrServiceGuard"
+  ],
+  "POST /v1/subscriptions/cancel": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/subscriptions/me": [
+    "JwtAuthGuard"
+  ],
+  "GET /v1/subscriptions/portal": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/subscriptions/resume": [
+    "JwtAuthGuard"
+  ],
+  "POST /v1/subscriptions/trial": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/subscriptions/user/:userId": [
+    "JwtOrServiceGuard"
+  ],
+  "GET /v1/wallet": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "DELETE /v1/wallet/agent-budget": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "GET /v1/wallet/agent-budget": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "PUT /v1/wallet/agent-budget": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "GET /v1/wallet/agents": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet/agents/:id/approve": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet/agents/:id/approve/confirm": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet/agents/:id/revoke": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet/checkout/approve": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet/checkout/approve/confirm": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "GET /v1/wallet/sites": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "DELETE /v1/wallet/sites/:service": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "GET /v1/wallet/sites/:service": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "PUT /v1/wallet/sites/:service": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet/sites/:service/pay": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "GET /v1/wallet/topups/:id": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet/topups/pix": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet/withdrawals": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "POST /v1/wallet/withdrawals/:id/confirm": [
+    "JwtAuthGuard",
+    "NoDemoGuard"
+  ],
+  "GET /v1/x402/sessions/:id": [],
+  "POST /v1/x402/sessions/:id": [],
+  "POST /webhooks/:railPath": []
+}

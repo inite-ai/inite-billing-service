@@ -32,6 +32,7 @@ import {
   CreditUsageQuery,
   SettleCreditHoldDto,
 } from './dto/credit-holds.dto';
+import { Access, Machine } from '../common/access-policy';
 
 /**
  * Credits for a service that meters LLM calls: reserve before the call
@@ -47,6 +48,7 @@ import {
 @ApiSecurity('x-api-key')
 @ApiBearerAuth()
 @UseGuards(ServiceCallerGuard)
+@Access(Machine({ scope: SCOPE_CHECKOUT }), Machine({ credential: 'key' }))
 @ServiceScope(SCOPE_CHECKOUT)
 @Controller('v1/credits')
 export class CreditHoldsController {

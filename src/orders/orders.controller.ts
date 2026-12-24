@@ -22,6 +22,7 @@ import {
   OrderResponseDto,
   PaymentIntentResponseDto,
 } from '../common/dto/order.dto';
+import { Access, Machine } from '../common/access-policy';
 
 @ApiTags('Orders')
 @Controller('v1/orders')
@@ -52,6 +53,7 @@ export class OrdersController {
 
   @Post('claim-guest-purchases')
   @UseGuards(ServiceAuthGuard)
+  @Access(Machine({ credential: 'key' }))
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'A service moves its own guest orders to a user it signed in with a verified email',

@@ -21,6 +21,7 @@ import { CharitiesService } from './charities.service';
 import { CommitmentsService } from './commitments.service';
 import { CommitmentCatalogService } from './commitment-catalog.service';
 import { CharityDto, CharityPayoutDto, CharityPayoutSentDto, OverrideDto } from './commitments.dto';
+import { Access, Operator } from '../common/access-policy';
 
 /**
  * What anyone may read: each charity, what it was given and the batches that
@@ -65,6 +66,7 @@ function adminKey(key: string | undefined): string {
 /** Admin: disputes, charities, payout batches, the price sync. */
 @ApiTags('Admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 @Controller('v1/admin/commitments')
 export class CommitmentsAdminController {
