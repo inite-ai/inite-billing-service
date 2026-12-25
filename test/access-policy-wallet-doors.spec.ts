@@ -265,7 +265,7 @@ function policyAnswer(route: RouteRecord, user: object) {
 const HANDLED = { handled: true };
 
 function interceptorIn(mode: AccessPolicyMode) {
-  const store = new AccessStore(config);
+  const store = new AccessStore({ client: null } as any);
   const observations = new AccessObservationsService(store);
   jest.spyOn((observations as any).logger, 'warn').mockImplementation();
   const interceptor = new AccessPolicyInterceptor(

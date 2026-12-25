@@ -10,20 +10,23 @@ import { AdminAffiliatesService } from './services/admin-affiliates.service';
 import { AdminProvidersService } from './services/admin-providers.service';
 import { AdminStatsService } from './services/admin-stats.service';
 import { AdminExportService } from './services/admin-export.service';
-import { ReferralLevelsService } from '../affiliates/referral-levels.service';
+import { AffiliatesModule } from '../affiliates/affiliates.module';
 import { PaymentOrchestratorModule } from '../payment-orchestrator/payment-orchestrator.module';
 import { PromoCodesModule } from '../promo-codes/promo-codes.module';
 import { FunnelModule } from '../funnel/funnel.module';
 import { CreditsModule } from '../credits/credits.module';
 import { UnappliedPaymentsController } from './unapplied-payments.controller';
 import { ConnectorsModule } from '../common/connectors/connectors.module';
-import { PayabilityService } from '../checkout/payability.service';
+import { CatalogModule } from '../catalog/catalog.module';
 import { PayablePricesController } from './payable-prices.controller';
 import { OperatorItemsController } from './operator-items.controller';
 import { RagModule } from '../rag/rag.module';
 
 @Module({
   imports: [
+    // ReferralLevelsService and PayabilityService, from the modules that own them.
+    AffiliatesModule,
+    CatalogModule,
     ConnectorsModule,
     PaymentOrchestratorModule,
     PromoCodesModule,
@@ -48,9 +51,6 @@ import { RagModule } from '../rag/rag.module';
     AdminProvidersService,
     AdminStatsService,
     AdminExportService,
-    ReferralLevelsService,
-    // Provided here: importing CheckoutModule closes a module cycle.
-    PayabilityService,
   ],
   exports: [AdminOrdersService],
 })

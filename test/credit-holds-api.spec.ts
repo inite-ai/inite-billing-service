@@ -26,7 +26,7 @@ describe('credit holds API (integration)', () => {
   const outbox = new OutboxService(prisma as any);
   const metering = new MeteringService(
     prisma as any,
-    { get: () => undefined } as any,
+    { client: null } as any,
     { notify: jest.fn() } as any,
   );
   const credits = new CreditsService(prisma as any, metering, outbox);

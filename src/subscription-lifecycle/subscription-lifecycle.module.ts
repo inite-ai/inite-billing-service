@@ -5,8 +5,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { ServiceApiModule } from '../service-api/service-api.module';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { JwtOrServiceGuard } from '../auth/guards/jwt-or-service.guard';
+import { AuthModule } from '../auth/auth.module';
 import { PlanChangeService } from './plan-change.service';
 import { SubscriptionRenewalsService } from './renewals.service';
 import { SubscriptionChangeController } from './subscription-change.controller';
@@ -20,6 +19,7 @@ import { ServiceSubscriptionsController } from './service-subscriptions.controll
  */
 @Module({
   imports: [
+    AuthModule,
     CheckoutModule,
     WalletModule,
     NotificationsModule,
@@ -28,6 +28,6 @@ import { ServiceSubscriptionsController } from './service-subscriptions.controll
     SubscriptionsModule,
   ],
   controllers: [SubscriptionChangeController, ServiceSubscriptionsController],
-  providers: [PlanChangeService, SubscriptionRenewalsService, JwtAuthGuard, JwtOrServiceGuard],
+  providers: [PlanChangeService, SubscriptionRenewalsService],
 })
 export class SubscriptionLifecycleModule {}

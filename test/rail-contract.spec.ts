@@ -298,6 +298,7 @@ describe('the checkout page', () => {
       {} as any,
       {} as any,
       { get: () => undefined } as any,
+      { client: null } as any,
     );
     return (await service.getSession('order-1', 'u')) as any;
   };

@@ -62,6 +62,7 @@ describe('checkout: claiming a guest order', () => {
       {} as any,
       {} as any,
       {} as any,
+      { client: null } as any,
     );
     return { service, prisma };
   };

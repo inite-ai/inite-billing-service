@@ -44,7 +44,8 @@ describe('checkout idempotency', () => {
       { getAffiliateByCode: jest.fn(), trackReferral: jest.fn() } as any,
       {} as any, // promo codes
       { track: jest.fn() } as any, // funnel
-      { get: () => undefined } as any, // config — no REDIS_URL, in-process fallback
+      { get: () => undefined } as any, // config — no REDIS_URL, in-process fallback,
+      { client: null } as any,
     );
     return { service, prisma, catalog, orders };
   };

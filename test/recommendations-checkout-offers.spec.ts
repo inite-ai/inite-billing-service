@@ -40,7 +40,12 @@ describe('checkout offers', () => {
         .mockResolvedValueOnce(catalog.map((p) => ({ product_id: p.id })))
         .mockResolvedValue([]),
     };
-    return new RecommendationsService(prisma, { get: () => undefined } as any, {} as any);
+    return new RecommendationsService(
+      prisma,
+      { get: () => undefined } as any,
+      { client: null } as any,
+      {} as any,
+    );
   };
 
   it('offers only non-test products priced in the order currency', async () => {

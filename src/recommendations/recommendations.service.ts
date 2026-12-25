@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
+import type Redis from 'ioredis';
+import { RedisService } from '../common/redis/redis.service';
 import Anthropic from '@anthropic-ai/sdk';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/services/prisma.service';
@@ -33,26 +34,17 @@ const RULE_SCORES = {
 @Injectable()
 export class RecommendationsService {
   private readonly logger = new Logger(RecommendationsService.name);
-  private redis: Redis | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly redis: RedisService,
     private readonly anthropicConfig: AnthropicConfigService,
     @Optional() @Inject(ANTHROPIC_CLIENT) private readonly anthropic?: Anthropic,
   ) {}
 
   private getRedis(): Redis | null {
-    if (this.redis) return this.redis;
-    const url = this.config.get<string>('REDIS_URL');
-    if (!url) return null;
-    try {
-      this.redis = new Redis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
-      this.redis.on('error', () => undefined);
-      return this.redis;
-    } catch {
-      return null;
-    }
+    return this.redis.client;
   }
 
   async getNextBestOffers(

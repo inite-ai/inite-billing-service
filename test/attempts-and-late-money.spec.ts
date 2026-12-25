@@ -49,6 +49,7 @@ describe('attempts, switching and late money', () => {
     {} as any,
     { track: jest.fn() } as any,
     { get: () => undefined } as any,
+    { client: null } as any,
   );
 
   afterAll(() => cleanBilling(prisma, run, user));

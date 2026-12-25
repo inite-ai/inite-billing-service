@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AdaptersModule } from '../adapters/adapters.module';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { AuthModule } from '../auth/auth.module';
 import { WalletController } from './wallet.controller';
 import { WalletService } from './wallet.service';
 import { WalletAgentsService } from './wallet-agents.service';
@@ -10,7 +10,6 @@ import { WalletMcpController } from './wallet-mcp.controller';
 import { WalletMerchantsService } from './wallet-merchants.service';
 import { PayFromWalletController } from './pay-from-wallet.controller';
 import { CheckoutModule } from '../checkout/checkout.module';
-import { ServiceAuthGuard } from '../auth/guards/service-auth.guard';
 import {
   AgentPaymentAddressesController,
   SelfAgentWalletController,
@@ -28,7 +27,7 @@ import { KeySealBackfill } from './key-seal-backfill';
  * wallets of agents with their own identity, owned by their key (`/v1/agent-wallet`).
  */
 @Module({
-  imports: [AdaptersModule, CheckoutModule],
+  imports: [AuthModule, AdaptersModule, CheckoutModule],
   controllers: [
     WalletController,
     WalletMcpController,
@@ -43,8 +42,6 @@ import { KeySealBackfill } from './key-seal-backfill';
     WalletAgentsService,
     AgentPaymentsService,
     WalletMerchantsService,
-    ServiceAuthGuard,
-    JwtAuthGuard,
     AgentTokenGuard,
     SelfAgentWalletService,
     SelfAgentGuard,

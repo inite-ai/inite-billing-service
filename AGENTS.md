@@ -143,6 +143,18 @@ Notes:
   it. The pool's size and wait are in `src/common/database/pool.ts`; a
   `DATABASE_URL` that sets `connection_limit` keeps its own (the test runs
   use 5).
+- One Redis client per application, BullMQ's own connections aside:
+  `RedisService` (`src/common/redis/`) is provided by the global `RedisModule`
+  and by nothing else. A service that needs Redis injects it and reads
+  `.client` (`null` without `REDIS_URL`); it never builds an ioredis client of
+  its own, and what it does when Redis is away stays its own decision.
+  `test/single-redis-client.spec.ts` fails on a second client. The options
+  (lazy, one retry, 2 s connect and command timeouts) are in
+  `redis.service.ts`.
+- A class is provided by one module: the module that owns it exports it and
+  the others import that module (`AuthModule` for the guards,
+  `ServiceTokenModule` for `ServiceTokenGuard`). A second listing is a second
+  instance, and `test/single-provider.spec.ts` fails on it.
 - Without a database, 84 of 95 unit suites still pass; the DB-backed ones
   (treasury, wallet*, x402, key-seal, settlement, referral-levels,
   item-entitlements…) and every e2e suite need Postgres. CI runs them all.
@@ -161,7 +173,7 @@ request → main.ts (helmet, ValidationPipe) + global ThrottlerGuard (app.module
         → controller (src/<module>/*.controller.ts, routes under /v1/…)
         → guard: JwtAuthGuard (user JWT) | ServiceAuthGuard (x-api-key) | JwtOrServiceGuard | RolesGuard + @Roles('admin') (platform operator: `platform_role: "superadmin"`, see src/auth/platform-operator.ts)
         → AccessPolicyInterceptor (src/access/): compares the caller with the route's `@Access(...)`; mode is the runtime setting ACCESS_POLICY_MODE (observe by default: record only), see docs/operations.md#access-policy-mode
-        → service → PrismaService (the one client, from DatabaseModule; $transaction for multi-step writes)
+        → service → PrismaService (the one client, from DatabaseModule; $transaction for multi-step writes) · RedisService (the one Redis client, from RedisModule)
         → PaymentOrchestratorService.applyStateTransition → order/subscription/entitlement/credit side effects
         → OutboxService (billing.* events) → workers/outbox.processor → POST to each Service.webhookUrl
 ```

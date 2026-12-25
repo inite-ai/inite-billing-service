@@ -29,6 +29,7 @@ import {
   type AccessPolicyMode,
 } from '../src/access/access-settings.service';
 import { AccessStore } from '../src/access/access-store';
+import { RedisService } from '../src/common/redis/redis.service';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../src/auth/guards/roles.guard';
 import { Access, Machine, Session, isAgentCallable } from '../src/common/access-policy';
@@ -52,7 +53,7 @@ const env: Record<string, string> = { FRONTEND_URL: BASE, JWT_AUDIENCE: `${FIRST
 const configService = { get: (key: string) => env[key] } as unknown as ConfigService;
 
 function build(mode: AccessPolicyMode, groups: Record<string, AccessPolicyMode> = {}) {
-  const store = new AccessStore(configService);
+  const store = new AccessStore({ client: null } as any);
   const settings = new AccessSettingsService(store);
   const observations = new AccessObservationsService(store);
   jest.spyOn((observations as any).logger, 'warn').mockImplementation();
@@ -543,7 +544,7 @@ describe('access policy mode: the store behind it', () => {
   });
 
   it('with the store down the interceptor hands every request on', async () => {
-    const store = new AccessStore(configService);
+    const store = new AccessStore({ client: null } as any);
     jest.spyOn(store, 'get').mockRejectedValue(new Error('ECONNREFUSED'));
     jest.spyOn(store, 'increment').mockRejectedValue(new Error('ECONNREFUSED'));
     jest.spyOn(store, 'size').mockRejectedValue(new Error('ECONNREFUSED'));
@@ -604,6 +605,7 @@ describe('access policy over HTTP', () => {
       controllers: [SampleController, AccessAdminController],
       providers: [
         { provide: ConfigService, useValue: configService },
+        RedisService,
         AccessStore,
         AccessSettingsService,
         AccessObservationsService,
@@ -741,7 +743,7 @@ describe('access policy over HTTP', () => {
 
 describe('would-deny counters', () => {
   it('adds the days up and stops telling clients apart past the cap', async () => {
-    const store = new AccessStore(configService);
+    const store = new AccessStore({ client: null } as any);
     const observations = new AccessObservationsService(store);
     jest.spyOn((observations as any).logger, 'warn').mockImplementation();
     const event = {

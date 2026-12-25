@@ -338,7 +338,7 @@ describe('change class: the row and the change are one unit', () => {
 });
 
 describe('setting.changed', () => {
-  const store = () => new AccessStore(config);
+  const store = () => new AccessStore({ client: null } as any);
 
   it('the access policy mode is recorded old and new, and not set when it cannot be', async () => {
     const good = build();
@@ -456,7 +456,10 @@ describe('retention', () => {
 
   it('a change of retention is itself a setting.changed, and bounds are enforced', async () => {
     const { service, committed } = build();
-    const settings = new SecurityEventsSettingsService(new AccessStore(config), service);
+    const settings = new SecurityEventsSettingsService(
+      new AccessStore({ client: null } as any),
+      service,
+    );
     jest.spyOn((settings as any).logger, 'warn').mockImplementation();
 
     await expect(settings.update({ retentionDays: 0 })).rejects.toThrow('whole number of days');
