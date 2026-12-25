@@ -4,6 +4,7 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { HealthService, ReadinessReport } from './health.service';
 import { BacklogReport, BacklogService } from './backlog.service';
 import { JwtOrServiceGuard } from '../auth/guards/jwt-or-service.guard';
+import { ServiceOrOperatorGuard } from '../auth/guards/service-or-operator.guard';
 import { Access, Machine, Operator, Public } from '../common/access-policy';
 
 @ApiTags('Health')
@@ -45,13 +46,13 @@ export class HealthController {
    * How much work is stuck. Deliberately separate from readiness: a backlog
    * does not mean the service should be taken out of rotation, it means
    * somebody should look. Behind auth because the counts describe business
-   * volume; a monitor uses a service key.
+   * volume: a monitor uses a service key, a person has to be an operator.
    */
   @Get('backlog')
-  @UseGuards(JwtOrServiceGuard)
+  @UseGuards(JwtOrServiceGuard, ServiceOrOperatorGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Outbox and webhook backlog (counts and oldest age)' })
-  @Access(Machine({ credential: 'key' }), Operator(), { enforced: false })
+  @Access(Machine({ credential: 'key' }), Operator())
   async backlog(): Promise<BacklogReport> {
     return this.backlogService.report();
   }

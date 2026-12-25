@@ -3,6 +3,8 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { AssistantService } from './assistant.service';
 import { ChatDto, GenerateFeaturesDto } from './dto/assistant.dto';
@@ -24,8 +26,11 @@ export class AssistantController {
   constructor(private readonly assistantService: AssistantService) {}
 
   @Post('generate-features')
-  @ApiOperation({ summary: 'Generate product features with AI' })
-  @Access(Operator(), { enforced: false })
+  @ApiOperation({ summary: 'Generate product features with AI (operator only)' })
+  // The admin product form is the only caller: gated like /v1/admin/*.
+  @UseGuards(RolesGuard)
+  @Roles('admin')
+  @Access(Operator())
   async generateFeatures(@Body() body: GenerateFeaturesDto) {
     return this.assistantService.generateProductFeatures(body);
   }
