@@ -182,7 +182,7 @@ curl -X POST https://billing.inite.ai/v1/credits/holds \
 
 | Call | Answer |
 |---|---|
-| `POST /v1/credits/holds` `{ userId, featureCode+units \| amount, modelTier?, idempotencyKey, ttlSeconds? (1–3600, default 300), description?, metadata? }` | `201` the hold. The same `idempotencyKey` again returns that hold (`replayed: true`) in whatever state it is now — a new hold needs a new key. `402 INSUFFICIENT_CREDITS { required, available }`, `403 QUOTA_EXCEEDED { quota }` |
+| `POST /v1/credits/holds` `{ userId, featureCode+units \| amount, modelTier?, idempotencyKey, ttlSeconds? (1–3600, default 300), description?, metadata? }` | `201` the hold. The same `idempotencyKey` again returns that hold (`replayed: true`) in whatever state it is now — a new hold needs a new key. The same key for a different hold (another `amount`, another `featureCode`, or other `units` while the hold is open) is `409 idempotency_key_reused`. `402 INSUFFICIENT_CREDITS { required, available }`, `403 QUOTA_EXCEEDED { quota }` |
 | `POST /v1/credits/holds/:holdId/settle` `{ units? \| amount?, modelTier? }` | `200 { holdId, usageId, charged, released, capped? }`. `units` are priced as the hold was (at `modelTier` if given); nothing given charges the whole hold. Retried: the first answer, `replayed: true`. `409 HOLD_RELEASED \| HOLD_EXPIRED` |
 | `POST /v1/credits/holds/:holdId/release` | `200 { holdId, status: "released", released }`; again: the same, `replayed: true`. `409 HOLD_SETTLED` |
 | `GET /v1/credits/holds/:holdId` | The hold: `status` `held \| settled \| released \| expired` |

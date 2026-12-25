@@ -42,7 +42,7 @@ describe('consume() idempotency', () => {
   });
 
   it('does not charge again when the key has already been used', async () => {
-    const { tx, service } = build({ id: 'usage-1', amount: -5 });
+    const { tx, service } = build({ id: 'usage-1', creditBalanceId: 'bal-1', amount: -5 });
 
     const result: any = await service.consume({
       userId: 'user-1',
@@ -57,7 +57,7 @@ describe('consume() idempotency', () => {
   });
 
   it('reports the balance as it stands on a replay', async () => {
-    const { tx, service } = build({ id: 'usage-1', amount: -5 });
+    const { tx, service } = build({ id: 'usage-1', creditBalanceId: 'bal-1', amount: -5 });
     tx.creditBalance.findFirst.mockResolvedValue({ id: 'bal-1', balance: 12 });
 
     const result = await service.consume({

@@ -34,6 +34,7 @@ describe('CreditsService', () => {
       creditUsage: {
         create: jest.fn(),
         findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
     };
 
@@ -69,6 +70,7 @@ describe('CreditsService', () => {
     mockTx.creditUsage.create.mockResolvedValue({});
 
     const result = await service.grant({
+      reference: 't:1',
       userId: 'user-1',
       amount: 100,
       description: 'Welcome credits',
@@ -106,10 +108,7 @@ describe('CreditsService', () => {
     });
     mockTx.creditUsage.create.mockResolvedValue({});
 
-    const result = await service.grant({
-      userId: 'user-1',
-      amount: 100,
-    });
+    const result = await service.grant({ reference: 't:1', userId: 'user-1', amount: 100 });
 
     expect(result.balance).toBe(150);
     expect(result.totalGranted).toBe(150);
@@ -241,6 +240,7 @@ describe('CreditsService', () => {
     mockTx.creditUsage.create.mockResolvedValue({});
 
     const result = await service.resetForPeriod({
+      reference: 't:1',
       userId: 'user-1',
       newBalance: 200,
       resetsAt,

@@ -36,6 +36,11 @@ export class Ledger {
       idempotencyKey: key,
       hold: true,
     });
+    // The key paid for another call (the ledger compares the terms): to the
+    // gateway that is a key already used, as a replay is. Nothing was held.
+    if (result.conflict) {
+      return { ok: true, credits: 0, replayed: true, earlier: result.earlier };
+    }
     if (!result.success) {
       return {
         ok: false,
@@ -84,6 +89,11 @@ export class Ledger {
       ...(idempotencyKey ? { idempotencyKey } : {}),
     });
 
+    // The key was charged for another call: the caller's rule for a replay
+    // applies (the answer is withheld), not the one for an unpaid call.
+    if (result.conflict) {
+      return { ok: true, credits: 0, replayed: true, earlier: result.earlier };
+    }
     if (!result.success) {
       // The upstream already answered, so this is revenue lost rather than a
       // customer wronged. It is logged as `unpaid` so an operator can see it.

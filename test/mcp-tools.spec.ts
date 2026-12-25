@@ -18,6 +18,7 @@ describe('MCP tools', () => {
         { serviceId: 'svc-a', balance: 40, totalGranted: 100, totalUsed: 60 },
       ]),
       consume: jest.fn().mockResolvedValue({ success: true, remainingBalance: 35 }),
+      chargeByKey: jest.fn().mockResolvedValue(null),
       ...overrides.credits,
     };
     const entitlements = {
@@ -115,23 +116,66 @@ describe('MCP tools', () => {
   });
 
   describe('consume_credits', () => {
-    it('passes the idempotency key through, so a retry charges once', async () => {
+    it('passes the idempotency key on, kept apart per service, so a retry charges once', async () => {
       const { service, credits } = build();
+      const call = () =>
+        service.call(
+          'consume_credits',
+          { user_id: 'user-1', amount: 5, idempotency_key: 'call-42' },
+          asService,
+        );
+      await call();
+      await call();
 
+      expect(credits.chargeByKey).toHaveBeenCalledWith('user-1', 'call-42', {
+        serviceId: 'svc-a',
+      });
+      for (const [sent] of credits.consume.mock.calls) {
+        expect(sent).toMatchObject({
+          userId: 'user-1',
+          amount: 5,
+          serviceId: 'svc-a',
+          idempotencyKey: 'tool:svc-a:call-42',
+        });
+      }
+    });
+
+    it('answers a retry of a charge made under the bare key, on the same balance', async () => {
+      const { service, credits } = build({
+        credits: {
+          chargeByKey: jest
+            .fn()
+            .mockResolvedValue({ metadata: {}, createdAt: new Date(), amount: 5 }),
+        },
+      });
       await service.call(
         'consume_credits',
         { user_id: 'user-1', amount: 5, idempotency_key: 'call-42' },
         asService,
       );
-
       expect(credits.consume).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'user-1',
-          amount: 5,
-          serviceId: 'svc-a',
-          idempotencyKey: 'call-42',
-        }),
+        expect.objectContaining({ idempotencyKey: 'call-42' }),
       );
+    });
+
+    it('reports a key that paid for another charge as a refusal', async () => {
+      const { service } = build({
+        credits: {
+          consume: jest.fn().mockResolvedValue({
+            success: false,
+            remainingBalance: 35,
+            error: 'This idempotency key was already used for a different charge',
+            conflict: true,
+          }),
+        },
+      });
+      const out: any = await service.call(
+        'consume_credits',
+        { user_id: 'user-1', amount: 7, idempotency_key: 'call-42' },
+        asService,
+      );
+      expect(JSON.stringify(out)).toContain('already used for a different charge');
+      expect(JSON.stringify(out)).toContain('"success":false');
     });
 
     it('reports an empty balance as a result, not an error', async () => {

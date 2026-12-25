@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Controller,
   Get,
   Post,
@@ -114,6 +115,15 @@ export class CreditsController {
       userId,
       serviceId,
     });
+    // A key that already paid for something else is not a charge that failed
+    // for want of credits: it is refused as its own problem.
+    if (result.conflict) {
+      throw new ConflictException({
+        statusCode: HttpStatus.CONFLICT,
+        code: 'idempotency_key_reused',
+        message: result.error,
+      });
+    }
     return result;
   }
 

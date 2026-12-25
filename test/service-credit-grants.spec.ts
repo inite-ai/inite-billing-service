@@ -93,6 +93,7 @@ describe('service credit grants list (integration)', () => {
       source: { source: 'pack', companyId: 'co-1' },
     });
     await credits.resetForPeriod({
+      reference: `t:${randomUUID()}`,
       userId: user,
       serviceId: mine,
       newBalance: 50,
@@ -122,11 +123,17 @@ describe('service credit grants list (integration)', () => {
       orderId: o2.id,
       grant: { id: refunded.id, metadata: refunded.metadata },
     });
-    await credits.grant({ userId: user, serviceId: mine, amount: 5 });
+    await credits.grant({
+      reference: `t:${randomUUID()}`,
+      userId: user,
+      serviceId: mine,
+      amount: 5,
+    });
     await credits.adminAdjust({ userId: user, serviceId: mine, amount: 9, description: 'ops' });
 
     // Theirs: the same person, another service.
     await credits.grant({
+      reference: `t:${randomUUID()}`,
       userId: user,
       serviceId: theirs,
       amount: 900,

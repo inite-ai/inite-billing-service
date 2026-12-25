@@ -79,7 +79,13 @@ describe('credit holds API (integration)', () => {
   });
 
   const fund = (n: number, sid = serviceId) =>
-    credits.grant({ userId, serviceId: sid, amount: n, source: { source: 'pack' } });
+    credits.grant({
+      reference: `t:${randomUUID()}`,
+      userId,
+      serviceId: sid,
+      amount: n,
+      source: { source: 'pack' },
+    });
   /** The ledger identities hold whatever happened. */
   const ledger = async () => {
     const b = await prisma.creditBalance.findFirstOrThrow({ where: { userId, serviceId } });
@@ -163,6 +169,27 @@ describe('credit holds API (integration)', () => {
     const [a, b, c] = await Promise.all([1, 2, 3].map(() => hold({ idempotencyKey: key })));
     expect(new Set([a.holdId, b.holdId, c.holdId]).size).toBe(1);
     expect(await ledger()).toMatchObject({ held: 10, available: 90 });
+  });
+
+  it('refuses a key that is sent again for a different hold with 409 idempotency_key_reused', async () => {
+    await fund(100);
+    const key = randomUUID();
+    const first = await hold({ idempotencyKey: key });
+    const other = await holds
+      .create({ serviceId, userId, idempotencyKey: key, amount: 25 })
+      .catch((e) => e);
+    expect(other).toBeInstanceOf(HttpException);
+    expect(other.getStatus()).toBe(409);
+    expect(other.getResponse()).toMatchObject({ code: 'idempotency_key_reused' });
+    // Nothing more was held, and the first hold is still the one under the key.
+    expect(await ledger()).toMatchObject({ held: 10, available: 90 });
+    expect((await hold({ idempotencyKey: key })).holdId).toBe(first.holdId);
+    // After the hold ended too: settled for less, the key still stands for what was held.
+    await holds.settle(serviceId, first.holdId, { amount: 4 });
+    expect((await hold({ idempotencyKey: key })).holdId).toBe(first.holdId);
+    await expect(
+      holds.create({ serviceId, userId, idempotencyKey: key, amount: 4 }),
+    ).rejects.toMatchObject({ status: 409 });
   });
 
   it('never settles for more than was held: capped, no overage', async () => {

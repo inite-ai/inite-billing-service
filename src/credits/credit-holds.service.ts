@@ -11,6 +11,7 @@ import { CreditUsage, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/services/prisma.service';
 import { CreditsService, HOLD_KEY_PREFIX } from './credits.service';
 import { MeteringService } from './metering.service';
+import { chargedOnTheseTerms } from './ledger/pricing';
 
 export const HOLD_TTL_DEFAULT_SECONDS = 300;
 export const HOLD_TTL_MAX_SECONDS = 3600;
@@ -19,6 +20,15 @@ export const HOLD_TTL_MAX_SECONDS = 3600;
  * The stable codes of the holds API, in `code` of every refusal. A caller
  * branches on these, never on a message.
  */
+/** The same idempotency key, sent for a hold on other terms. */
+function keyReused(): ConflictException {
+  return new ConflictException({
+    statusCode: HttpStatus.CONFLICT,
+    code: 'idempotency_key_reused',
+    message: 'This idempotencyKey was already used for a different hold. Use a new key.',
+  });
+}
+
 export const HOLD_ERRORS = {
   INSUFFICIENT_CREDITS: 'INSUFFICIENT_CREDITS',
   QUOTA_EXCEEDED: 'QUOTA_EXCEEDED',
@@ -113,10 +123,15 @@ export class CreditHoldsService {
 
     // A retry of a create that got through: the hold it made, in whatever
     // state it is now. A new hold needs a new key.
-    const earlier = await this.findByKey(data.userId, key);
-    if (earlier) return this.replay(earlier);
-
     const amount = await this.credits.creditsFor(data);
+    const earlier = await this.findByKey(data.userId, key);
+    if (earlier) {
+      // The key again for another hold is not a retry: answering it with the
+      // earlier hold would let the caller work against credits it never held.
+      if (!chargedOnTheseTerms(earlier, data, amount)) throw keyReused();
+      return this.replay(earlier);
+    }
+
     const expiresAt = new Date(Date.now() + ttl * 1000);
     const callerMetadata = Object.fromEntries(
       Object.entries(data.metadata ?? {}).filter(([k]) => !RESERVED_METADATA.includes(k)),
@@ -133,6 +148,7 @@ export class CreditHoldsService {
       hold: true,
     });
 
+    if (result.conflict) throw keyReused();
     if (!result.success && !result.pending) {
       if (result.quota) {
         throw new HttpException(

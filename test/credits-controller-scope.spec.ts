@@ -67,4 +67,22 @@ describe('CreditsController — service scope is authoritative (IDOR)', () => {
       expect.objectContaining({ userId: 'user-1' }),
     );
   });
+
+  it('consume: a key that paid for something else is a 409 idempotency_key_reused, not a result', async () => {
+    creditsService.consume.mockResolvedValue({
+      success: false,
+      remainingBalance: 7,
+      error: 'This idempotency key was already used for a different charge',
+      conflict: true,
+      earlier: { metadata: {}, createdAt: new Date(), amount: 1 },
+    });
+    const refused: any = await controller
+      .consumeCredits(serviceUser('service-A'), { userId: 'user-1', amount: 5 } as any)
+      .catch((e) => e);
+    expect(refused.getStatus()).toBe(409);
+    expect(refused.getResponse()).toMatchObject({
+      code: 'idempotency_key_reused',
+      message: 'This idempotency key was already used for a different charge',
+    });
+  });
 });

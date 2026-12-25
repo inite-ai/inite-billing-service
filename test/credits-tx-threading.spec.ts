@@ -26,7 +26,11 @@ describe('CreditsService transaction threading', () => {
       update: jest.fn().mockResolvedValue({ ...baseBalance, balance: 100 }),
     },
     $queryRaw: jest.fn().mockResolvedValue([]),
-    creditUsage: { create: jest.fn().mockResolvedValue({}), findFirst: jest.fn() },
+    creditUsage: {
+      create: jest.fn().mockResolvedValue({}),
+      findFirst: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
   });
 
   let mockPrisma: any;
@@ -44,12 +48,12 @@ describe('CreditsService transaction threading', () => {
   });
 
   describe.each([
-    ['grant', () => service.grant({ userId: 'user-1', amount: 100 }, outerTx)],
+    ['grant', () => service.grant({ reference: 't:1', userId: 'user-1', amount: 100 }, outerTx)],
     [
       'resetForPeriod',
       () =>
         service.resetForPeriod(
-          { userId: 'user-1', newBalance: 100, resetsAt: new Date('2026-02-01') },
+          { reference: 't:1', userId: 'user-1', newBalance: 100, resetsAt: new Date('2026-02-01') },
           outerTx,
         ),
     ],
@@ -68,13 +72,13 @@ describe('CreditsService transaction threading', () => {
 
   it('propagates a failure inside the caller tx (no swallow) so the payment rolls back', async () => {
     outerTx.creditBalance.update.mockRejectedValue(new Error('constraint violation'));
-    await expect(service.grant({ userId: 'user-1', amount: 100 }, outerTx)).rejects.toThrow(
-      'constraint violation',
-    );
+    await expect(
+      service.grant({ reference: 't:1', userId: 'user-1', amount: 100 }, outerTx),
+    ).rejects.toThrow('constraint violation');
   });
 
   it('still opens its own transaction when no tx is given (standalone use)', async () => {
-    await service.grant({ userId: 'user-1', amount: 100 });
+    await service.grant({ reference: 't:1', userId: 'user-1', amount: 100 });
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
     expect(ownTx.creditBalance.update).toHaveBeenCalled();
     expect(outerTx.creditBalance.update).not.toHaveBeenCalled();

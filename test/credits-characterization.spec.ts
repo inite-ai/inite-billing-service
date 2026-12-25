@@ -94,7 +94,12 @@ describe('credits ledger, as it behaves', () => {
       metering,
       rows: () => rows,
       add: (row: any) => {
-        const full = { id: `u-${++n}`, createdAt: new Date(Date.now() + n), ...row };
+        const full = {
+          id: `u-${++n}`,
+          creditBalanceId: 'bal-1',
+          createdAt: new Date(Date.now() + n),
+          ...row,
+        };
         rows.push(full);
         return full;
       },
@@ -221,11 +226,21 @@ describe('credits ledger, as it behaves', () => {
       add({ userId: 'user-1', idempotencyKey: 'open', type: 'hold', amount: -3 });
 
       expect(
-        await service.consume({ userId: 'user-1', amount: 9, idempotencyKey: 'done' }),
+        await service.consume({ userId: 'user-1', amount: 2, idempotencyKey: 'done' }),
       ).toEqual({
         success: true,
         remainingBalance: 10,
         replayed: true,
+        earlier: { metadata: {}, createdAt: charged.createdAt, amount: 2 },
+      });
+      // The key again for another amount is not that charge.
+      expect(
+        await service.consume({ userId: 'user-1', amount: 9, idempotencyKey: 'done' }),
+      ).toEqual({
+        success: false,
+        remainingBalance: 10,
+        error: 'This idempotency key was already used for a different charge',
+        conflict: true,
         earlier: { metadata: {}, createdAt: charged.createdAt, amount: 2 },
       });
       expect(
@@ -471,7 +486,7 @@ describe('credits ledger, as it behaves', () => {
     it('keeps purchased credits out of the period, the reset date as it was, and stays silent without a source', async () => {
       const resetsAt = new Date('2026-03-01T00:00:00.000Z');
       const { service, tx, rows, outbox } = ledger({ resetsAt });
-      await service.grant({ userId: 'user-1', amount: 5 });
+      await service.grant({ reference: 't:1', userId: 'user-1', amount: 5 });
       expect(tx.creditBalance.update.mock.calls[0][0].data).toEqual({
         balance: { increment: 5 },
         totalGranted: { increment: 5 },
@@ -516,7 +531,7 @@ describe('credits ledger, as it behaves', () => {
 
     it('writes no reset row over a period in debt: the new grant settles it', async () => {
       const { service, balance, rows } = ledger({ balance: 3, periodBalance: -2 });
-      await service.resetForPeriod({ userId: 'user-1', newBalance: 7, resetsAt });
+      await service.resetForPeriod({ reference: 't:1', userId: 'user-1', newBalance: 7, resetsAt });
       expect(balance).toMatchObject({ balance: 10, periodBalance: 5, totalGranted: 17 });
       expect(rows().map((r) => r.type)).toEqual(['grant']);
     });
