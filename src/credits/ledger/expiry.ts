@@ -1,4 +1,4 @@
-import { expiryByGrant, heldFromPeriod } from './arithmetic';
+import { expiryByGrant, heldFromPeriod, heldInPeriod } from './arithmetic';
 
 /**
  * The ledger rows that say period credits expired, each naming the grant they
@@ -81,4 +81,43 @@ export async function holdsPeriodCredits(db: any, balanceId: string): Promise<bo
     select: { amount: true, metadata: true },
   });
   return holds.some((h) => heldFromPeriod(h.metadata, Math.abs(h.amount)) > 0);
+}
+
+/**
+ * Whether the period a hold took its credits from has ended, behind the
+ * balance lock.
+ *
+ * By count: the hold recorded the balance's `periodSeq` when it was taken,
+ * every turnover adds one, and both happen behind the same row lock, so a
+ * higher number now means a turnover after the hold and an equal one means
+ * none, whatever the clock said. Told by time (`a reset row newer than me`),
+ * a hold and a turnover written in the same millisecond were read as "no
+ * turnover since" and the hold's credits went back into the new period; a
+ * turnover followed by a hold within one millisecond could be read the other
+ * way, because the hold's time comes back cut to the millisecond.
+ *
+ * A hold written before the counter existed recorded no number and is told
+ * by time, as it was.
+ */
+export async function periodTurnedOver(
+  db: any,
+  hold: { creditBalanceId: string; createdAt: Date; metadata: unknown },
+): Promise<boolean> {
+  const takenIn = heldInPeriod(hold.metadata);
+  if (takenIn !== null) {
+    const balance = await db.creditBalance.findUnique({
+      where: { id: hold.creditBalanceId },
+      select: { periodSeq: true },
+    });
+    return (balance?.periodSeq ?? 0) > takenIn;
+  }
+  const reset = await db.creditUsage.findFirst({
+    where: {
+      creditBalanceId: hold.creditBalanceId,
+      type: TURNOVER_ROW,
+      createdAt: { gt: hold.createdAt },
+    },
+    select: { id: true },
+  });
+  return !!reset;
 }

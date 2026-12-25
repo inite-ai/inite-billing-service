@@ -35,6 +35,7 @@ describe('credit holds', () => {
       $queryRaw: jest.fn().mockResolvedValue([]),
       creditBalance: {
         findFirst: jest.fn(async () => ({ ...balance })),
+        findUnique: jest.fn(async () => ({ ...balance })),
         update: jest.fn(async ({ data }: any) => apply(data)),
       },
       creditUsage: {
@@ -152,6 +153,8 @@ describe('credit holds', () => {
     balance.balance = 7;
     balance.periodBalance = 5;
     balance.totalGranted += 7 - 4;
+    // Counted, as `resetForPeriod` does: the hold tells by the count.
+    balance.periodSeq = (balance.periodSeq ?? 0) + 1;
     add({
       id: 'reset',
       type: 'reset',
@@ -224,6 +227,8 @@ describe('credit holds', () => {
     balance.balance = 7;
     balance.periodBalance = 5;
     balance.totalGranted += 7 - 4;
+    // Counted, as `resetForPeriod` does: the hold tells by the count.
+    balance.periodSeq = (balance.periodSeq ?? 0) + 1;
     add({
       id: 'reset',
       type: 'reset',

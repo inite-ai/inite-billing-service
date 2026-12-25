@@ -261,6 +261,9 @@ export class CreditGrants {
           periodBalance: { increment: change },
           // Expired credits leave `totalGranted`, so balance = granted - used.
           totalGranted: { increment: change },
+          // The turnover, counted: an open hold compares this with the
+          // number it was taken in.
+          periodSeq: { increment: 1 },
           resetsAt: data.resetsAt,
         },
       });
