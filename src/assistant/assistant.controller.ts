@@ -1,10 +1,11 @@
-import { Controller, Post, Body, Res, UseGuards, Logger } from '@nestjs/common';
+import { Controller, Post, Body, Req, Res, UseGuards, Logger } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { AssistantService } from './assistant.service';
+import { AssistantBudgetRefusal, AssistantBudgetService } from './assistant-budget.service';
 import { ChatDto, GenerateFeaturesDto } from './dto/assistant.dto';
 import {
   sse,
@@ -21,7 +22,10 @@ import { Access, Operator, Session } from '../common/access-policy';
 export class AssistantController {
   private readonly logger = new Logger(AssistantController.name);
 
-  constructor(private readonly assistantService: AssistantService) {}
+  constructor(
+    private readonly assistantService: AssistantService,
+    private readonly budget: AssistantBudgetService,
+  ) {}
 
   @Post('generate-features')
   @ApiOperation({ summary: 'Generate product features with AI' })
@@ -33,7 +37,23 @@ export class AssistantController {
   @Post('chat')
   @ApiOperation({ summary: 'Chat with AI assistant (SSE streaming)' })
   @Access(Session(), { enforced: false })
-  async chat(@User() user: RequestUser, @Res() res: Response, @Body() body: ChatDto) {
+  async chat(
+    @User() user: RequestUser,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: ChatDto,
+  ) {
+    // Before the stream begins: a refusal is a problem document with a
+    // status, which a stream that has started cannot give.
+    try {
+      await this.budget.admit(user, req.ip);
+    } catch (error) {
+      if (error instanceof AssistantBudgetRefusal) {
+        res.setHeader('Retry-After', String(error.retryAfterSeconds));
+      }
+      throw error;
+    }
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -46,6 +66,7 @@ export class AssistantController {
         body.message,
         body.conversationId,
         user.roles || [],
+        (usage) => this.budget.spend(user, usage.inputTokens + usage.outputTokens),
       )) {
         res.write(chunk);
       }
