@@ -86,7 +86,7 @@ export default function SubscriptionsPage() {
         setSubscriptions(res.data)
       } catch (e: unknown) {
         const err = e as { response?: { data?: { message?: string } } }
-        toast.error(err.response?.data?.message || t('loadError'))
+        toast.error(getErrorMessage(err, t('loadError')))
       } finally {
         setLoading(false)
       }

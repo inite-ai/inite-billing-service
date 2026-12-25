@@ -13,6 +13,7 @@ import { PageHeader } from '@/components/ui/PageHeader'
 import { ErrorState } from '@/components/ui/ErrorState'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { TableSkeleton } from '@/components/ui/Skeleton'
+import { getErrorMessage } from '@/lib/api-error'
 
 type Mode = 'off' | 'observe' | 'enforce'
 
@@ -75,7 +76,7 @@ export default function AdminAccessPage() {
       setCounts(c.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      setLoadError(err.response?.data?.message || tc('loadFailed'))
+      setLoadError(getErrorMessage(err, tc('loadFailed')))
     } finally {
       setLoading(false)
     }
@@ -97,7 +98,7 @@ export default function AdminAccessPage() {
       toast.success(t('saved'))
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      toast.error(err.response?.data?.message || t('saveFailed'))
+      toast.error(getErrorMessage(err, t('saveFailed')))
     } finally {
       setSaving(false)
     }
