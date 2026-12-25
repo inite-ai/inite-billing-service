@@ -9,6 +9,7 @@ import { MockJwtAuthGuard } from './mocks/auth.mock';
 import { MockOneAdapter } from './mocks/one-adapter.mock';
 import { cleanupTestData } from './helpers/cleanup.helper';
 import { WebhookProcessor } from '../src/workers/webhook.processor';
+import { webhookJobId } from '../src/webhooks/webhook-queue';
 
 describe('Webhooks E2E Tests', () => {
   let app: INestApplication;
@@ -202,7 +203,7 @@ describe('Webhooks E2E Tests', () => {
 
       const worker = app.get(WebhookProcessor).worker;
       const jobDone = new Promise<void>((resolve, reject) => {
-        const jobId = 'webhook:ONE:webhook-456';
+        const jobId = webhookJobId('ONE', 'webhook-456');
         worker.on('completed', (job) => job.id === jobId && resolve());
         worker.on('failed', (job, error) => job?.id === jobId && reject(error));
       });
