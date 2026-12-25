@@ -4,6 +4,8 @@ import helmet from 'helmet';
 import * as cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { ProblemValidationPipe } from './common/problem/validation';
+import { requestContextMiddleware } from './common/request-context';
+import { RequestLogger } from './common/request-logger';
 
 async function bootstrap() {
   // rawBody: capture the exact request bytes on `req.rawBody`. Provider webhook
@@ -11,12 +13,17 @@ async function bootstrap() {
   // re-serialized `JSON.stringify(req.body)` does not match, so without this the
   // signatures fail (Stripe webhooks 403). Body is still parsed as usual.
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  // Log lines carry the id of the request in flight.
+  app.useLogger(new RequestLogger());
 
+  // Real client IPs behind a reverse proxy (risk velocity checks rely on req.ip)
+  app.getHttpAdapter().getInstance().set('trust proxy', 1);
+  // First: every response carries X-Request-Id, and the logger, the error
+  // filter and the security events of a request share it (request-context.ts).
+  app.use(requestContextMiddleware);
   // Security headers & cookie parsing
   app.use(helmet());
   app.use(cookieParser());
-  // Real client IPs behind a reverse proxy (risk velocity checks rely on req.ip)
-  app.getHttpAdapter().getInstance().set('trust proxy', 1);
 
   // Global validation pipe. ValidationPipe itself, throwing an exception that
   // also names the fields that failed (src/common/problem/validation.ts).

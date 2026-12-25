@@ -1,3 +1,4 @@
+import { recordHttpRefusal } from '../security-events/http-refusal';
 import {
   ArgumentsHost,
   Catch,
@@ -97,6 +98,11 @@ export class McpChallengeFilter implements ExceptionFilter {
   catch(exception: HttpException, host: ArgumentsHost): void {
     const res = host.switchToHttp().getResponse<Response>();
     const scopeError = exception instanceof InsufficientScopeException;
+    recordHttpRefusal(
+      exception,
+      host.switchToHttp().getRequest?.(),
+      scopeError ? 'insufficient_scope' : undefined,
+    );
     res
       .status(exception.getStatus())
       .setHeader(
