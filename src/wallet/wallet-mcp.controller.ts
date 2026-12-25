@@ -19,6 +19,14 @@ import {
   walletWidgetMeta,
 } from './wallet-widget';
 import { primaryIssuer } from '../auth/token-contract';
+import { Access, Public, Token } from '../common/access-policy';
+
+const purchaseKey = z
+  .string()
+  .max(128)
+  .describe(
+    'One operationKey per purchase, 16 to 128 visible ASCII characters. Reuse it for the same request after a timeout.',
+  );
 
 const INSTRUCTIONS =
   'The INITE wallet of the person you act for: their own USDC on Base. ' +
@@ -54,6 +62,7 @@ export class WalletMcpController {
   /** RFC 9728: where an agent gets a token for the wallet. */
   @Get(['.well-known/oauth-protected-resource/mcp/wallet'])
   @ApiExcludeEndpoint()
+  @Access(Public())
   metadata(@Res() res: Response) {
     res
       .set('Access-Control-Allow-Origin', '*')
@@ -71,6 +80,12 @@ export class WalletMcpController {
   @All('mcp/wallet')
   @UseGuards(AgentTokenGuard)
   @ApiExcludeEndpoint()
+  // An agent for a person needs the wallet grant; an agent on its own identity
+  // is asked for none, as AgentTokenGuard has it.
+  @Access(
+    Token({ audience: 'wallet-mcp', scope: 'wallet:pay', subject: ['agent-for-person'] }),
+    Token({ audience: 'wallet-mcp', subject: ['agent'] }),
+  )
   async handle(@User() user: RequestUser, @Req() req: Request, @Res() res: Response) {
     if (req.method !== 'POST') {
       res
@@ -177,6 +192,7 @@ export class WalletMcpController {
           method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(),
           headers: z.record(z.string(), z.string()).optional(),
           body: z.string().max(100_000).optional(),
+          operationKey: purchaseKey,
           maxAmount: z.string().describe('The most you agree to pay, in USDC, e.g. "15"'),
         },
         annotations: {
@@ -301,20 +317,14 @@ export class WalletMcpController {
       {
         title: 'Fetch a URL, paying with x402 if asked',
         description:
-          'Request a URL. If the site answers 402 with x402 terms (USDC on Base), pay at most maxAmount from the wallet, within this agent’s limits, and return the site’s answer. Without a 402 nothing is paid. Pass idempotencyKey so that a repeat of the same request does not pay again.',
+          'Request a URL. If the site answers 402 with x402 terms (USDC on Base), pay at most maxAmount from the wallet, within this agent’s limits, and return the site’s answer. Without a 402 nothing is paid. Pass operationKey so that a repeat of the same request does not pay again.',
         inputSchema: {
           url: z.string().url().describe('https URL of the paid resource'),
           method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(),
           headers: z.record(z.string(), z.string()).optional().describe('Extra request headers'),
           body: z.string().max(100_000).optional().describe('Request body, e.g. JSON text'),
           maxAmount: z.string().describe('The most you agree to pay, in USDC, e.g. "1.50"'),
-          idempotencyKey: z
-            .string()
-            .max(128)
-            .optional()
-            .describe(
-              'A key of your own for this purchase, 16 to 128 characters, e.g. a UUID. Send the same key when you repeat the same request after a timeout or an error: it is not paid twice.',
-            ),
+          operationKey: purchaseKey,
           payeeDid: z
             .string()
             .max(500)
@@ -349,7 +359,7 @@ export class WalletMcpController {
             .record(z.string(), z.unknown())
             .describe('The payment terms the server answered with'),
           maxAmount: z.string().describe('The most you agree to pay, in USDC, e.g. "0.05"'),
-          idempotencyKey: z
+          operationKey: z
             .string()
             .min(16)
             .max(128)

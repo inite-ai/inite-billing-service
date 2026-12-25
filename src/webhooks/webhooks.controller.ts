@@ -19,6 +19,7 @@ import { WebhooksService } from './webhooks.service';
 import { PaymentOrchestratorService } from '../payment-orchestrator/payment-orchestrator.service';
 import { Connector } from '../common/connectors/connector.interface';
 import { RAILS } from '../common/connectors/rail';
+import { Access, Public } from '../common/access-policy';
 
 /**
  * A single dynamic inbound endpoint for every payment rail. The URL path maps
@@ -29,6 +30,13 @@ import { RAILS } from '../common/connectors/rail';
  */
 @ApiTags('Webhooks')
 @SkipThrottle()
+// No guard and no credential of ours: each rail's connector checks what its
+// provider sends, and the handler answers 403 when that fails. A signature
+// over the body for ONE, Stripe and Hodle (Hodle's WEBHOOK_TEST event, which
+// settles nothing, is taken unsigned); a signed payload for Apple; the secret
+// the rail was configured with, in a header, for lava.top, Google Play and
+// the crypto rail.
+@Access(Public({ proof: 'provider-signature' }))
 @Controller('webhooks')
 export class WebhooksController {
   private readonly logger = new Logger(WebhooksController.name);

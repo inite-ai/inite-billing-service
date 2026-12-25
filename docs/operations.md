@@ -59,6 +59,67 @@ Everything new ships **dark**. Recommended enable order:
 Kill switches work instantly — flipping a flag off stops the surface without
 redeploys (env change + restart).
 
+## Old error members (`PROBLEM_LEGACY_MEMBERS`)
+
+Errors are RFC 9457 problem documents ([problems.md](problems.md)). Whether they still carry
+`statusCode`, `message` and `error`, the members they had before, is a runtime setting, changed
+on `/admin/access` (or `PUT /v1/admin/problems/settings`, operator only), not an environment
+variable:
+
+| `PROBLEM_LEGACY_MEMBERS` | Effect |
+|---|---|
+| `on` (default) | Error bodies carry the three members beside the problem's. |
+| `off` | The three are left out. Nothing else about an error changes. MCP, the OAuth metadata, provider webhooks and x402 are the same in both modes. |
+
+- Turn it `off` only after every service that calls this one reads `detail`, `code` and `status`.
+  The service does not look into requests to find out who still reads the old members; that is
+  established by reading the callers' code.
+- To undo, set it back to `on`: no deploy. Each process keeps the setting and re-reads it in the
+  background every 15 s, so a change reaches every instance within that time (at once on the
+  instance that took the change).
+- The setting is kept in Redis. An error never waits for Redis; if it cannot be read, the last
+  value read stays in force, and a process that has never read it answers with the members on.
+  Without `REDIS_URL` the setting lives in the one process and is `on` again after a restart.
+- A change is logged: `PROBLEM_LEGACY_MEMBERS set: off`.
+
+## Access policy mode
+
+Every route says who it is for with `@Access(...)` (`src/common/access-policy.ts`).
+One interceptor (`src/access/`) compares each request that passed its guards
+with that declaration. What it does with a request the declaration would
+refuse is a runtime setting, changed on `/admin/access` (or
+`PUT /v1/admin/access/settings`), not an environment variable:
+
+| `ACCESS_POLICY_MODE` | Effect |
+|---|---|
+| `observe` (default) | The request goes through unchanged. An `access.would_deny` log line and a counter record the route, the declared policy, the kind of caller, the audience, the client id, whether the token carries `act`, and the reason. No subject, e-mail, token or key is written. |
+| `enforce` | The request is refused: 403, `error: "access_policy_denied"`. |
+| `off` | The declarations are not looked at. |
+
+- One rule does not depend on the mode, because the guards hold it, not the
+  comparison: a route for a signed-in person refuses a token issued for one of
+  billing's own OAuth resources (the MCP endpoint, a gateway slug, the wallet
+  MCP, the agent wallet API) and a token that carries `act`, with the same 403
+  `access_policy_denied`. Such a token works on the resource it was issued for.
+- The mode can be overridden per route group (the first path segment after
+  `/v1`: `checkout`, `subscriptions`, `admin`, ...), so enforcement can be
+  switched on one group at a time.
+- `GET /v1/admin/access/would-deny?days=7` (operator only) returns the counts
+  by route, kind of caller, client and reason. Read it before enforcing a
+  group: it is the list of who would be refused.
+- The setting and the counters are kept in Redis (counters for 40 days). A
+  request never waits for Redis: each process keeps the setting and re-reads
+  it in the background every 15 s. If it cannot be read, the last value read
+  stays in force; a process that has never read it runs in `observe`. Without
+  `REDIS_URL` both live in the one process.
+- A failure inside the comparison itself is logged as `access.policy_error`
+  (route, step, error class; once a minute per case). In `observe` the request
+  continues. In `enforce` it is answered 503 `access_policy_unavailable`,
+  except on a route with a public door.
+- A policy marked `{ enforced: false }` is a target: the guards on that route
+  admit more callers than it names. `test/access-policy.targets.json` lists
+  those routes and only shrinks.
+
 ## Ops runbook notes
 
 - **Outreach spend**: worst case is bounded by processor concurrency (2) and

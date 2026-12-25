@@ -14,6 +14,7 @@ import { TableSkeleton } from '@/components/ui/Skeleton'
 import { CopyableId } from '@/components/ui/CopyableId'
 import { Tabs } from '@/components/ui/Tabs'
 import { useTableState } from '@/hooks/useTableState'
+import { getErrorMessage } from '@/lib/api-error'
 
 export default function AdminWebhooksPage() {
   const t = useTranslations('admin')
@@ -37,7 +38,7 @@ export default function AdminWebhooksPage() {
       setData(res.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      setLoadError(err.response?.data?.message || tc('loadFailed'))
+      setLoadError(getErrorMessage(err, tc('loadFailed')))
     } finally {
       setLoading(false)
     }

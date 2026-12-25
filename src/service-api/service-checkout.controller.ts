@@ -42,6 +42,7 @@ import { WalletMerchantsService } from '../wallet/wallet-merchants.service';
 import { SCOPE_CHECKOUT, ServiceScope, ServiceTokenGuard } from './service-token.guard';
 import { SessionLinksService } from './session-links';
 import { SERVICE_BUYER_PATTERN, assertOwnGuestId } from './buyer';
+import { Access, Machine } from '../common/access-policy';
 
 /**
  * A line of the service's catalogue (`priceCode`), or an open line: an item
@@ -106,6 +107,7 @@ class ServicePayFromWalletDto {
 @ApiTags('Checkout')
 @ApiBearerAuth()
 @UseGuards(ServiceTokenGuard)
+@Access(Machine({ scope: SCOPE_CHECKOUT }))
 @ServiceScope(SCOPE_CHECKOUT)
 @Controller('v1/service-checkout/sessions')
 export class ServiceCheckoutController {

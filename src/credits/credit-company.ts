@@ -14,6 +14,22 @@ export function orderCompanyId(metadata: unknown): string | null {
 }
 
 /**
+ * The metadata of a checkout or a trial as its caller may set it.
+ * `company_id` names an account in the selling service, and only that
+ * service knows which account a purchase is for: it is taken from a service
+ * key and dropped from a person's token.
+ */
+export function callerMetadata<T extends Record<string, any>>(
+  caller: { isService?: unknown } | null | undefined,
+  metadata: T | undefined,
+): T | undefined {
+  if (caller?.isService === true || !metadata || typeof metadata !== 'object') return metadata;
+  if (!('company_id' in metadata)) return metadata;
+  const { company_id: _dropped, ...rest } = metadata;
+  return rest as T;
+}
+
+/**
  * The company of a subscription, for the orders billing opens itself (a
  * renewal, a plan change): they are not bought through a checkout that could
  * name one. The company the subscription itself names (its trial named one)

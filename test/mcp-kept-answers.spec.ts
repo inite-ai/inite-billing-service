@@ -81,7 +81,7 @@ describe('MCP gateway: the answer of a paid call is kept', () => {
         'io.modelcontextprotocol/clientCapabilities': {
           extensions: { [PAID_CALLS]: { methods: ['prepaid'] } },
         },
-        [PAID_CALLS]: { max: { amount: '5', unit: CREDIT_UNIT }, idempotencyKey: key },
+        [PAID_CALLS]: { max: { amount: '5', unit: CREDIT_UNIT }, operationKey: key },
       },
     },
   });
@@ -152,7 +152,7 @@ describe('MCP gateway: the answer of a paid call is kept', () => {
 
     // A call that has not been paid is still held to the terms in force.
     const fresh = paying();
-    (fresh.params._meta as any)[PAID_CALLS].idempotencyKey = 'key-2';
+    (fresh.params._meta as any)[PAID_CALLS].operationKey = 'key-2';
     const refused = JSON.parse((await service.handle('weather', caller, fresh, '{}')).body);
     expect(refused.error.data.reason).toBe('over_max');
   });
@@ -203,12 +203,12 @@ describe('MCP gateway: the answer of a paid call is kept', () => {
       {
         serverId: 'srv-1',
         userId: stranger.userId,
-        key: kept.rows[0].idempotencyKey,
+        key: kept.rows[0].operationKey,
         digest: kept.rows[0].callDigest,
       },
       1,
     );
-    expect(found).toBeNull();
+    expect(found).toEqual({ answer: null, exhausted: false });
   });
 
   it('forgets it when the key’s lifetime is over, and the sweep deletes it', async () => {

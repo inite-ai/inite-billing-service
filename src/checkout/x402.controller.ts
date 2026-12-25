@@ -5,6 +5,7 @@ import type { Response } from 'express';
 import { CHECKOUT_LINK_HEADER } from './checkout-link';
 import { X402Reply, X402Service } from './x402.service';
 import { X402_HEADERS } from '../adapters/crypto/x402/protocol';
+import { Access, Public } from '../common/access-policy';
 
 /**
  * Pay a checkout session over x402. The URL comes with the session
@@ -23,6 +24,7 @@ export class X402Controller {
   @Get('sessions/:id')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({ summary: 'Pay a checkout session with x402 (USDC on Base)' })
+  @Access(Public({ proof: 'payment' }))
   async pay(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Query('t') queryToken: string | undefined,
@@ -39,6 +41,7 @@ export class X402Controller {
   @Post('sessions/:id')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({ summary: 'Pay a checkout session with x402 (USDC on Base)' })
+  @Access(Public({ proof: 'payment' }))
   payPost(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Query('t') queryToken: string | undefined,

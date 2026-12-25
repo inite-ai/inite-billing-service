@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsInt,
   IsNumber,
@@ -15,6 +17,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { CryptoAdminService } from './crypto-admin.service';
+import { Access, Operator } from '../common/access-policy';
 
 class UpdateCryptoSettingsDto {
   @IsOptional()
@@ -73,6 +76,17 @@ class UpdateCryptoSettingsDto {
   @IsObject()
   rpcUrls?: Record<string, string | null>;
 
+  /**
+   * Hosts a node address (`rpcUrls`, `solanaRpcUrl`) may point at: an exact
+   * host or `.suffix`. Null goes back to the built-in list.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MaxLength(254, { each: true })
+  rpcAllowedHosts?: string[] | null;
+
   /** `{ organizationId, relayerAddress, turnkeyUserId }` — x402 through Turnkey; null clears. */
   @IsOptional()
   @IsObject()
@@ -101,6 +115,7 @@ const TRANSFER_STATUSES = ['unmatched', 'matched', 'ignored'];
 @ApiTags('Admin')
 @Controller('v1/admin/crypto')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class CryptoAdminController {
   constructor(private readonly crypto: CryptoAdminService) {}

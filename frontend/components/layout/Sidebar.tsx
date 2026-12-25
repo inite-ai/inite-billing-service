@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
   LayoutDashboard, Server, Package, DollarSign, Receipt,
-  CreditCard, Key, Users, GitBranch, Wallet, Webhook, ArrowLeft, Plug, Tag, TrendingUp, Coins, UserCheck, Send, Gauge, ShieldAlert, Waypoints, Bitcoin, X
+  CreditCard, Key, Users, GitBranch, Wallet, Webhook, ArrowLeft, Plug, Tag, TrendingUp, Coins, UserCheck, Send, Gauge, ShieldAlert, ShieldCheck, Waypoints, Bitcoin, X
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 
@@ -99,6 +99,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
         { href: '/admin/mcp', label: ta('mcp.title'), icon: Waypoints },
         { href: '/admin/entitlements', label: ta('entitlements.title'), icon: Key },
         { href: '/admin/webhooks', label: ta('webhooks.title'), icon: Webhook },
+        { href: '/admin/access', label: ta('access.title'), icon: ShieldCheck },
       ],
     },
   ]

@@ -1562,6 +1562,56 @@
         "uptoPolicyTitle": "Política do Turnkey: x402 upto",
         "uptoPolicyHint": "Só é necessária para servidores MCP com preço por uso pagos com o esquema upto do x402 (MCP_X402_UPTO_ENABLED). Permite ao usuário de API chamar settle no proxy upto do x402 na Base, com teto de taxa. A assinatura do pagador fixa o destinatário e o máximo; esta carteira escolhe o valor até esse máximo."
       }
+    },
+    "access": {
+      "title": "Política de acesso",
+      "subtitle": "O que acontece com um pedido que a política declarada da rota recusaria",
+      "legacyMembers": {
+        "title": "Campos antigos de erro",
+        "label": "PROBLEM_LEGACY_MEMBERS",
+        "on": "Ligado",
+        "off": "Desligado",
+        "helpOn": "O corpo do erro traz statusCode, message e error ao lado dos campos do documento de problema.",
+        "helpOff": "O corpo do erro não traz statusCode, message e error. Os clientes devem ler status, detail e code.",
+        "offConfirm": "Um serviço que ainda lê statusCode, message ou error de um erro deixará de recebê-los. Desligar?",
+        "save": "Salvar",
+        "saved": "Configuração salva"
+      },
+      "modeLabel": "Modo (ACCESS_POLICY_MODE)",
+      "mode": {
+        "off": "Desligado",
+        "observe": "Observar",
+        "enforce": "Aplicar"
+      },
+      "modeHelp": {
+        "off": "As políticas declaradas não são consultadas.",
+        "observe": "Todos os pedidos passam como antes. Os que uma política recusaria são contados abaixo.",
+        "enforce": "Um pedido que a política recusa recebe 403 access_policy_denied."
+      },
+      "notShared": "Redis não está configurado: este modo e as contagens vivem em um único processo e se perdem quando ele reinicia.",
+      "group": "Grupo de rotas",
+      "routes": "Rotas com política",
+      "targets": "Ainda não garantidas pelos guards",
+      "wouldDeny": "Recusaria, {days} d",
+      "groupMode": "Modo do grupo",
+      "groupModeFor": "Modo de {group}",
+      "inherit": "Igual ao modo acima",
+      "enforceConfirm": "Aplicar recusa pedidos que hoje são aceitos. Confira antes as contagens abaixo. Aplicar?",
+      "saved": "Modo da política de acesso salvo",
+      "saveFailed": "Não foi possível salvar",
+      "updatedAt": "Alterado em {at}",
+      "countsTitle": "Pedidos que as políticas recusariam",
+      "countsHelp": "{total} no período, por rota, tipo de chamador e cliente. Nenhuma pessoa é identificada.",
+      "period": "Período",
+      "lastDays": "Últimos {days} d",
+      "empty": "Nada seria recusado",
+      "emptyHelp": "Nenhum pedido no período ficou fora da política da sua rota.",
+      "route": "Rota",
+      "principal": "Chamador",
+      "client": "Cliente",
+      "reason": "Motivo",
+      "count": "Pedidos",
+      "lastSeen": "Visto por último"
     }
   },
   "forms": {

@@ -19,8 +19,11 @@ describe('Private keys at rest', () => {
     expect(openKey(sealed, a.publicKey)).toBe(a.privateKey);
     // Copied onto another key's row, it does not open.
     expect(() => openKey(sealed, b.publicKey)).toThrow();
-    // Nor does a tampered one.
-    const tampered = sealed.slice(0, -2) + (sealed.endsWith('A') ? 'BB' : 'AA');
+    // Nor does a tampered one. The first character of the body is changed:
+    // the last ones of base64url carry spare bits, and rewriting those left
+    // the bytes as they were now and then, so the test failed by chance.
+    const at = sealed.lastIndexOf(':') + 1;
+    const tampered = sealed.slice(0, at) + (sealed[at] === 'A' ? 'B' : 'A') + sealed.slice(at + 1);
     expect(() => openKey(tampered, a.publicKey)).toThrow();
     // A row written before sealing reads as it was.
     expect(openKey(a.privateKey, a.publicKey)).toBe(a.privateKey);

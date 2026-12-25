@@ -22,6 +22,7 @@ import { CheckoutLinkOrJwtGuard, CheckoutLinkOrJwtOrServiceGuard } from './check
 import { CHECKOUT_LINK_HEADER } from './checkout-link';
 import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { CatalogService } from '../catalog/catalog.service';
+import { callerMetadata } from '../credits/credit-company';
 import {
   CheckoutSessionResponseDto,
   CreateCheckoutSessionDto,
@@ -29,6 +30,7 @@ import {
   PaySessionResponseDto,
   ValidatePromoCodeDto,
 } from '../common/dto/checkout.dto';
+import { Access, Machine, Public, Session } from '../common/access-policy';
 
 @ApiTags('Checkout')
 @Controller('v1/checkout')
@@ -43,6 +45,7 @@ export class CheckoutController {
   @Get('payment-methods')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'List active payment providers for checkout' })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getPaymentMethods() {
     return this.checkoutService.getPaymentMethods();
   }
@@ -58,6 +61,7 @@ export class CheckoutController {
     description: 'Idempotency key for request deduplication',
   })
   @ApiResponse({ status: 201, type: CheckoutSessionResponseDto })
+  @Access(Session(), Machine({ credential: 'key' }), { enforced: false })
   async createCheckoutSession(
     @Req() req: any,
     @Body() dto: CreateCheckoutSessionDto,
@@ -70,6 +74,7 @@ export class CheckoutController {
     }
     // Strip userId from dto so it never leaks into metadata or downstream logic
     delete dto.userId;
+    dto.metadata = callerMetadata(req.user, dto.metadata);
     const session = await this.checkoutService.createSession(
       userId,
       dto,
@@ -95,6 +100,9 @@ export class CheckoutController {
     name: CHECKOUT_LINK_HEADER,
     required: false,
     description: 'Token from the checkout link',
+  })
+  @Access(Session({ demo: 'read' }), Public({ proof: 'link' }), Machine({ credential: 'key' }), {
+    enforced: false,
   })
   async getCheckoutSession(@Param('id') id: string, @Req() req: any) {
     // The checkout link opens its own order, signed in or not.
@@ -123,6 +131,7 @@ export class CheckoutController {
     description: 'Token from the checkout link',
   })
   @ApiResponse({ status: 200, type: PaySessionResponseDto })
+  @Access(Session(), Public({ proof: 'link' }), { enforced: false })
   async paySession(
     @Param('id') id: string,
     @Req() req: any,
@@ -146,6 +155,7 @@ export class CheckoutController {
     required: false,
     description: 'Token from the checkout link',
   })
+  @Access(Session(), Public({ proof: 'link' }), { enforced: false })
   async refreshPayment(@Param('id') id: string, @Req() req: any) {
     if (req.checkoutLinkToken) {
       return this.checkoutService.refreshPayment(id, undefined, req.checkoutLinkToken);
@@ -163,6 +173,7 @@ export class CheckoutController {
     required: false,
     description: 'Token from the checkout link',
   })
+  @Access(Session(), Public({ proof: 'link' }), { enforced: false })
   async validateSessionPromo(
     @Param('id') id: string,
     @Req() req: any,
@@ -191,6 +202,7 @@ export class CheckoutController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Validate a promo code before checkout' })
+  @Access(Session(), { enforced: false })
   async validatePromoCode(@User() user: RequestUser, @Body() body: ValidatePromoCodeDto) {
     const price = await this.catalogService.getPriceByCode(body.priceCode);
     const result = await this.promoCodesService.validatePromoCode(

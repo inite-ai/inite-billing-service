@@ -21,6 +21,7 @@ import {
   AffiliateStatsDto,
   CreateAffiliateDto,
 } from '../common/dto/affiliate.dto';
+import { Access, Session } from '../common/access-policy';
 
 @ApiTags('Affiliates')
 @Controller('v1/affiliates')
@@ -32,6 +33,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create or get affiliate account' })
   @ApiResponse({ status: 201, type: AffiliateResponseDto })
+  @Access(Session({ contact: 'verified-email' }), { enforced: false })
   async createAffiliate(
     @User() user: RequestUser,
     @Body() dto: CreateAffiliateDto,
@@ -45,6 +47,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get current user affiliate account' })
   @ApiResponse({ status: 200, type: AffiliateResponseDto })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyAffiliate(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -57,6 +60,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get affiliate statistics' })
   @ApiResponse({ status: 200, type: AffiliateStatsDto })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyStats(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -70,6 +74,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get my referrals' })
   @ApiResponse({ status: 200, type: [ReferralResponseDto] })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyReferrals(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -83,6 +88,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get my commissions' })
   @ApiResponse({ status: 200, type: [CommissionResponseDto] })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyCommissions(
     @User() user: RequestUser,
     @Query('status') status?: string,
@@ -97,6 +103,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get my payouts' })
   @ApiResponse({ status: 200, type: [PayoutResponseDto] })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyPayouts(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -109,6 +116,7 @@ export class AffiliatesController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get available balance for withdrawal' })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyBalance(@User() user: RequestUser, @Query('serviceId') serviceId?: string) {
     const affiliate = await this.affiliatesService.getAffiliateByUserId(user.userId, serviceId);
     return this.affiliatesService.getBalance(affiliate.id);
@@ -118,6 +126,7 @@ export class AffiliatesController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Request withdrawal from affiliate balance' })
+  @Access(Session({ contact: 'verified-email' }), { enforced: false })
   async requestWithdrawal(
     @User() user: RequestUser,
     @Body() body: RequestWithdrawalDto,
@@ -131,6 +140,7 @@ export class AffiliatesController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get my referral tree' })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyTree(@User() user: RequestUser, @Query('serviceId') serviceId?: string) {
     const affiliate = await this.affiliatesService.getAffiliateByUserId(user.userId, serviceId);
     return this.affiliatesService.getAffiliateTree(affiliate.id);

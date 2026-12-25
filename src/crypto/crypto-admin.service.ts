@@ -25,7 +25,11 @@ import {
   DEFAULT_EXPIRY_MINUTES,
   DEFAULT_LATE_GRACE_HOURS,
   CryptoSettings,
+  MAX_RPC_ALLOWED_HOSTS,
+  normalizeRpcHost,
   parseCryptoSettings,
+  rpcAllowedHosts,
+  rpcUrlAllowed,
   payable,
   watchable,
 } from '../adapters/crypto/crypto-config';
@@ -60,6 +64,8 @@ export interface CryptoSettingsUpdate {
   fixedRates?: Record<string, string | number | null>;
   /** Per-EVM-network RPC override; null removes it. */
   rpcUrls?: Partial<Record<ChainId, string | null>>;
+  /** Hosts a node address may point at; null goes back to the built-in list. */
+  rpcAllowedHosts?: string[] | null;
   /** x402 through Turnkey; null or '' clears a field. */
   x402?: {
     organizationId?: string | null;
@@ -159,6 +165,7 @@ export class CryptoAdminService {
           ? config.wallets[EVM_WALLET_KEY]
           : null,
       rpcUrls: settings.rpcUrls,
+      rpcAllowedHosts: settings.rpcAllowedHosts,
       liveInvoices,
       unmatchedTransfers,
       fx: await this.fxOverview(settings),
@@ -303,19 +310,51 @@ export class CryptoAdminService {
     }
     config.wallets = Object.fromEntries(wallets);
 
-    if (update.rpcUrls !== undefined) {
+    // The list first: the addresses in this same request are checked against
+    // what it will be, and so are the ones already stored.
+    if (update.rpcAllowedHosts !== undefined) {
+      if (update.rpcAllowedHosts === null) {
+        delete config.rpcAllowedHosts;
+      } else {
+        if (
+          !Array.isArray(update.rpcAllowedHosts) ||
+          update.rpcAllowedHosts.length > MAX_RPC_ALLOWED_HOSTS
+        ) {
+          throw new BadRequestException(
+            `The allowed node hosts must be a list of at most ${MAX_RPC_ALLOWED_HOSTS} host names`,
+          );
+        }
+        const hosts: string[] = [];
+        for (const entry of update.rpcAllowedHosts) {
+          const host = normalizeRpcHost(entry);
+          if (!host) {
+            throw new BadRequestException(
+              `${String(entry).slice(0, 100)} is not a host name (use rpc.example.com, or .example.com for every host under it)`,
+            );
+          }
+          hosts.push(host);
+        }
+        config.rpcAllowedHosts = [...new Set(hosts)];
+      }
+    }
+    const allowedHosts = rpcAllowedHosts(config.rpcAllowedHosts);
+    const refuseNode = (label: string) =>
+      new BadRequestException(
+        `The RPC URL for ${label} must be an https:// address of an allowed node host (${allowedHosts.join(', ')})`,
+      );
+
+    if (update.rpcUrls !== undefined || update.rpcAllowedHosts !== undefined) {
       const urls = new Map<string, string>(
-        Object.entries((config.rpcUrls as Record<string, string>) || {}).filter(([c]) =>
-          EVM_CHAIN_IDS.includes(c as ChainId),
+        Object.entries((config.rpcUrls as Record<string, string>) || {}).filter(
+          ([c, url]) => EVM_CHAIN_IDS.includes(c as ChainId) && rpcUrlAllowed(url, allowedHosts),
         ),
       );
       for (const chain of EVM_CHAIN_IDS) {
-        if (!Object.prototype.hasOwnProperty.call(update.rpcUrls, chain)) continue;
-        const url = update.rpcUrls[chain];
+        if (!Object.prototype.hasOwnProperty.call(update.rpcUrls ?? {}, chain)) continue;
+        const url = update.rpcUrls?.[chain];
         if (url === null || url === '') urls.delete(chain);
-        else if (!/^https:\/\/\S+$/.test(String(url))) {
-          throw new BadRequestException(`The RPC URL for ${CHAINS[chain].name} must be https://`);
-        } else urls.set(chain, String(url));
+        else if (!rpcUrlAllowed(url, allowedHosts)) throw refuseNode(CHAINS[chain].name);
+        else urls.set(chain, String(url));
       }
       config.rpcUrls = Object.fromEntries(urls);
     }
@@ -345,8 +384,8 @@ export class CryptoAdminService {
     if (update.solanaRpcUrl !== undefined) {
       if (update.solanaRpcUrl === null || update.solanaRpcUrl === '') {
         delete config.solanaRpcUrl;
-      } else if (!/^https:\/\/[^\s]+$/.test(update.solanaRpcUrl)) {
-        throw new BadRequestException('The Solana RPC URL must be an https:// address');
+      } else if (!rpcUrlAllowed(update.solanaRpcUrl, allowedHosts)) {
+        throw refuseNode(CHAINS.SOL.name);
       } else {
         config.solanaRpcUrl = update.solanaRpcUrl;
       }

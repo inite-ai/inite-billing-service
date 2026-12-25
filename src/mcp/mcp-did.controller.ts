@@ -5,6 +5,7 @@ import { Response } from 'express';
 import { PrismaService } from '../common/services/prisma.service';
 import { gatewayResource } from './mcp-gateway-resource';
 import { didDocument, signerOf } from './signed-terms';
+import { Access, Public } from '../common/access-policy';
 
 /**
  * Which key signs a server's offers and receipts: the did:web document of
@@ -20,6 +21,7 @@ export class McpDidController {
 
   @Get('mcp/s/:slug/did.json')
   @ApiExcludeEndpoint()
+  @Access(Public())
   async document(@Param('slug') slug: string, @Res() res: Response) {
     const server = /^[^\s"\\/]{1,64}$/.test(slug)
       ? await this.prisma.mcpServer.findUnique({

@@ -69,6 +69,7 @@ const toolRuns: string[] = [];
 /* eslint-disable @typescript-eslint/no-var-requires */
 const { McpProxyService } = require('../src/mcp/mcp-proxy.service');
 const { McpX402Calls } = require('../src/mcp/mcp-x402-calls');
+const { declares, readChallenge } = require('./paid-call-client');
 const { PAID_CALLS, boundNonce, resultHash } = require('../src/mcp/paid-calls');
 const { didDocument, read, signerOf } = require('../src/mcp/signed-terms');
 const { Relayer, baseClient } = require('../src/adapters/crypto/x402/relayer');
@@ -191,12 +192,12 @@ function keptAnswers() {
   process.env.KEY_SEAL_SECRET ||= randomBytes(32).toString('base64');
   const rows: any[] = [];
   const at = (where: any) => {
-    const k = where.mcpServerId_userId_idempotencyKey;
+    const k = where.mcpServerId_userId_operationKey;
     return rows.find(
       (r) =>
         r.mcpServerId === k.mcpServerId &&
         r.userId === k.userId &&
-        r.idempotencyKey === k.idempotencyKey,
+        r.operationKey === k.operationKey,
     );
   };
   return {
@@ -309,7 +310,13 @@ function wallet() {
   const prisma: any = {
     walletAgentPayment: {
       findFirst: async ({ where }: any) =>
-        payments.find((p) => p.agentId === where.agentId && p.nonce === where.nonce) ?? null,
+        payments.find((p) =>
+          where.OR.some(
+            (match: any) =>
+              match.nonce === p.nonce ||
+              (match.operationHash && match.operationHash === p.operationHash),
+          ),
+        ) ?? null,
       findMany: async () => [],
       create: async ({ data }: any) => {
         const made = { id: `pay-${payments.length + 1}`, status: 'signing', txHash: null, ...data };
@@ -322,6 +329,7 @@ function wallet() {
           data,
         ),
     },
+    wallet: { findUniqueOrThrow: async () => ({ agentDailyRaw: null, agentMonthlyRaw: null }) },
     walletAgent: { update: async () => undefined },
     $executeRaw: async () => undefined,
   };
@@ -331,6 +339,7 @@ function wallet() {
       wallet: { id: 'w-1', address: owner.address, subOrganizationId: 'sub-1' },
       agent: {
         id: 'agent-1',
+        walletId: 'w-1',
         agentDid: 'did:web:auth.example:agents:a',
         status: 'active',
         limits: { perPayment: '2', daily: '3', monthly: '50' },
@@ -385,19 +394,21 @@ const show = (title: string, value: unknown) =>
 
 async function main() {
   const caller = { userId: 'user-1', isService: false, roles: [] };
-  const declares = {
-    'io.modelcontextprotocol/clientCapabilities': {
-      extensions: { [PAID_CALLS]: { methods: ['x402', 'prepaid'] } },
-    },
-  };
+  let rpcId = 0;
   const request = (meta: Record<string, unknown> = {}) => ({
     jsonrpc: '2.0',
-    id: 7,
+    id: ++rpcId,
     method: 'tools/call',
     params: { name: 'forecast', arguments: ASKED, _meta: { ...declares, ...meta } },
   });
-  const send = async (service: any, meta?: Record<string, unknown>) =>
-    JSON.parse((await service.handle('weather', caller, request(meta), '{}')).body);
+  const send = async (service: any, meta?: Record<string, unknown>) => {
+    const body = request(meta);
+    const reply = JSON.parse(
+      (await service.handle('weather', caller, body, JSON.stringify(body))).body,
+    );
+    if (reply.id !== body.id) throw Error('Mismatched MCP response');
+    return reply;
+  };
 
   if (!(await funded())) process.exit(2);
   console.log('A paid MCP tool call. Gateway and wallet are the real code; the database, the');
@@ -409,9 +420,10 @@ async function main() {
 
   const service = gateway('10000');
   const refused = await send(service);
+  const offered = readChallenge(refused);
   show(
     '1. The agent calls the tool with no payment. The gateway refuses, with its terms',
-    refused.error,
+    refused.result ?? refused.error,
   );
   console.log(`\n   the operator's tool has run ${toolRuns.length} times`);
 
@@ -423,9 +435,9 @@ async function main() {
       server: 'https://93.184.216.34/mcp/s/weather',
       tool: 'forecast',
       arguments: ASKED,
-      paymentRequired: refused.error.data,
+      paymentRequired: offered,
       maxAmount: '0.05',
-      idempotencyKey: key,
+      operationKey: key,
     },
   );
   show(
@@ -457,22 +469,22 @@ async function main() {
       server: 'https://93.184.216.34/mcp/s/weather',
       tool: 'forecast',
       arguments: ASKED,
-      paymentRequired: refused.error.data,
+      paymentRequired: offered,
       maxAmount: '0.05',
-      idempotencyKey: live ? `call_${randomBytes(16).toString('hex')}` : 'call_fedcba9876543210',
+      operationKey: live ? `call_${randomBytes(16).toString('hex')}` : 'call_fedcba9876543210',
     },
   );
   const changed = await send(gateway('5000'), fresh.meta);
   show(
     '5. The price changes between the terms and the payment. Refused, with the terms in force',
-    changed.error,
+    changed.result ?? changed.error,
   );
   console.log(
     `\n   the operator's tool has run ${toolRuns.length} time; transactions sent: ${sent.length}`,
   );
 
   // What the buyer now holds, and what somebody who trusts neither side can check.
-  const x402Terms = refused.error.data.terms.find((t: any) => t.method === 'x402');
+  const x402Terms = offered.terms.find((t: any) => t.method === 'x402');
   const did = didDocument(
     signerOf('11111111-1111-4111-8111-111111111111', 'https://billing.example/mcp/s/weather'),
   );
@@ -482,15 +494,15 @@ async function main() {
   const proven =
     Boolean(offer && receipt) &&
     offer.termsHash === receipt.termsHash &&
-    boundNonce(receipt.termsHash, receipt.idempotencyKey) === receipt.nonce &&
+    boundNonce(receipt.termsHash, receipt.operationKey) === receipt.nonce &&
     resultHash(paid.result) === receipt.resultHash;
   show('6. What the gateway signed. The offer, from the refusal in step 1', offer);
   show('   and the receipt, from the result in step 3', receipt);
   console.log(
     `\n   both verify under the key in the server's DID document: ${Boolean(offer && receipt)}` +
       `\n   offer and receipt name the same terms: ${offer?.termsHash === receipt?.termsHash}` +
-      `\n   the payer's nonce is SHA-256(JCS({idempotencyKey, termsHash})), so the payer signed for these terms: ${
-        receipt && boundNonce(receipt.termsHash, receipt.idempotencyKey) === receipt.nonce
+      `\n   the payer's nonce is SHA-256(JCS({operationKey, termsHash})), so the payer signed for these terms: ${
+        receipt && boundNonce(receipt.termsHash, receipt.operationKey) === receipt.nonce
       }` +
       `\n   the answer is the one the receipt names: ${
         receipt && resultHash(paid.result) === receipt.resultHash
@@ -523,7 +535,7 @@ async function main() {
     sent.length !== 1 ||
     !paid.result ||
     again.result?._meta?.['ai.inite/paid-calls']?.replayed !== true ||
-    changed.error?.data?.reason !== 'terms_changed'
+    changed.result?._meta?.[PAID_CALLS]?.reason !== 'terms_changed'
   ) {
     console.error('\nNot what was expected.');
     process.exit(1);

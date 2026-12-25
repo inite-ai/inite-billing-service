@@ -27,7 +27,10 @@ through the same state machine as every other rail.
 All EVM networks share **one 0x wallet** — the same address works on every one of them — and are
 watched straight from the chain (`Transfer` logs over public RPC, no API key). How far each has been
 read is kept in the database, so a restart resumes instead of missing blocks. A network's RPC can be
-overridden per network in the settings.
+overridden per network in the settings, with the address of a node on the list of allowed node hosts
+(`rpcAllowedHosts` in `PUT /v1/admin/crypto/settings`: the built-in public nodes and the common node
+providers unless you set your own). Billing believes what that node says about a payment, so an
+address on any other host is refused, and one already stored is not used.
 
 Prices can be in **any currency**. A stablecoin is a dollar, so a price in roubles, euros or
 tenge is converted when the invoice opens, and that rate is fixed for the invoice — see
