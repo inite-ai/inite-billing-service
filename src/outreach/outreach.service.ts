@@ -13,6 +13,21 @@ import { resolveFrontendUrl } from '../common/config/frontend-url';
 
 const OUTCOME_WINDOW_DAYS = 14;
 
+/**
+ * The queue's id for a trigger: the trigger key, percent-encoded.
+ *
+ * Trigger keys are built with colons (`dunning:<subscription>:<ISO date>:d1`),
+ * and BullMQ refuses a custom job id that contains one ("Custom Id cannot
+ * contain :"; only an id of exactly three colon-separated parts gets through,
+ * for old repeatable jobs). Every `add` threw, after the row was written, so
+ * no outreach message was ever processed. Encoding keeps one id per key —
+ * two different keys cannot encode to the same id — so a trigger still has at
+ * most one job, on top of the unique `triggerKey` in the database.
+ */
+export function outreachJobId(triggerKey: string): string {
+  return encodeURIComponent(triggerKey);
+}
+
 @Injectable()
 export class OutreachService {
   private readonly logger = new Logger(OutreachService.name);
@@ -74,7 +89,11 @@ export class OutreachService {
       throw error;
     }
 
-    await this.outreachQueue.add('process', { outreachId }, { jobId: input.triggerKey });
+    await this.outreachQueue.add(
+      'process',
+      { outreachId },
+      { jobId: outreachJobId(input.triggerKey) },
+    );
     return true;
   }
 
