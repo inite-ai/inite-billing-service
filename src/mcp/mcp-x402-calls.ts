@@ -489,7 +489,8 @@ export class McpX402Calls {
     if (earlier.payer !== who.payer || earlier.nonce !== who.nonce) {
       return { kind: 'invalid', detail: 'this operationKey was used with another payment' };
     }
-    if (earlier.status === 'claimed') {
+    // `sending`: the call happened and its payment is on its way to the chain.
+    if (earlier.status === 'claimed' || earlier.status === 'sending') {
       return { kind: 'invalid', detail: 'a call with this operationKey is still in progress' };
     }
     if (earlier.status === 'failed' || earlier.status === 'reverted') {

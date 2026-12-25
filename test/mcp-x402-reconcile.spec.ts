@@ -65,7 +65,7 @@ describe('x402 call payments left unfinished', () => {
     await settlements.reconcileCalls(relayer, 120_000, now);
     const where = prisma.x402Payment.findMany.mock.calls[0][0].where;
     expect(where.mcpServerId).toEqual({ not: null });
-    expect(where.status.in).toEqual(['claimed', 'submitted', 'failed']);
+    expect(where.status.in).toEqual(['claimed', 'sending', 'submitted', 'failed']);
     expect(where.updatedAt.lt).toEqual(new Date(now.getTime() - 120_000));
   });
 

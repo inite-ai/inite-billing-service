@@ -6,6 +6,7 @@ import { CREDIT_UNIT, PAID_CALLS, boundNonce, termsHash } from '../src/mcp/paid-
 import { Relayer } from '../src/adapters/crypto/x402/relayer';
 import { AgentPaymentsService, PaymentRefused } from '../src/wallet/agent-payments.service';
 import { toolCallText, toolTerms, validToolKey } from '../src/wallet/tool-payment';
+import { turnCalls } from './helpers/x402-claims-fake';
 
 const forward = jest.fn();
 // Only the DNS-resolving check is faked. The address judgement stays the real
@@ -67,6 +68,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
   const gateway = (row: any = {}, upto = false) => {
     const rows: any[] = [];
     const x402Payment = {
+      ...turnCalls(rows),
       create: async ({ data }: any) => {
         if (
           rows.some(
