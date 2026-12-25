@@ -7,6 +7,7 @@
  */
 
 import { decodeJWT, isJWTExpired } from './pkce';
+import { isOperatorClaims } from './session-claims';
 
 export interface UserSession {
   id: string;
@@ -30,12 +31,6 @@ export function storeIdToken(idToken: string): void {
 
 export function clearTokens(): void {
   inMemoryIdToken = null;
-}
-
-function isAdminFromToken(decoded: Record<string, unknown>): boolean {
-  const roles = decoded.roles as string[] | undefined;
-  const metadata = decoded.metadata as { isAdmin?: boolean } | undefined;
-  return roles?.includes('admin') || metadata?.isAdmin === true;
 }
 
 export async function getUserSession(): Promise<UserSession | null> {
@@ -78,7 +73,7 @@ function getUserSessionFromIdToken(idToken: string): UserSession | null {
       return null;
     }
 
-    const isAdmin = isAdminFromToken(decoded);
+    const isAdmin = isOperatorClaims(decoded);
 
     return {
       id: decoded.sub as string,

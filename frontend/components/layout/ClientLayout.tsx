@@ -12,6 +12,8 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useTranslations } from 'next-intl'
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher'
 import NotificationBell from '@/components/notifications/NotificationBell'
+import { may } from '@/lib/access-policy'
+import { callerOfUser } from '@/lib/session-claims'
 
 const navItems = [
   { href: '/dashboard', key: 'dashboard', icon: LayoutDashboard },
@@ -60,7 +62,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           )
         })}
 
-        {user?.role === 'ADMIN' && (
+        {may('overview', callerOfUser(user)) && (
           <>
             <div className="my-3 border-t border-slate-800" />
             <p className="px-3 mb-2 font-mono text-[10.5px] uppercase tracking-[0.18em] text-slate-500">
