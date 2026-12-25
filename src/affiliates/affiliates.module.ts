@@ -6,7 +6,6 @@ import { ReferralLevelsService } from './referral-levels.service';
 import { AffiliatePayoutScheduler } from './affiliate-payout.scheduler';
 import { AffiliatePayoutProcessor } from './affiliate-payout.processor';
 import { CommissionSettlementScheduler } from './commission-settlement.scheduler';
-import { PrismaService } from '../common/services/prisma.service';
 import { OutboxModule } from '../outbox/outbox.module';
 
 @Module({
@@ -30,7 +29,6 @@ import { OutboxModule } from '../outbox/outbox.module';
     AffiliatePayoutScheduler,
     AffiliatePayoutProcessor,
     CommissionSettlementScheduler,
-    PrismaService,
   ],
   exports: [AffiliatesService, ReferralLevelsService],
 })

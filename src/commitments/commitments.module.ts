@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { PrismaService } from '../common/services/prisma.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OutboxModule } from '../outbox/outbox.module';
 import { CreditsModule } from '../credits/credits.module';
@@ -23,7 +22,6 @@ import {
   // The public routes first: `charities` and `mine` must not be read as `:id`.
   controllers: [CommitmentsPublicController, CommitmentsAdminController, CommitmentsController],
   providers: [
-    PrismaService,
     JwtAuthGuard,
     CommitmentsService,
     CommitmentScheduler,

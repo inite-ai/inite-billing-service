@@ -5,7 +5,6 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { ServiceApiModule } from '../service-api/service-api.module';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
-import { PrismaService } from '../common/services/prisma.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { JwtOrServiceGuard } from '../auth/guards/jwt-or-service.guard';
 import { PlanChangeService } from './plan-change.service';
@@ -29,12 +28,6 @@ import { ServiceSubscriptionsController } from './service-subscriptions.controll
     SubscriptionsModule,
   ],
   controllers: [SubscriptionChangeController, ServiceSubscriptionsController],
-  providers: [
-    PlanChangeService,
-    SubscriptionRenewalsService,
-    PrismaService,
-    JwtAuthGuard,
-    JwtOrServiceGuard,
-  ],
+  providers: [PlanChangeService, SubscriptionRenewalsService, JwtAuthGuard, JwtOrServiceGuard],
 })
 export class SubscriptionLifecycleModule {}

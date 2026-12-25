@@ -29,12 +29,12 @@ function databaseName(baseUrl: string): string {
 }
 
 /**
- * Prisma sizes a client's pool by the machine (2 x cores + 1), and the
- * application holds one client per module that provides PrismaService, 33 of
- * them. On sixteen cores a burst of parallel queries in one suite opened
- * enough connections to pass the server's 100 as soon as a second run was
- * beside it ("too many clients already"). Five is the pool Prisma gives a
- * two-core machine. A URL that sets its own limit keeps it.
+ * The pool of each client a suite opens: the application's one
+ * (src/common/database/pool.ts would give it 20) and the `PrismaClient` an
+ * integration suite builds for itself, which Prisma would size by the machine
+ * (2 x cores + 1). Five is the pool Prisma gives a two-core machine, and
+ * small enough that a transaction which asks the pool for a second
+ * connection is noticed here first. A URL that sets its own limit keeps it.
  */
 const CONNECTION_LIMIT = 5;
 

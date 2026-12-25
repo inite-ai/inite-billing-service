@@ -5,6 +5,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import { DatabaseModule } from './common/database/database.module';
 import { LockModule } from './common/locks/lock.module';
 import { ProblemDetailsFilter } from './common/problem/problem.filter';
 import { bullConnectionFromUrl } from './common/redis-connection';
@@ -50,6 +51,8 @@ import { SecurityEventsModule } from './security-events/security-events.module';
     ConfigModule.forRoot({
       isGlobal: true,
     }),
+    // First of the modules that hold a client: closed last (database.module.ts).
+    DatabaseModule,
     ThrottlerModule.forRoot({
       throttlers: [{ ttl: 60000, limit: 60 }],
     }),

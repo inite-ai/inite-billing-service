@@ -14,7 +14,6 @@ import { McpServersService } from './mcp-servers.service';
 import { McpAdminController } from './mcp-admin.controller';
 import { McpMetadataController } from './mcp-resource';
 import { McpGatewayMetadataController } from './mcp-gateway-resource';
-import { PrismaService } from '../common/services/prisma.service';
 import { AuthModule } from '../auth/auth.module';
 import { CreditsModule } from '../credits/credits.module';
 import { EntitlementsModule } from '../entitlements/entitlements.module';
@@ -56,7 +55,6 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
     McpX402CallsSweeper,
     McpKeptAnswersSweeper,
     McpX402Calls,
-    PrismaService,
   ],
   exports: [McpToolsService, McpProxyService, McpServersService],
 })

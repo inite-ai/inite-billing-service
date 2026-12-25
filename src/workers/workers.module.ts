@@ -17,7 +17,6 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { OutreachModule } from '../outreach/outreach.module';
 import { RiskModule } from '../risk/risk.module';
 import { HealthModule } from '../health/health.module';
-import { PrismaService } from '../common/services/prisma.service';
 
 @Module({
   imports: [
@@ -48,16 +47,6 @@ import { PrismaService } from '../common/services/prisma.service';
         },
       },
     }),
-    BullModule.registerQueue({
-      name: 'affiliate-payouts',
-      defaultJobOptions: {
-        attempts: 3,
-        backoff: {
-          type: 'exponential',
-          delay: 5000,
-        },
-      },
-    }),
   ],
   providers: [
     WebhookProcessor,
@@ -70,7 +59,6 @@ import { PrismaService } from '../common/services/prisma.service';
     BacklogMonitorScheduler,
     CryptoWatcherScheduler,
     ProviderStatusScheduler,
-    PrismaService,
   ],
   exports: [CryptoWatcherScheduler],
 })

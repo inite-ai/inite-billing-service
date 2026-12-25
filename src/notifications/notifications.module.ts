@@ -7,7 +7,6 @@ import { NotificationsService } from './notifications.service';
 import { EmailService } from './email.service';
 import { UserContactService } from './user-contact.service';
 import { ContactCaptureInterceptor } from './contact-capture.interceptor';
-import { PrismaService } from '../common/services/prisma.service';
 
 @Module({
   imports: [
@@ -27,7 +26,6 @@ import { PrismaService } from '../common/services/prisma.service';
     NotificationsService,
     EmailService,
     UserContactService,
-    PrismaService,
     {
       provide: APP_INTERCEPTOR,
       useClass: ContactCaptureInterceptor,
