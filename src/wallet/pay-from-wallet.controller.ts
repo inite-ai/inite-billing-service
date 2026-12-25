@@ -16,6 +16,7 @@ import { IsOptional, IsString, MaxLength } from 'class-validator';
 import { ServiceAuthGuard } from '../auth/guards/service-auth.guard';
 import { RequestUser, User } from '../auth/decorators/user.decorator';
 import { WalletMerchantsService } from './wallet-merchants.service';
+import { Access, Machine } from '../common/access-policy';
 
 class PayFromWalletDto {
   /** The buyer, as INITE Auth names them (their DID): whose wallet is charged. */
@@ -34,6 +35,7 @@ class PayFromWalletDto {
 @ApiTags('Checkout')
 @ApiSecurity('api-key')
 @UseGuards(ServiceAuthGuard)
+@Access(Machine({ credential: 'key' }))
 @Controller('v1/checkout/sessions')
 export class PayFromWalletController {
   constructor(private readonly merchants: WalletMerchantsService) {}

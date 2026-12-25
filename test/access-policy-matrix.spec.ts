@@ -10,6 +10,8 @@ import {
 import { evaluate } from '../src/access/evaluate';
 import { audienceKind, audienceMap, principalLabel, principalOf } from '../src/access/principal';
 import { groupOf } from '../src/access/access-routes';
+import { AppModule } from '../src/app.module';
+import { routesOf } from './support/route-inventory';
 import { AUDIENCES, BASE, REQUESTS, REQUEST_KINDS, principal } from './support/access-principals';
 
 /**
@@ -281,6 +283,54 @@ describe('access policy: who each door admits', () => {
         allowed: true,
       });
     }
+  });
+
+  it('takes the wallet grant in either spelling, and asks an agent on its own for none', () => {
+    const wallet = routesOf(AppModule).find((r) => r.key === 'ALL /mcp/wallet')!.policy!;
+    const base = { ...REQUESTS.walletAgent.user, scopes: [] as string[] };
+    const withDetail = principalOf(
+      { user: { ...base, authorizationDetails: [{ type: 'inite_wallet', limit: '5' }] } },
+      AUDIENCES,
+    );
+    expect(evaluate(wallet, principal('walletAgent'), 'POST')).toEqual({ allowed: true });
+    expect(evaluate(wallet, withDetail, 'POST')).toEqual({ allowed: true });
+    expect(evaluate(wallet, principalOf({ user: base }, AUDIENCES), 'POST')).toEqual({
+      allowed: false,
+      reason: 'scope_missing',
+    });
+    const other = principalOf(
+      { user: { ...base, authorizationDetails: [{ type: 'something_else' }] } },
+      AUDIENCES,
+    );
+    expect(evaluate(wallet, other, 'POST')).toEqual({ allowed: false, reason: 'scope_missing' });
+    const ownAgent = principalOf(
+      { user: { ...REQUESTS.selfAgent.user, audience: [`${BASE}/mcp/wallet`] } },
+      AUDIENCES,
+    );
+    expect(evaluate(wallet, ownAgent, 'POST')).toEqual({ allowed: true });
+    for (const kind of ['person', 'mcpPerson', 'thirdPartyApp', 'machine', 'serviceKey'] as const) {
+      expect([kind, evaluate(wallet, principal(kind), 'POST').allowed]).toEqual([kind, false]);
+    }
+  });
+
+  it('keeps the wallet and the agent wallet to who each is for', () => {
+    const routes = routesOf(AppModule);
+    const admitted = (key: string) => {
+      const route = routes.find((r) => r.key === key)!;
+      return REQUEST_KINDS.filter(
+        (kind) => evaluate(route.policy!, principal(kind), 'POST').allowed,
+      );
+    };
+    expect(admitted('POST /v1/wallet/withdrawals')).toEqual([
+      'person',
+      'personUnverified',
+      'operator',
+    ]);
+    expect(admitted('POST /v1/agent-wallet/payments')).toEqual(['selfAgent']);
+    expect(admitted('POST /v1/checkout/sessions/:id/pay-from-wallet')).toEqual(['serviceKey']);
+    expect(admitted('POST /v1/admin/treasury/payout')).toEqual(['operator']);
+    expect(admitted('POST /webhooks/:railPath')).toEqual(REQUEST_KINDS);
+    expect(admitted('POST /v1/public/fund/:address/card')).toEqual(REQUEST_KINDS);
   });
 
   it('asks a service token for the scope of the door', () => {

@@ -47,7 +47,11 @@ export interface AccessOptions {
 export type PublicProof =
   /** Nothing: the answer is the same for everyone. */
   | 'none'
-  /** A payment provider's signature over the body, checked by the handler. */
+  /**
+   * What a payment provider sends to prove a notification is its own, checked
+   * by the handler: a signature over the body or, on the rails that have
+   * none, the secret the rail was configured with.
+   */
   | 'provider-signature'
   /** An unguessable link token that names one order. */
   | 'link'

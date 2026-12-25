@@ -17,6 +17,7 @@ import { RequestUser, User } from '../auth/decorators/user.decorator';
 import { SelfAgentGuard } from './self-agent.guard';
 import { SelfAgentWalletService } from './self-agent-wallet.service';
 import { WalletService } from './wallet.service';
+import { Access, Public, Token } from '../common/access-policy';
 
 class OpenDto {
   /** "own": the P-256 key in the agent's DID document owns it; "inite": INITE keeps the key. Default: own if there is one. */
@@ -65,6 +66,7 @@ class WithdrawDto {
 @ApiTags('Agent wallet')
 @ApiBearerAuth()
 @UseGuards(SelfAgentGuard)
+@Access(Token({ audience: 'agent-wallet', subject: ['agent'] }))
 @Controller('v1/agent-wallet')
 export class SelfAgentWalletController {
   constructor(
@@ -146,6 +148,7 @@ export class SelfAgentWalletController {
  * the payer is anyone. An agent's DID document at INITE Auth points here.
  */
 @ApiTags('Agent wallet')
+@Access(Public())
 @Controller('v1/agent-payment-addresses')
 export class AgentPaymentAddressesController {
   constructor(private readonly agentWallets: SelfAgentWalletService) {}
