@@ -1,5 +1,5 @@
-import { Logger } from '@nestjs/common';
-import { CreditBalance, CreditUsage } from '@prisma/client';
+import { BadRequestException, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import { CreditBalance, CreditUsage, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/services/prisma.service';
 import { resolveOrderBy, SortWhitelist } from '../../common/helpers/sort';
 import { adminDebitFromPeriod } from './arithmetic';
@@ -10,6 +10,20 @@ export const CREDIT_BALANCE_SORT: SortWhitelist = {
   balance: ['balance'],
   userId: ['userId'],
 };
+
+/** The `code` of the problem a debit larger than the balance is refused with. */
+export const ADJUST_EXCEEDS_BALANCE = 'adjust_exceeds_balance';
+
+/** The most usage rows one page of the history holds, and how many it holds unasked. */
+export const USAGE_HISTORY_MAX_LIMIT = 100;
+export const USAGE_HISTORY_DEFAULT_LIMIT = 20;
+
+/** A whole count from a caller, or the fallback when it is not a finite number. */
+function count(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value !== 0
+    ? Math.trunc(value)
+    : fallback;
+}
 
 /** The operator's side of the ledger: a manual correction, and the lists it is read by. */
 export class CreditAdmin {
@@ -29,7 +43,16 @@ export class CreditAdmin {
   }
 
   /**
-   * Admin adjust credits (positive = add, negative = subtract)
+   * An operator's correction: a positive amount mints credits, a negative one
+   * burns them.
+   *
+   * Both move `balance` and `totalGranted` together and leave `totalUsed`
+   * alone, so `balance = totalGranted - totalUsed` holds and a correction
+   * never reads as the customer's usage. A burn was counted in `totalUsed`
+   * before; rows written then still are.
+   *
+   * A burn is capped by the balance, which is `totalGranted - totalUsed`, so
+   * with `totalUsed >= 0` it cannot take `totalGranted` below zero.
    */
   async adminAdjust(data: {
     userId: string;
@@ -37,29 +60,42 @@ export class CreditAdmin {
     amount: number;
     description: string;
   }): Promise<CreditBalance> {
+    const { amount } = data;
+    // Checked here and not only in the DTOs: callers inside the service reach
+    // the ledger without one. Before the lock, which creates a missing balance.
+    if (!Number.isInteger(amount)) {
+      throw new BadRequestException('amount must be a whole number of credits');
+    }
+    if (amount === 0) {
+      throw new BadRequestException('amount must not be zero');
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const balance = await lockBalance(tx, data.userId, data.serviceId);
 
-      // M5 fix: Check that negative adjustment doesn't result in balance < 0
-      if (data.amount < 0 && balance.balance < Math.abs(data.amount)) {
-        throw new Error(
-          `Cannot adjust by ${data.amount}: current balance is ${balance.balance}. Adjustment would result in negative balance.`,
+      if (amount < 0 && balance.balance < -amount) {
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.CONFLICT,
+            code: ADJUST_EXCEEDS_BALANCE,
+            message: `Cannot adjust by ${amount}: the balance is ${balance.balance} and does not cover it. The adjustment would leave a negative balance.`,
+            balance: balance.balance,
+            requested: amount,
+          },
+          HttpStatus.CONFLICT,
         );
       }
 
-      const updateData: any = {};
-      if (data.amount > 0) {
-        updateData.balance = { increment: data.amount };
-        updateData.totalGranted = { increment: data.amount };
+      const updateData: Prisma.CreditBalanceUpdateInput = {};
+      if (amount > 0) {
+        updateData.balance = { increment: amount };
+        updateData.totalGranted = { increment: amount };
       } else {
-        updateData.balance = { decrement: Math.abs(data.amount) };
-        updateData.totalUsed = { increment: Math.abs(data.amount) };
+        const debit = -amount;
+        updateData.balance = { decrement: debit };
+        updateData.totalGranted = { decrement: debit };
         // Purchased credits first; only the rest comes out of the period.
-        const fromPeriod = adminDebitFromPeriod(
-          balance.balance,
-          balance.periodBalance,
-          Math.abs(data.amount),
-        );
+        const fromPeriod = adminDebitFromPeriod(balance.balance, balance.periodBalance, debit);
         if (fromPeriod > 0) updateData.periodBalance = { decrement: fromPeriod };
       }
 
@@ -98,8 +134,12 @@ export class CreditAdmin {
       limit?: number;
     },
   ): Promise<{ items: CreditUsage[]; total: number }> {
-    const page = params.page || 1;
-    const limit = params.limit || 20;
+    // Capped here and not only in a controller: not every caller caps it.
+    const page = Math.max(count(params.page, 1), 1);
+    const limit = Math.min(
+      Math.max(count(params.limit, USAGE_HISTORY_DEFAULT_LIMIT), 1),
+      USAGE_HISTORY_MAX_LIMIT,
+    );
     const skip = (page - 1) * limit;
 
     const where: any = { userId };

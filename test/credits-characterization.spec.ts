@@ -733,13 +733,16 @@ describe('credits ledger, as it behaves', () => {
   });
 
   describe('adminAdjust', () => {
-    it('refuses to take more than the balance holds, with a plain error', async () => {
+    it('refuses to take more than the balance holds, as a conflict that names both', async () => {
       const { service, tx } = ledger();
       const call = service.adminAdjust({ userId: 'user-1', amount: -11, description: 'd' });
       await expect(call).rejects.toThrow(
-        'Cannot adjust by -11: current balance is 10. Adjustment would result in negative balance.',
+        'Cannot adjust by -11: the balance is 10 and does not cover it. The adjustment would leave a negative balance.',
       );
-      await expect(call).rejects.not.toBeInstanceOf(BadRequestException);
+      await expect(call).rejects.toMatchObject({
+        status: 409,
+        response: { statusCode: 409, code: 'adjust_exceeds_balance', balance: 10, requested: -11 },
+      });
       expect(tx.creditBalance.update).not.toHaveBeenCalled();
       expect(tx.creditUsage.create).not.toHaveBeenCalled();
     });
@@ -750,8 +753,8 @@ describe('credits ledger, as it behaves', () => {
       expect(balance).toMatchObject({
         balance: 2,
         periodBalance: 2,
-        totalUsed: 8,
-        totalGranted: 10,
+        totalUsed: 0,
+        totalGranted: 2,
       });
       expect(rows()[0]).toEqual(
         expect.objectContaining({
@@ -767,18 +770,18 @@ describe('credits ledger, as it behaves', () => {
       );
     });
 
-    it('adds to the purchased credits, and counts an adjustment of zero as a debit of nothing', async () => {
+    it('adds to the purchased credits, and refuses an adjustment of zero before anything is read', async () => {
       const { service, tx, outbox } = ledger();
       await service.adminAdjust({ userId: 'user-1', amount: 5, description: 'gift' });
       expect(tx.creditBalance.update.mock.calls[0][0].data).toEqual({
         balance: { increment: 5 },
         totalGranted: { increment: 5 },
       });
-      await service.adminAdjust({ userId: 'user-1', amount: 0, description: 'nothing' });
-      expect(tx.creditBalance.update.mock.calls[1][0].data).toEqual({
-        balance: { decrement: 0 },
-        totalUsed: { increment: 0 },
-      });
+      await expect(
+        service.adminAdjust({ userId: 'user-1', amount: 0, description: 'nothing' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.creditBalance.update).toHaveBeenCalledTimes(1);
+      expect(tx.creditUsage.create).toHaveBeenCalledTimes(1);
       expect(outbox.emit).not.toHaveBeenCalled();
     });
   });
@@ -830,8 +833,8 @@ describe('credits ledger, as it behaves', () => {
       });
       expect(prisma.creditUsage.findMany.mock.calls[1][0]).toMatchObject({
         where: { userId: 'user-1', type: 'consume', creditBalance: { serviceId: 'svc-1' } },
-        skip: 1000,
-        take: 500,
+        skip: 200,
+        take: 100,
       });
     });
 

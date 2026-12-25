@@ -310,12 +310,12 @@ describe('CreditsService', () => {
   });
 
   it('adminAdjust() negative subtracts from balance', async () => {
-    const existing = { ...baseBalance, balance: 100, totalUsed: 0 };
+    const existing = { ...baseBalance, balance: 100, totalGranted: 100, totalUsed: 0 };
     mockTx.creditBalance.findFirst.mockResolvedValue(existing);
     mockTx.creditBalance.update.mockResolvedValue({
       ...existing,
       balance: 80,
-      totalUsed: 20,
+      totalGranted: 80,
     });
     mockTx.creditUsage.create.mockResolvedValue({});
 
@@ -330,7 +330,7 @@ describe('CreditsService', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           balance: { decrement: 20 },
-          totalUsed: { increment: 20 },
+          totalGranted: { decrement: 20 },
         }),
       }),
     );
