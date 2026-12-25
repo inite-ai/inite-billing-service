@@ -27,7 +27,7 @@ document, sent as `application/problem+json`:
 | `detail` | What went wrong with this request. For a 5xx it is a general sentence and never says what failed inside. |
 | `instance` | `urn:uuid:<request id>`. The same id is in the `X-Request-Id` response header and in the service's log line for a 5xx. A caller's own `X-Request-Id` is used when it is a UUID. |
 | `code` | One of the codes below. Branch on this, not on `detail`. |
-| `errors` | Only with `validation_failed`: `[{ "field": "items.0.price" }]`, the fields that failed, by name. Never what was sent in them. |
+| `errors` | Only with `validation_failed`: `[{ "field": "items.0.price", "detail": "price must be a positive number" }]`, the fields that failed, each by name with a sentence saying why. Never what was sent in them. |
 
 ## The members that were there before
 
@@ -44,7 +44,7 @@ the fields of a failed validation). Whether they are still sent is the runtime s
 | Was | Read instead |
 |---|---|
 | `statusCode` | `status` (or the HTTP status of the response) |
-| `message` | `detail`; for a failed validation, `errors` names the fields. The sentence per field that `message` listed has no counterpart. |
+| `message` | `detail`; for a failed validation, `errors[].detail` has the sentence for each field that `message` listed. |
 | `error` | `code` (`access_policy_denied`, `access_policy_unavailable`, `demo_read_only` are the same words); `title` for the status text |
 
 The paths under [What is not a problem document](#what-is-not-a-problem-document) are the same
@@ -102,7 +102,7 @@ The status in the table is the usual one; `status` in the response is always the
 
 | `code` | Usual status | Title | What it means, what to do |
 |---|---|---|---|
-| `validation_failed` | 400 | Validation failed | One or more fields of the body or query are missing, unknown or malformed. errors lists the fields; message has a sentence for each. |
+| `validation_failed` | 400 | Validation failed | One or more fields of the body or query are missing, unknown or malformed. errors lists the fields, each with a sentence in its detail. |
 
 ### Access policy and demo sessions
 

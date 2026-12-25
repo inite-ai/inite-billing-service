@@ -483,7 +483,13 @@ describe('errors as problem documents', () => {
         expect(Array.isArray(res.body.message)).toBe(true);
         const fields = res.body.errors.map((e: { field: string }) => e.field);
         expect(fields).toEqual(expect.arrayContaining(['email', 'name', 'items.1.price']));
-        for (const entry of res.body.errors) expect(Object.keys(entry)).toEqual(['field']);
+        // Each field with its sentence, the one `message` listed.
+        for (const entry of res.body.errors) {
+          expect(Object.keys(entry)).toEqual(['field', 'detail']);
+          expect(typeof entry.detail).toBe('string');
+          expect(entry.detail.length).toBeGreaterThan(0);
+          expect(entry.detail.length).toBeLessThanOrEqual(200);
+        }
       },
     );
 

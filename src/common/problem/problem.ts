@@ -123,6 +123,8 @@ export function problemDocument(
     detail,
     ...(instance ? { instance } : {}),
     code,
-    ...(validation ? { errors: validation.fields.map((field) => ({ field })) } : {}),
+    ...(validation
+      ? { errors: validation.details ?? validation.fields.map((field) => ({ field })) }
+      : {}),
   };
 }

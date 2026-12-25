@@ -24,6 +24,42 @@ export function failedFields(errors: ValidationError[], prefix = ''): string[] {
   return [...fields].slice(0, MAX_FIELDS).map((f) => f.slice(0, MAX_FIELD_LENGTH));
 }
 
+/** No sentence about a field is longer than this. */
+const MAX_DETAIL_LENGTH = 200;
+
+export interface FailedField {
+  field: string;
+  /** Why it failed, in class-validator's words: `name must be a string`. */
+  detail?: string;
+}
+
+/**
+ * The fields that failed, each with its sentence: what `message` listed
+ * before, now beside the field it is about. The sentences are the validator's
+ * (a rule and the property's name), never what was sent; each is cut to a
+ * length like the names are.
+ */
+export function failedFieldDetails(errors: ValidationError[]): FailedField[] {
+  const fields = new Map<string, string[]>();
+  const walk = (list: ValidationError[], parent: string) => {
+    for (const error of list) {
+      const path = parent ? `${parent}.${error.property}` : String(error.property);
+      const sentences = Object.values(error.constraints ?? {}).filter(
+        (s): s is string => typeof s === 'string' && s.length > 0,
+      );
+      if (error.constraints && Object.keys(error.constraints).length > 0) {
+        fields.set(path, [...(fields.get(path) ?? []), ...sentences]);
+      }
+      if (error.children?.length) walk(error.children, path);
+    }
+  };
+  walk(errors, '');
+  return [...fields.entries()].slice(0, MAX_FIELDS).map(([field, sentences]) => {
+    const detail = sentences.join('; ').slice(0, MAX_DETAIL_LENGTH);
+    return { field: field.slice(0, MAX_FIELD_LENGTH), ...(detail ? { detail } : {}) };
+  });
+}
+
 /**
  * The 400 of a DTO that did not validate. The response is the one
  * `ValidationPipe` always gave, `{ statusCode: 400, message: [...], error:
@@ -33,6 +69,8 @@ export class ValidationFailedException extends BadRequestException {
   constructor(
     messages: string[],
     public readonly fields: string[],
+    /** The same fields with a sentence each; absent when thrown by older code. */
+    public readonly details?: FailedField[],
   ) {
     super(messages);
   }
@@ -49,6 +87,7 @@ export class ProblemValidationPipe extends ValidationPipe {
       new ValidationFailedException(
         this.flattenValidationErrors(validationErrors),
         failedFields(validationErrors),
+        failedFieldDetails(validationErrors),
       );
   }
 }

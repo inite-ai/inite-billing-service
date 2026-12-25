@@ -158,13 +158,17 @@ describe('PROBLEM_LEGACY_MEMBERS', () => {
     expect(res.body).not.toHaveProperty('message');
   });
 
-  it('off: a failed validation names its fields in errors', async () => {
+  it('off: a failed validation names its fields in errors, each with its sentence', async () => {
     legacy = () => false;
     const res = await request(app.getHttpServer())
       .post('/v1/probe/validate')
       .send({ name: 7 })
       .expect(400);
-    expect(res.body).toMatchObject({ code: 'validation_failed', errors: [{ field: 'name' }] });
+    // The sentence `message` listed is beside its field: nothing is lost.
+    expect(res.body).toMatchObject({
+      code: 'validation_failed',
+      errors: [{ field: 'name', detail: 'name must be a string' }],
+    });
     for (const member of ['statusCode', 'message', 'error'])
       expect(res.body).not.toHaveProperty(member);
   });
