@@ -156,6 +156,17 @@ const SPECIFIC = {
     title: 'Demo session is read-only',
     what: 'A demo session can look but not change anything. Sign in with an account of your own.',
   },
+  // src/assistant/assistant-budget.service.ts.
+  assistant_budget_exceeded: {
+    status: 429,
+    title: 'Assistant limit reached',
+    what: 'The requests or model tokens this account may use on the assistant chat in the hour or the day are used up. limit says which; wait the seconds in Retry-After (also in retry_after) before asking again.',
+  },
+  assistant_budget_unavailable: {
+    status: 503,
+    title: 'Assistant not available',
+    what: 'The use of a demo session could not be counted, so the assistant did not answer. Try again after the seconds in Retry-After.',
+  },
   // src/credits/credit-holds.service.ts (HOLD_ERRORS). The old member is `code`.
   INSUFFICIENT_CREDITS: {
     status: 402,
@@ -192,6 +203,12 @@ const SPECIFIC = {
     title: 'Hold in progress',
     what: 'Another call with the same key is still running. Repeat the call shortly.',
   },
+  // src/credits/ledger/admin.ts: an operator's correction of a balance.
+  adjust_exceeds_balance: {
+    status: 409,
+    title: 'Adjustment exceeds balance',
+    what: 'The balance does not cover the debit. balance is what it holds and requested the adjustment asked for; nothing was written.',
+  },
   // src/commitments (CommitmentError). The old member is `code`.
   cap_exceeded: {
     status: 409,
@@ -221,7 +238,7 @@ const SPECIFIC = {
   idempotency_key_reused: {
     status: 409,
     title: 'Idempotency key reused',
-    what: 'This idempotency key already moved the commitment elsewhere. Use a new key.',
+    what: 'This idempotency key was already used for a different request: another transition of the commitment, or a charge or hold on other terms. Use a new key.',
   },
   invalid_tier: {
     status: 400,

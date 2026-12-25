@@ -739,7 +739,11 @@
       "createTitle": "Crear precio",
       "created": "Precio creado",
       "deleted": "Precio eliminado",
-      "deleteConfirm": "¿Eliminar este precio?"
+      "deleteConfirm": "¿Eliminar este precio?",
+      "unpayableTitle": "Precios con problemas de pago",
+      "unpayableNobody": "Sin método de pago",
+      "unpayableCrypto": "Solo cripto",
+      "unpayableHint": "Comprobado con los proveedores de pago activos. Para los planes solo cuentan los métodos que permiten vender una suscripción."
     },
     "orders": {
       "title": "Pedidos",
@@ -1578,6 +1582,27 @@
         "save": "Guardar",
         "saved": "Configuración guardada"
       },
+      "assistantBudget": {
+        "title": "Presupuesto del chat del asistente",
+        "help": "Cuánto puede usar el asistente de IA una persona que ha iniciado sesión. Una solicitud por encima de un límite recibe 429 assistant_budget_exceeded con Retry-After. 0 rechaza todas las solicitudes a las que se aplica el límite.",
+        "users": "Personas con sesión iniciada",
+        "demo": "Sesiones de demostración",
+        "demoHelp": "Una persona de demostración es una cuenta compartida por todos los visitantes, por eso sus límites son más bajos, y cada dirección de red tiene su propia hora dentro de ellos.",
+        "fields": {
+          "requestsPerHour": "Solicitudes por hora",
+          "requestsPerDay": "Solicitudes por día",
+          "tokensPerDay": "Tokens del modelo por día",
+          "demoRequestsPerHour": "Solicitudes por hora, por persona",
+          "demoRequestsPerDay": "Solicitudes por día, por persona",
+          "demoTokensPerDay": "Tokens del modelo por día, por persona",
+          "demoAddressRequestsPerHour": "Solicitudes por hora, por dirección"
+        },
+        "default": "Por defecto: {value}",
+        "invalid": "Un número entero de 0 a {max}",
+        "notShared": "REDIS_URL no está definido: los límites y los contadores viven en este único proceso y empiezan de nuevo tras un reinicio.",
+        "save": "Guardar",
+        "saved": "Límites guardados"
+      },
       "modeLabel": "Modo (ACCESS_POLICY_MODE)",
       "mode": {
         "off": "Apagado",
@@ -1679,6 +1704,7 @@
     "placeholder": "Pregunta sobre tus suscripciones, pedidos...",
     "thinking": "Pensando...",
     "error": "Algo salió mal. Inténtalo de nuevo.",
+    "limitReached": "Has alcanzado el límite del asistente por ahora. Inténtalo de nuevo más tarde.",
     "welcome": "¡Hola! Puedo ayudarte con tus suscripciones, pedidos, referidos y pagos. ¿Qué te gustaría saber?",
     "action": {
       "title": "Se requiere confirmar la acción",

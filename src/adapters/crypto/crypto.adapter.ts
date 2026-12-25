@@ -7,6 +7,7 @@ import {
   WebhookVerifyInput,
 } from '../../common/connectors/connector.interface';
 import { safeTimingSafeEqual } from '../../common/connectors/webhook-verify.util';
+import { Quote, QuoteInput, refuse } from '../../common/connectors/rail-contract';
 import { RAILS } from '../../common/connectors/rail';
 import {
   CreateIntentInput,
@@ -18,7 +19,7 @@ import {
 import { Decimal } from '@prisma/client/runtime/library';
 import { PrismaService } from '../../common/services/prisma.service';
 import { formatUnits, parseRawAmount } from './amount.util';
-import { FxRates } from './fx';
+import { FxRates, UsdQuote } from './fx';
 import {
   CHAINS,
   CHAIN_IDS,
@@ -56,6 +57,25 @@ export const UNMATCHED_TRANSFER_EVENT = 'crypto.transfer.unmatched';
  * payment after the grace period, a second payment — is recorded as an
  * unmatched transfer for an admin to assign, never dropped.
  */
+/**
+ * What an invoice asks for before its unique tail. Up, never down: the
+ * customer covers the last fraction of a cent, the shop is never short by it.
+ */
+export function invoiceBase(
+  amount: string | number,
+  quote: UsdQuote,
+  fxMarkupPercent: number,
+  decimals: number,
+): { usd: Decimal; markupPercent: number; baseAmountRaw: string } {
+  const markupPercent = quote.source === 'par' ? 0 : fxMarkupPercent;
+  const usd = FxRates.toUsd(amount, quote, markupPercent);
+  const baseAmountRaw = usd
+    .mul(new Decimal(10).pow(decimals))
+    .toDecimalPlaces(0, Decimal.ROUND_CEIL)
+    .toFixed(0);
+  return { usd, markupPercent, baseAmountRaw };
+}
+
 @RegisterConnector(RAILS.CRYPTO)
 @Injectable()
 export class CryptoAdapter implements Connector {
@@ -77,7 +97,17 @@ export class CryptoAdapter implements Connector {
       supportedModes: ['PAYMENT'],
       requiresRedirect: false,
       selectableMethods: true,
+      collects: ['buyer_approved'],
     };
+  }
+
+  /**
+   * One invoice per period, in a dollar stablecoin. Whether there is a rate
+   * for the currency and a network to pay on is asked of {@link listMethods}.
+   */
+  quote(order: QuoteInput): Quote {
+    if (!order.amount.gt(0)) return refuse('below_minimum');
+    return { ok: true, purpose: 'one_off', strategy: 'buyer_approved', chargedIn: 'USD' };
   }
 
   private async settings(): Promise<CryptoSettings> {
@@ -106,10 +136,17 @@ export class CryptoAdapter implements Connector {
    * Every network/token pair a customer can pay with right now — none for a
    * price in a currency there is no usable exchange rate for.
    */
-  async listMethods(context: { currency?: string } = {}): Promise<PaymentMethod[]> {
+  async listMethods(
+    context: { currency?: string; storedOnly?: boolean } = {},
+  ): Promise<PaymentMethod[]> {
     const settings = await loadCryptoSettings(this.prisma);
     if (!settings?.isActive) return [];
-    if (context.currency && !(await this.fx.quote(context.currency, settings))) return [];
+    if (
+      context.currency &&
+      !(await this.fx.quote(context.currency, settings, { storedOnly: context.storedOnly }))
+    ) {
+      return [];
+    }
 
     const methods: PaymentMethod[] = [];
     for (const chainId of CHAIN_IDS) {
@@ -165,14 +202,12 @@ export class CryptoAdapter implements Connector {
         `Crypto payments are unavailable for prices in ${input.currency} right now: there is no current exchange rate for it`,
       );
     }
-    const markupPercent = quote.source === 'par' ? 0 : settings.fxMarkupPercent;
-    const usd = FxRates.toUsd(input.amount, quote, markupPercent);
-    // Up, never down: the customer covers the last fraction of a cent, the shop
-    // is never short by it.
-    const baseAmountRaw = usd
-      .mul(new Decimal(10).pow(tokenInfo.decimals))
-      .toDecimalPlaces(0, Decimal.ROUND_CEIL)
-      .toFixed(0);
+    const { usd, markupPercent, baseAmountRaw } = invoiceBase(
+      input.amount,
+      quote,
+      settings.fxMarkupPercent,
+      tokenInfo.decimals,
+    );
 
     if (!payable(settings, chainId)) {
       throw new BadRequestException(`Payments on ${chain.name} are not being accepted right now`);

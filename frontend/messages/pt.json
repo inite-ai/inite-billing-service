@@ -739,7 +739,11 @@
       "createTitle": "Criar preço",
       "created": "Preço criado",
       "deleted": "Preço excluído",
-      "deleteConfirm": "Excluir este preço?"
+      "deleteConfirm": "Excluir este preço?",
+      "unpayableTitle": "Preços com problemas de pagamento",
+      "unpayableNobody": "Sem forma de pagamento",
+      "unpayableCrypto": "Só cripto",
+      "unpayableHint": "Verificado com os provedores de pagamento ativos. Para planos, só contam os métodos que permitem vender uma assinatura."
     },
     "orders": {
       "title": "Pedidos",
@@ -1578,6 +1582,27 @@
         "save": "Salvar",
         "saved": "Configuração salva"
       },
+      "assistantBudget": {
+        "title": "Orçamento do chat do assistente",
+        "help": "Quanto uma pessoa autenticada pode usar o assistente de IA. Um pedido acima de um limite recebe 429 assistant_budget_exceeded com Retry-After. 0 recusa todos os pedidos a que o limite se aplica.",
+        "users": "Pessoas autenticadas",
+        "demo": "Sessões de demonstração",
+        "demoHelp": "Uma persona de demonstração é uma conta partilhada por todos os visitantes, por isso os seus limites são mais baixos, e cada endereço de rede tem a sua própria hora dentro deles.",
+        "fields": {
+          "requestsPerHour": "Pedidos por hora",
+          "requestsPerDay": "Pedidos por dia",
+          "tokensPerDay": "Tokens do modelo por dia",
+          "demoRequestsPerHour": "Pedidos por hora, por persona",
+          "demoRequestsPerDay": "Pedidos por dia, por persona",
+          "demoTokensPerDay": "Tokens do modelo por dia, por persona",
+          "demoAddressRequestsPerHour": "Pedidos por hora, por endereço"
+        },
+        "default": "Predefinição: {value}",
+        "invalid": "Um número inteiro de 0 a {max}",
+        "notShared": "REDIS_URL não está definido: os limites e os contadores vivem neste único processo e recomeçam após um reinício.",
+        "save": "Guardar",
+        "saved": "Limites guardados"
+      },
       "modeLabel": "Modo (ACCESS_POLICY_MODE)",
       "mode": {
         "off": "Desligado",
@@ -1679,6 +1704,7 @@
     "placeholder": "Pergunte sobre suas assinaturas, pedidos...",
     "thinking": "Pensando...",
     "error": "Algo deu errado. Tente novamente.",
+    "limitReached": "Atingiu o limite do assistente por agora. Tente novamente mais tarde.",
     "welcome": "Olá! Posso ajudar com suas assinaturas, pedidos, indicações e cobranças. O que você gostaria de saber?",
     "action": {
       "title": "É necessário confirmar a ação",

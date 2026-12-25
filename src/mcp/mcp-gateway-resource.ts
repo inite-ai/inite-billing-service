@@ -1,3 +1,4 @@
+import { recordHttpRefusal } from '../security-events/http-refusal';
 import {
   ArgumentsHost,
   Catch,
@@ -96,6 +97,7 @@ export class McpGatewayChallengeFilter implements ExceptionFilter {
     const http = host.switchToHttp();
     const res = http.getResponse<Response>();
     const req = http.getRequest<Request & { params?: Record<string, string> }>();
+    recordHttpRefusal(exception, req as any);
     const slug = req?.params?.slug ?? '';
     const challenge = SLUG.test(slug)
       ? `Bearer resource_metadata="${gatewayMetadataUrl(this.config, slug)}"`

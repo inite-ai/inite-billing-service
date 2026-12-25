@@ -5,6 +5,8 @@ import type { Request, Response } from 'express';
 import { PROBLEM_CONTENT_TYPE } from './problem-catalogue';
 import { describeException, problemDocument } from './problem';
 import { ProblemSettingsService } from './problem-settings.service';
+import { isRequestId, requestContext } from '../request-context';
+import { recordHttpRefusal } from '../../security-events/http-refusal';
 
 /**
  * Paths whose errors are another protocol's, answered as before. A request
@@ -34,8 +36,6 @@ export const PROTOCOL_PATHS: readonly RegExp[] = [
 export function isProtocolPath(path: string): boolean {
   return PROTOCOL_PATHS.some((p) => p.test(path));
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function pathOf(req: Request): string {
   const url = String(req.originalUrl ?? req.url ?? '');
@@ -76,6 +76,8 @@ export class ProblemDetailsFilter extends BaseExceptionFilter {
     const http = host.switchToHttp();
     const req = http.getRequest<Request>();
     const res = http.getResponse<Response>();
+    // A 401 or 403 is a security event, on a protocol path too.
+    recordHttpRefusal(exception, req as any);
     const path = pathOf(req);
     if (isProtocolPath(path)) return super.catch(exception, host);
 
@@ -85,8 +87,10 @@ export class ProblemDetailsFilter extends BaseExceptionFilter {
     // A stream that has begun cannot be answered a second time.
     if (res.headersSent) return super.catch(exception, host);
 
+    // The id the request context gave this request (main.ts). Without a
+    // context (a test that binds only the filter): the caller's, or a new one.
     const given = req.headers?.['x-request-id'];
-    const requestId = typeof given === 'string' && UUID.test(given) ? given : randomUUID();
+    const requestId = requestContext.getRequestId() ?? (isRequestId(given) ? given : randomUUID());
 
     if (described.status >= 500) this.record(exception, req, path, described.status, requestId);
 

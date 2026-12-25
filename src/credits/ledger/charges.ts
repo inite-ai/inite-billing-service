@@ -8,10 +8,12 @@ import {
   assertHoldHasKey,
   assertMeteringAvailable,
   assertUnits,
+  chargedOnTheseTerms,
   ChargeTerms,
   chargesNothing,
   flatCredits,
   isMetered as metered,
+  KEY_REUSED,
 } from './pricing';
 
 export interface ConsumeInput {
@@ -47,7 +49,16 @@ export interface ConsumeResult {
   replayed?: boolean;
   /** True when the key matched a hold that is still open: the first call has not finished. */
   pending?: boolean;
-  /** With `replayed`: the charge the key matched, for a caller that binds a key to one call. */
+  /**
+   * True when the key was already used for something else: on another balance
+   * of this customer, or on this one for other terms. Nothing moved, and the
+   * call is not a retry of the one that paid.
+   */
+  conflict?: boolean;
+  /**
+   * With `replayed`, or with `conflict` on the same balance: the charge the
+   * key matched, for a caller that binds a key to one call.
+   */
   earlier?: { metadata: Record<string, any>; createdAt: Date; amount?: number };
 }
 
@@ -153,25 +164,47 @@ export class CreditCharges {
         const current = await tx.creditBalance.findFirst({
           where: { userId: data.userId, serviceId: data.serviceId ?? null },
         });
+        // A key belongs to the balance it was first used on. Found on another
+        // balance of this customer, it is another service's charge: not a
+        // retry, and nothing of that charge is reported here.
+        if (!current || already.creditBalanceId !== current.id) {
+          return {
+            success: false,
+            remainingBalance: current?.balance ?? 0,
+            error: KEY_REUSED,
+            conflict: true,
+          };
+        }
         // An open hold is not a charge yet: it may still be given back, so
         // it must not be reported as one a retry can ride on.
         if (already.type === 'hold') {
           return {
             success: false,
-            remainingBalance: current?.balance ?? 0,
+            remainingBalance: current.balance,
             error: 'A call with this key is in progress',
             pending: true,
           };
         }
+        const earlier = {
+          metadata: (already.metadata as Record<string, any> | null) ?? {},
+          createdAt: already.createdAt,
+          amount: Math.abs(already.amount),
+        };
+        // The same key for other terms is a different request.
+        if (!chargedOnTheseTerms(already, data, chargeAmount)) {
+          return {
+            success: false,
+            remainingBalance: current.balance,
+            error: KEY_REUSED,
+            conflict: true,
+            earlier,
+          };
+        }
         return {
           success: true,
-          remainingBalance: current?.balance ?? 0,
+          remainingBalance: current.balance,
           replayed: true,
-          earlier: {
-            metadata: (already.metadata as Record<string, any> | null) ?? {},
-            createdAt: already.createdAt,
-            amount: Math.abs(already.amount),
-          },
+          earlier,
           ...(isMetered ? { creditsCharged: Math.abs(already.amount) } : {}),
         };
       }
@@ -262,9 +295,10 @@ export class CreditCharges {
             }
           : {}),
         idempotencyKey: data.idempotencyKey ?? null,
-        // What a release has to put back into the bucket that expires.
+        // What a release has to put back into the bucket that expires, and
+        // what was held, which a settle for less would otherwise overwrite.
         metadata: data.hold
-          ? { ...(data.metadata ?? {}), heldFromPeriod: fromPeriod }
+          ? { ...(data.metadata ?? {}), held: chargeAmount, heldFromPeriod: fromPeriod }
           : (data.metadata ?? {}),
       },
     });
@@ -391,14 +425,22 @@ export class CreditCharges {
    * The charge made under a key, if there is one. For a caller that has to
    * decide before it does any work whether a repeat is the call it charged
    * for: the key alone does not say, what was recorded with it does. An open
-   * hold is not a charge and is not returned.
+   * hold is not a charge and is not returned. With `scope`, only a charge on
+   * that service's balance (or the platform-wide one) is.
    */
   async chargeByKey(
     userId: string,
     idempotencyKey: string,
+    scope?: { serviceId: string | undefined },
   ): Promise<{ metadata: Record<string, any>; createdAt: Date; amount: number } | null> {
     const row = await this.prisma.creditUsage.findFirst({
-      where: { userId, idempotencyKey, type: { not: 'hold' } },
+      where: {
+        userId,
+        idempotencyKey,
+        type: { not: 'hold' },
+        // Asked with a scope, only a charge on that balance answers.
+        ...(scope ? { creditBalance: { serviceId: scope.serviceId ?? null } } : {}),
+      },
       select: { metadata: true, createdAt: true, amount: true },
     });
     if (!row) return null;

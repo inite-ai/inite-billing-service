@@ -70,6 +70,7 @@ describe('CreditsService', () => {
     mockTx.creditUsage.create.mockResolvedValue({});
 
     const result = await service.grant({
+      reference: 't:1',
       userId: 'user-1',
       amount: 100,
       description: 'Welcome credits',
@@ -107,10 +108,7 @@ describe('CreditsService', () => {
     });
     mockTx.creditUsage.create.mockResolvedValue({});
 
-    const result = await service.grant({
-      userId: 'user-1',
-      amount: 100,
-    });
+    const result = await service.grant({ reference: 't:1', userId: 'user-1', amount: 100 });
 
     expect(result.balance).toBe(150);
     expect(result.totalGranted).toBe(150);
@@ -242,6 +240,7 @@ describe('CreditsService', () => {
     mockTx.creditUsage.create.mockResolvedValue({});
 
     const result = await service.resetForPeriod({
+      reference: 't:1',
       userId: 'user-1',
       newBalance: 200,
       resetsAt,
@@ -311,12 +310,12 @@ describe('CreditsService', () => {
   });
 
   it('adminAdjust() negative subtracts from balance', async () => {
-    const existing = { ...baseBalance, balance: 100, totalUsed: 0 };
+    const existing = { ...baseBalance, balance: 100, totalGranted: 100, totalUsed: 0 };
     mockTx.creditBalance.findFirst.mockResolvedValue(existing);
     mockTx.creditBalance.update.mockResolvedValue({
       ...existing,
       balance: 80,
-      totalUsed: 20,
+      totalGranted: 80,
     });
     mockTx.creditUsage.create.mockResolvedValue({});
 
@@ -331,7 +330,7 @@ describe('CreditsService', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           balance: { decrement: 20 },
-          totalUsed: { increment: 20 },
+          totalGranted: { decrement: 20 },
         }),
       }),
     );

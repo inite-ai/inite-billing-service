@@ -82,6 +82,40 @@ variable:
   Without `REDIS_URL` the setting lives in the one process and is `on` again after a restart.
 - A change is logged: `PROBLEM_LEGACY_MEMBERS set: off`.
 
+## Assistant chat budget
+
+`POST /v1/assistant/chat` calls the model at the service's expense, so each signed-in person has
+a budget for it, counted in Redis by the token's subject (not by network address, and the same
+on every instance). The limits are a runtime setting, changed on `/admin/access` (or
+`PUT /v1/admin/assistant/budget`, operator only), not environment variables:
+
+| Limit | Default | Counts |
+|---|---|---|
+| `requestsPerHour` | 30 | Chat requests of one person in a clock hour. |
+| `requestsPerDay` | 200 | The same in a day (UTC). |
+| `tokensPerDay` | 300000 | Model tokens (input and output) of one person's turns in a day (UTC). |
+| `demoRequestsPerHour` | 10 | Requests of one demo persona, which every visitor shares, in an hour. |
+| `demoRequestsPerDay` | 50 | The same in a day. |
+| `demoTokensPerDay` | 50000 | Model tokens of one demo persona in a day. |
+| `demoAddressRequestsPerHour` | 5 | Requests one network address makes through demo sessions in an hour. |
+
+- A request over a limit is answered `429` with the problem `assistant_budget_exceeded`
+  ([problems.md](problems.md)) and a `Retry-After` header, before the stream begins. `0` refuses
+  every request the limit applies to.
+- The windows are fixed: the hour and the day begin on the clock, not at the first request. A
+  turn's tokens are known when it ends, so the turn that crosses `tokensPerDay` completes and
+  the next one is refused.
+- A change reaches every instance within 15 s, without a deploy, and is logged
+  (`assistant budget set: ...`).
+- If Redis does not answer: a demo session is refused (`503 assistant_budget_unavailable`); any
+  other person's request goes through uncounted, with a warning in the log
+  (`assistant budget store unavailable, request not counted`). Without `REDIS_URL` the limits
+  and the counters live in the one process and start again after a restart.
+- The throttler's limit on the route (10 requests a minute per network address, per instance)
+  still applies on top.
+- A demo session cannot post to the chat today (`demo_read_only`); the demo limits apply from
+  the day that route is opened to it.
+
 ## Access policy mode
 
 Every route says who it is for with `@Access(...)` (`src/common/access-policy.ts`).
@@ -131,8 +165,9 @@ refuse is a runtime setting, changed on `/admin/access` (or
 - **Stuck jobs**: BullMQ queues (`webhooks`, `outbox`, `notifications`,
   `outreach`, `embeddings`, `affiliate-payouts`) retry with exponential
   backoff; failed notification rows keep `lastError`.
-- **Assistant abuse**: chat is throttled 10/min/user; the tool loop caps at 5
-  iterations; admin tools require the `admin` role from the JWT.
+- **Assistant abuse**: chat is throttled 10/min per address and each person has an
+  hourly and daily budget of requests and tokens ([Assistant chat budget](#assistant-chat-budget));
+  the tool loop caps at 5 iterations; admin tools require the `admin` role from the JWT.
 - **Provider credentials** live in `payment_providers.config` — rotate via
   the admin UI, not env.
 
@@ -154,7 +189,13 @@ export class NewRailAdapter implements PaymentRailAdapter {
    module init; there is no hand-kept list in `main.ts`.
 3. Add a webhook endpoint in `src/webhooks/` if the provider pushes events —
    store to `webhook_events` and let the BullMQ processor validate and apply.
-4. Add provider credentials via the admin UI (`payment_providers`).
+4. Answer `quote(order, provider)`: whether the rail takes an order, and as
+   what (`one_off` or `open_provider_subscription`). Pure, no network. Add the
+   rail to `test/rail-contract.spec.ts`, which holds the answer to what
+   `createPaymentIntent` does. A rail that declares `provider_managed` must
+   implement `readRenewal`. Amounts go through `roundToMinorUnits`.
+5. Add provider credentials via the admin UI (`payment_providers`). They are
+   read on every answer: `GET /v1/admin/payable-prices` shows the effect at once.
 
 ```mermaid
 flowchart LR

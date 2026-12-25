@@ -112,6 +112,17 @@ The status in the table is the usual one; `status` in the response is always the
 | `access_policy_unavailable` | 503 | Access could not be checked | Access to this route could not be checked; try again. |
 | `demo_read_only` | 403 | Demo session is read-only | A demo session can look but not change anything. Sign in with an account of your own. |
 
+### Assistant chat (`/v1/assistant/chat`)
+
+A refusal comes before the stream begins, with a `Retry-After` header; `retry_after` in the body
+is the same number of seconds. `limit` is one of `requests_per_hour`, `requests_per_day`,
+`tokens_per_day`, `address_requests_per_hour` (the last for demo sessions only).
+
+| `code` | Usual status | Title | What it means, what to do |
+|---|---|---|---|
+| `assistant_budget_exceeded` | 429 | Assistant limit reached | The requests or model tokens this account may use on the assistant chat in the hour or the day are used up. limit says which; wait the seconds in Retry-After (also in retry_after) before asking again. |
+| `assistant_budget_unavailable` | 503 | Assistant not available | The use of a demo session could not be counted, so the assistant did not answer. Try again after the seconds in Retry-After. |
+
 ### Credit holds (`/v1/credits/holds`)
 
 | `code` | Usual status | Title | What it means, what to do |
@@ -124,6 +135,12 @@ The status in the table is the usual one; `status` in the response is always the
 | `HOLD_SETTLED` | 409 | Hold settled | The hold was already settled into a charge; a charge is not released. |
 | `HOLD_IN_PROGRESS` | 409 | Hold in progress | Another call with the same key is still running. Repeat the call shortly. |
 
+### Credit adjustments (`/v1/credits/adjust`, `/v1/admin/credits/adjust`)
+
+| `code` | Usual status | Title | What it means, what to do |
+|---|---|---|---|
+| `adjust_exceeds_balance` | 409 | Adjustment exceeds balance | The balance does not cover the debit. balance is what it holds and requested the adjustment asked for; nothing was written. |
+
 ### Commitments (`/v1/commitments`)
 
 | `code` | Usual status | Title | What it means, what to do |
@@ -133,7 +150,7 @@ The status in the table is the usual one; `status` in the response is always the
 | `too_early` | 409 | Too early | The promise has not ended yet; a stake is forfeited only after it does. |
 | `cancel_window_closed` | 409 | Cancel window closed | The time in which the commitment could be cancelled has passed. |
 | `cancel_limit` | 409 | Cancel limit reached | Too many stakes were cancelled in the last 30 days. |
-| `idempotency_key_reused` | 409 | Idempotency key reused | This idempotency key already moved the commitment elsewhere. Use a new key. |
+| `idempotency_key_reused` | 409 | Idempotency key reused | This idempotency key was already used for a different request: another transition of the commitment, or a charge or hold on other terms. Use a new key. |
 | `invalid_tier` | 400 | Invalid tier | The product is not a stake offer, or has no such tier. |
 | `invalid_ends_at` | 400 | Invalid end time | The promise must end within the shortest and longest time the offer allows. |
 | `unknown_charity` | 400 | Unknown charity | The offer does not list this charity. |

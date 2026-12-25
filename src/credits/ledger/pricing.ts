@@ -17,6 +17,7 @@ export interface ChargeTerms {
 export const HOLD_NEEDS_KEY = 'A hold needs an idempotencyKey';
 export const METERING_UNAVAILABLE = 'Metered consumption is not available';
 export const UNITS_REQUIRED = 'units (positive integer) is required with featureCode';
+export const KEY_REUSED = 'This idempotency key was already used for a different charge';
 export const AMOUNT_OR_FEATURE_REQUIRED = 'Either amount (>= 0) or featureCode+units is required';
 
 /** A charge that names a feature is metered; any other is the legacy flat amount. */
@@ -76,4 +77,41 @@ export function flatCredits(amount: unknown): number {
     throw new BadRequestException(AMOUNT_OR_FEATURE_REQUIRED);
   }
   return amount;
+}
+
+/**
+ * Whether the charge a key was first used for is the one being asked for now.
+ * A key stands for one charge: the same key with other terms is a different
+ * request, not a retry, and is refused instead of being answered as paid.
+ *
+ * A metered charge is compared by what was asked (feature, units, tier), not
+ * by its price, which may have changed since. A hold that has ended may have
+ * been settled for less and for other units, or released to zero: it is
+ * compared by what was held (`metadata.held`), and where a row from before
+ * that was recorded says nothing, by its feature alone.
+ */
+export function chargedOnTheseTerms(
+  row: {
+    type?: string;
+    amount: number;
+    featureCode?: string | null;
+    units?: number | null;
+    modelTier?: string | null;
+    metadata?: unknown;
+  },
+  asked: ChargeTerms,
+  credits: number,
+): boolean {
+  if ((row.featureCode ?? null) !== (asked.featureCode ?? null)) return false;
+  const meta = (row.metadata ?? {}) as Record<string, unknown>;
+  const endedHold = row.type !== 'hold' && typeof meta === 'object' && 'heldFromPeriod' in meta;
+  if (asked.featureCode) {
+    if (endedHold) return true;
+    return (
+      (row.units ?? null) === (asked.units ?? null) &&
+      (row.modelTier ?? null) === (asked.modelTier ?? null)
+    );
+  }
+  if (endedHold) return Number.isInteger(meta.held) ? meta.held === credits : true;
+  return Math.abs(row.amount) === credits;
 }

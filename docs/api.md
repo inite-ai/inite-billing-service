@@ -167,7 +167,7 @@ https origin listed in the service's `metadata.allowedOrigins`.
 
 | Endpoint | Auth | Notes |
 |---|---|---|
-| `POST /v1/assistant/chat` | JWT | SSE — AI SDK v7 UI Message Stream (`x-vercel-ai-ui-message-stream: v1`); throttled 10/min |
+| `POST /v1/assistant/chat` | JWT | SSE — AI SDK v7 UI Message Stream (`x-vercel-ai-ui-message-stream: v1`); `message` up to 5000 characters; throttled 10/min per address, and a per-person budget (`429 assistant_budget_exceeded` with `Retry-After`) |
 | `POST /v1/assistant/generate-features` | JWT (platform operator) | One-shot product-copy generation for the admin product form |
 | `GET /v1/assistant/actions?conversationId=` | JWT | List action proposals |
 | `POST /v1/assistant/actions/:id/confirm` / `:id/reject` | JWT | Execute/decline a proposal; owner-only, role re-checked; double-confirm → 409 |

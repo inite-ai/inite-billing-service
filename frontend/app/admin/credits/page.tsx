@@ -128,8 +128,9 @@ export default function AdminCreditsPage() {
       setAdjustAmount('')
       setAdjustReason('')
       loadBalances()
-    } catch {
-      toast.error(t('credits.adjustError'))
+    } catch (e: unknown) {
+      // The API says why (the balance does not cover a debit, a zero amount).
+      toast.error(getErrorMessage(e, t('credits.adjustError')))
     } finally {
       setAdjustSubmitting(false)
     }

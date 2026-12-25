@@ -4,6 +4,7 @@ import {
   PaymentRailAdapter,
 } from '../interfaces/payment-rail-adapter.interface';
 import { Rail } from './rail';
+import type { Quote, QuoteInput, QuoteProvider, Strategy } from './rail-contract';
 
 /**
  * What a connector can do, declared once on the connector itself instead of
@@ -48,6 +49,29 @@ export interface ConnectorCapabilities {
    * rail (src/checkout/rail-minimums.ts). Undeclared means none is documented.
    */
   minAmounts?: Record<string, string>;
+  /**
+   * How this rail can collect a subscription. `provider_managed` requires
+   * `readRenewal` (held by test/rail-contract.spec.ts).
+   */
+  collects?: Strategy[];
+}
+
+/** One renewal charge, as the provider's own record describes it. */
+export interface RenewalEvidence {
+  /** The charge's identity: the same by webhook, by poll, by a late delivery. */
+  chargeId: string;
+  /** The provider's other names for the same charge (a contract id). */
+  aliases?: string[];
+  /** The evidence is of one charge, not only of a period (lava.top's poll names none). */
+  named?: boolean;
+  /** When it was charged, if the provider says. */
+  chargedAt?: Date;
+  /** What was charged, an exact decimal, with its currency. */
+  amount?: string;
+  currency?: string;
+  /** The period it paid for, when the provider owns the clock. */
+  periodStart?: Date;
+  periodEnd?: Date;
 }
 
 /**
@@ -59,6 +83,13 @@ export interface ConnectorCapabilities {
 export interface Connector extends PaymentRailAdapter {
   /** Static capability declaration for this rail. */
   capabilities?(): ConnectorCapabilities;
+
+  /**
+   * Whether this rail would take the order, and as what. Pure. It accepts
+   * exactly when createPaymentIntent reaches the provider — the contract test
+   * runs both and compares.
+   */
+  quote?(order: QuoteInput, provider: QuoteProvider): Quote;
 
   /** Issue a provider-side refund for a paid intent. Only when `supportsRefund`. */
   refund?(input: { providerIntentId: string; amount?: number; currency?: string }): Promise<{
@@ -108,6 +139,18 @@ export interface Connector extends PaymentRailAdapter {
   }): Promise<
     'subscription.renewed' | 'subscription.renewal_failed' | 'subscription.cancelled' | null
   >;
+
+  /**
+   * Which charge a renewal event is about, read from the provider (or from a
+   * payload the provider signed). Null: the event is not a renewal. Throws
+   * when the charge cannot be established — the event is retried, never
+   * booked on a guess.
+   */
+  readRenewal?(input: {
+    providerSubscriptionId: string;
+    currentPeriodEnd: Date;
+    payload: Record<string, any>;
+  }): Promise<RenewalEvidence | null>;
 
   /** Release what the provider holds for an intent that is being replaced. */
   releaseIntent?(intent: { providerIntentId: string | null }): Promise<void>;

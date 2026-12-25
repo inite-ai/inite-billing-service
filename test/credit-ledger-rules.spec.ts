@@ -201,4 +201,45 @@ describe('how credits divide between the buckets', () => {
     expect(expiredOfGrant([{ amount: -2 }, { amount: -1 }], 5)).toBe(3);
     expect(expiredOfGrant([{ amount: -9 }], 5)).toBe(5);
   });
+
+  describe('chargedOnTheseTerms', () => {
+    const { chargedOnTheseTerms } = jest.requireActual('../src/credits/ledger/pricing');
+    const flat = { type: 'consume', amount: -5, metadata: {} };
+
+    it('takes a flat charge for the same amount, and no other', () => {
+      expect(chargedOnTheseTerms(flat, { amount: 5 }, 5)).toBe(true);
+      expect(chargedOnTheseTerms(flat, { amount: 6 }, 6)).toBe(false);
+      expect(chargedOnTheseTerms(flat, { featureCode: 'f', units: 1 }, 5)).toBe(false);
+    });
+
+    it('compares a metered charge by what was asked, not by its price', () => {
+      const row = { type: 'consume', amount: -8, featureCode: 'f', units: 2, modelTier: null };
+      expect(chargedOnTheseTerms(row, { featureCode: 'f', units: 2 }, 99)).toBe(true);
+      expect(chargedOnTheseTerms(row, { featureCode: 'f', units: 3 }, 8)).toBe(false);
+      expect(chargedOnTheseTerms(row, { featureCode: 'f', units: 2, modelTier: 'x' }, 8)).toBe(
+        false,
+      );
+      expect(chargedOnTheseTerms(row, { featureCode: 'g', units: 2 }, 8)).toBe(false);
+      expect(chargedOnTheseTerms(row, { amount: 8 }, 8)).toBe(false);
+    });
+
+    it('compares a hold that ended by what it held', () => {
+      const settled = { type: 'consume', amount: -4, metadata: { held: 10, heldFromPeriod: 0 } };
+      expect(chargedOnTheseTerms(settled, { amount: 10 }, 10)).toBe(true);
+      expect(chargedOnTheseTerms(settled, { amount: 4 }, 4)).toBe(false);
+      const released = { type: 'release', amount: 0, metadata: { held: 10, heldFromPeriod: 3 } };
+      expect(chargedOnTheseTerms(released, { amount: 10 }, 10)).toBe(true);
+      // A row from before `held` was recorded cannot say: it is not refused.
+      const old = { type: 'consume', amount: -4, metadata: { heldFromPeriod: 0 } };
+      expect(chargedOnTheseTerms(old, { amount: 10 }, 10)).toBe(true);
+      const metered = { ...settled, featureCode: 'f', units: 7 };
+      expect(chargedOnTheseTerms(metered, { featureCode: 'f', units: 2 }, 10)).toBe(true);
+    });
+
+    it('compares an open hold as it was taken', () => {
+      const open = { type: 'hold', amount: -10, metadata: { held: 10, heldFromPeriod: 0 } };
+      expect(chargedOnTheseTerms(open, { amount: 10 }, 10)).toBe(true);
+      expect(chargedOnTheseTerms(open, { amount: 11 }, 11)).toBe(false);
+    });
+  });
 });

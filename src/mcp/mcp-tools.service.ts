@@ -243,19 +243,26 @@ export class McpToolsService {
           description: z.string().optional().describe('What the customer is being charged for.'),
           idempotency_key: z
             .string()
+            .min(1)
+            .max(180)
             .optional()
-            .describe('Repeat this on a retry and the charge happens once.'),
+            .describe(
+              'Repeat this on a retry, with the same charge, and the charge happens once. Up to 180 characters.',
+            ),
         },
         handler: async (args, caller) => {
           const userId = resolveUserId(caller, args.user_id);
+          const serviceId = caller.isService ? caller.serviceId : undefined;
           const result = await this.credits.consume({
             userId,
-            serviceId: caller.isService ? caller.serviceId : undefined,
+            serviceId,
             amount: args.amount,
             featureCode: args.feature_code,
             units: args.units,
             description: args.description,
-            idempotencyKey: args.idempotency_key,
+            idempotencyKey: args.idempotency_key
+              ? await this.toolKey(userId, serviceId, args.idempotency_key)
+              : undefined,
             metadata: { via: 'mcp' },
           });
           return {
@@ -365,6 +372,22 @@ export class McpToolsService {
       this.logger.warn(`MCP tool ${name} failed for ${caller.userId}: ${message}`);
       return this.errorResult(message);
     }
+  }
+
+  /**
+   * The ledger key for a key a tool caller chose. A key is the caller's own:
+   * it is kept apart per service (and from a person's own calls), so the same
+   * words sent by two services for one customer are two charges, not a replay
+   * of each other. A charge made under the bare key before keys were kept
+   * apart, on this same balance, still answers its retry.
+   */
+  private async toolKey(
+    userId: string,
+    serviceId: string | undefined,
+    key: string,
+  ): Promise<string> {
+    const before = await this.credits.chargeByKey(userId, key, { serviceId });
+    return before ? key : `tool:${serviceId ?? 'user'}:${key}`;
   }
 
   private errorResult(message: string) {

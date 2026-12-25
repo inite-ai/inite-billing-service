@@ -87,10 +87,18 @@ describe('credit buckets (integration)', () => {
       newBalance: n,
       resetsAt: new Date(Date.now() + 1e9),
       orderId,
+      reference: orderId ? undefined : `t:${randomUUID()}`,
       source: { source: 'subscription', periodEnd: new Date(Date.now() + 1e9) },
     });
   const pack = (n: number, orderId?: string) =>
-    credits.grant({ userId, serviceId, amount: n, orderId, source: { source: 'pack' } });
+    credits.grant({
+      userId,
+      serviceId,
+      amount: n,
+      orderId,
+      reference: orderId ? undefined : `t:${randomUUID()}`,
+      source: { source: 'pack' },
+    });
   const spend = (n: number) => credits.consume({ userId, serviceId, amount: n });
 
   const product = async (
@@ -233,7 +241,13 @@ describe('credit buckets (integration)', () => {
       emit: () => Promise.reject(new Error('outbox')),
     } as any);
     await expect(
-      failing.grant({ userId, serviceId, amount: 5, source: { source: 'pack' } }),
+      failing.grant({
+        reference: `t:${randomUUID()}`,
+        userId,
+        serviceId,
+        amount: 5,
+        source: { source: 'pack' },
+      }),
     ).rejects.toThrow('outbox');
     expect(await prisma.creditUsage.count({ where: { userId } })).toBe(0);
   });

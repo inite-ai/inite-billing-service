@@ -95,7 +95,12 @@ describe('credits ledger, as it behaves', () => {
       metering,
       rows: () => rows,
       add: (row: any) => {
-        const full = { id: `u-${++n}`, createdAt: new Date(Date.now() + n), ...row };
+        const full = {
+          id: `u-${++n}`,
+          creditBalanceId: 'bal-1',
+          createdAt: new Date(Date.now() + n),
+          ...row,
+        };
         rows.push(full);
         return full;
       },
@@ -222,11 +227,21 @@ describe('credits ledger, as it behaves', () => {
       add({ userId: 'user-1', idempotencyKey: 'open', type: 'hold', amount: -3 });
 
       expect(
-        await service.consume({ userId: 'user-1', amount: 9, idempotencyKey: 'done' }),
+        await service.consume({ userId: 'user-1', amount: 2, idempotencyKey: 'done' }),
       ).toEqual({
         success: true,
         remainingBalance: 10,
         replayed: true,
+        earlier: { metadata: {}, createdAt: charged.createdAt, amount: 2 },
+      });
+      // The key again for another amount is not that charge.
+      expect(
+        await service.consume({ userId: 'user-1', amount: 9, idempotencyKey: 'done' }),
+      ).toEqual({
+        success: false,
+        remainingBalance: 10,
+        error: 'This idempotency key was already used for a different charge',
+        conflict: true,
         earlier: { metadata: {}, createdAt: charged.createdAt, amount: 2 },
       });
       expect(
@@ -472,7 +487,7 @@ describe('credits ledger, as it behaves', () => {
     it('keeps purchased credits out of the period, the reset date as it was, and stays silent without a source', async () => {
       const resetsAt = new Date('2026-03-01T00:00:00.000Z');
       const { service, tx, rows, outbox } = ledger({ resetsAt });
-      await service.grant({ userId: 'user-1', amount: 5 });
+      await service.grant({ reference: 't:1', userId: 'user-1', amount: 5 });
       expect(tx.creditBalance.update.mock.calls[0][0].data).toEqual({
         balance: { increment: 5 },
         totalGranted: { increment: 5 },
@@ -517,7 +532,7 @@ describe('credits ledger, as it behaves', () => {
 
     it('writes no reset row over a period in debt: the new grant settles it', async () => {
       const { service, balance, rows } = ledger({ balance: 3, periodBalance: -2 });
-      await service.resetForPeriod({ userId: 'user-1', newBalance: 7, resetsAt });
+      await service.resetForPeriod({ reference: 't:1', userId: 'user-1', newBalance: 7, resetsAt });
       expect(balance).toMatchObject({ balance: 10, periodBalance: 5, totalGranted: 17 });
       expect(rows().map((r) => r.type)).toEqual(['grant']);
     });
@@ -734,13 +749,16 @@ describe('credits ledger, as it behaves', () => {
   });
 
   describe('adminAdjust', () => {
-    it('refuses to take more than the balance holds, with a plain error', async () => {
+    it('refuses to take more than the balance holds, as a conflict that names both', async () => {
       const { service, tx } = ledger();
       const call = service.adminAdjust({ userId: 'user-1', amount: -11, description: 'd' });
       await expect(call).rejects.toThrow(
-        'Cannot adjust by -11: current balance is 10. Adjustment would result in negative balance.',
+        'Cannot adjust by -11: the balance is 10 and does not cover it. The adjustment would leave a negative balance.',
       );
-      await expect(call).rejects.not.toBeInstanceOf(BadRequestException);
+      await expect(call).rejects.toMatchObject({
+        status: 409,
+        response: { statusCode: 409, code: 'adjust_exceeds_balance', balance: 10, requested: -11 },
+      });
       expect(tx.creditBalance.update).not.toHaveBeenCalled();
       expect(tx.creditUsage.create).not.toHaveBeenCalled();
     });
@@ -751,8 +769,8 @@ describe('credits ledger, as it behaves', () => {
       expect(balance).toMatchObject({
         balance: 2,
         periodBalance: 2,
-        totalUsed: 8,
-        totalGranted: 10,
+        totalUsed: 0,
+        totalGranted: 2,
       });
       expect(rows()[0]).toEqual(
         expect.objectContaining({
@@ -768,18 +786,18 @@ describe('credits ledger, as it behaves', () => {
       );
     });
 
-    it('adds to the purchased credits, and counts an adjustment of zero as a debit of nothing', async () => {
+    it('adds to the purchased credits, and refuses an adjustment of zero before anything is read', async () => {
       const { service, tx, outbox } = ledger();
       await service.adminAdjust({ userId: 'user-1', amount: 5, description: 'gift' });
       expect(tx.creditBalance.update.mock.calls[0][0].data).toEqual({
         balance: { increment: 5 },
         totalGranted: { increment: 5 },
       });
-      await service.adminAdjust({ userId: 'user-1', amount: 0, description: 'nothing' });
-      expect(tx.creditBalance.update.mock.calls[1][0].data).toEqual({
-        balance: { decrement: 0 },
-        totalUsed: { increment: 0 },
-      });
+      await expect(
+        service.adminAdjust({ userId: 'user-1', amount: 0, description: 'nothing' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.creditBalance.update).toHaveBeenCalledTimes(1);
+      expect(tx.creditUsage.create).toHaveBeenCalledTimes(1);
       expect(outbox.emit).not.toHaveBeenCalled();
     });
   });
@@ -831,8 +849,8 @@ describe('credits ledger, as it behaves', () => {
       });
       expect(prisma.creditUsage.findMany.mock.calls[1][0]).toMatchObject({
         where: { userId: 'user-1', type: 'consume', creditBalance: { serviceId: 'svc-1' } },
-        skip: 1000,
-        take: 500,
+        skip: 200,
+        take: 100,
       });
     });
 
