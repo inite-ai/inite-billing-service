@@ -5,6 +5,7 @@ import {
   actualUsage,
   givenBack,
   heldFromPeriod,
+  heldInPeriod,
   periodLeftAfterCharge,
   settledCharge,
 } from './arithmetic';
@@ -146,15 +147,19 @@ export class CreditHoldLedger {
    */
   private async recordExpired(
     tx: Prisma.TransactionClient,
-    hold: { id: string; creditBalanceId: string; userId: string; createdAt: Date },
+    hold: {
+      id: string;
+      creditBalanceId: string;
+      userId: string;
+      createdAt: Date;
+      metadata: unknown;
+    },
     expired: number,
   ): Promise<number> {
-    const { parts, returned } = await expiredOfHold(
-      tx,
-      hold.creditBalanceId,
-      expired,
-      hold.createdAt,
-    );
+    const { parts, returned } = await expiredOfHold(tx, hold.creditBalanceId, expired, {
+      at: hold.createdAt,
+      inPeriod: heldInPeriod(hold.metadata),
+    });
     for (const part of parts) {
       await tx.creditUsage.create({
         data: {

@@ -120,6 +120,8 @@ export class CreditGrants {
     grant: {
       amount: number;
       bucket: 'period' | 'purchased';
+      /** The balance's period this grant is made in; for a turnover's grant, the period it opens. */
+      inPeriod: number;
       description: string;
       orderId?: string;
       reference?: string;
@@ -143,6 +145,10 @@ export class CreditGrants {
         idempotencyKey: grant.reference ? grantKey(balance.id, grant.reference) : null,
         metadata: {
           bucket: grant.bucket,
+          // Read behind the balance lock, like a hold's `heldInPeriod`: a hold
+          // that ends tells by these two numbers, not by two rows' times,
+          // whether this grant was there to take from (`grantedBeforeHold`).
+          grantedInPeriod: grant.inPeriod,
           ...(source ? { source: source.source, periodStart, periodEnd, companyId } : {}),
         },
       },
@@ -181,6 +187,7 @@ export class CreditGrants {
       await this.recordGrant(db, balance, {
         amount: data.amount,
         bucket: data.bucket ?? 'purchased',
+        inPeriod: balance.periodSeq ?? 0,
         description: data.description ?? 'Credits granted',
         orderId: data.orderId,
         reference: data.reference,
@@ -283,6 +290,8 @@ export class CreditGrants {
       await this.recordGrant(db, balance, {
         amount: data.newBalance,
         bucket: 'period',
+        // The period this turnover opens: one more than the one it ends.
+        inPeriod: (balance.periodSeq ?? 0) + 1,
         description: `Period reset: ${data.newBalance} credits granted`,
         orderId: data.orderId,
         reference: data.reference,
