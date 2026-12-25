@@ -153,7 +153,9 @@ export interface RevocationReader {
 }
 
 export function createRevocationReader(options: RevocationReaderOptions): RevocationReader {
-  const url = `${options.issuer.replace(/\/+$/, '')}/v1/oauth/revocations`;
+  let base = options.issuer;
+  while (base.endsWith('/')) base = base.slice(0, -1);
+  const url = `${base}/v1/oauth/revocations`;
   const doFetch = options.fetch ?? fetch;
   const now = options.now ?? (() => Date.now());
   const timeoutMs = options.timeoutMs ?? 2000;
