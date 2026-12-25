@@ -77,7 +77,10 @@ describe('State Machine — orchestrator side effects', () => {
         findUnique: jest.fn(),
         update: jest.fn(),
         findFirst: jest.fn().mockResolvedValue(null),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findMany: jest.fn().mockResolvedValue([]),
       },
+      unappliedPayment: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       order: { findUnique: jest.fn(), update: jest.fn() },
       // Not a stake order (src/commitments): nothing to hold or void.
       commitment: { findUnique: jest.fn().mockResolvedValue(null) },
