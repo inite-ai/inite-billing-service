@@ -90,15 +90,18 @@ describe('assertNotRevoked', () => {
 
   it('401 for a suspended service client and for an agent client acting for a person', async () => {
     const { state, reader } = feed();
-    state.entries = [
-      { k: 'client', h: await revocationHash('client', 'svc-bad'), nbf: nowS() + 1 },
-    ];
+    // One reading of the clock for the entry and both tokens. Read again for
+    // each, a second that ticked over in between made a token issued at the
+    // entry's `nbf`, which is admitted, and the test failed about once in a
+    // few hundred runs.
+    const now = nowS();
+    state.entries = [{ k: 'client', h: await revocationHash('client', 'svc-bad'), nbf: now + 1 }];
     await expect(
-      assertNotRevoked({ sub: 'svc-bad', client_id: 'svc-bad', iat: nowS() }, reader),
+      assertNotRevoked({ sub: 'svc-bad', client_id: 'svc-bad', iat: now }, reader),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     await expect(
       assertNotRevoked(
-        { sub: 'did:key:u', act: { sub: 'did:web:agent', client_id: 'svc-bad' }, iat: nowS() },
+        { sub: 'did:key:u', act: { sub: 'did:web:agent', client_id: 'svc-bad' }, iat: now },
         reader,
       ),
     ).rejects.toBeInstanceOf(UnauthorizedException);
