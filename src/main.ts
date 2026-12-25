@@ -6,13 +6,19 @@ import { AppModule } from './app.module';
 import { ProblemValidationPipe } from './common/problem/validation';
 import { requestContextMiddleware } from './common/request-context';
 import { RequestLogger } from './common/request-logger';
+import { installGracefulShutdown } from './common/shutdown/graceful-shutdown';
 
 async function bootstrap() {
   // rawBody: capture the exact request bytes on `req.rawBody`. Provider webhook
   // signatures (Stripe, ONE, Resend/svix) are computed over the raw body — a
   // re-serialized `JSON.stringify(req.body)` does not match, so without this the
   // signatures fail (Stripe webhooks 403). Body is still parsed as usual.
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  //
+  // forceCloseConnections: when the application closes, connections still
+  // open (a keep-alive socket, an MCP stream, a request that never finished
+  // arriving) are closed with it. Otherwise the HTTP server waits for each
+  // of them and a stop does not end.
+  const app = await NestFactory.create(AppModule, { rawBody: true, forceCloseConnections: true });
   // Log lines carry the id of the request in flight.
   app.useLogger(new RequestLogger());
 
@@ -60,6 +66,10 @@ async function bootstrap() {
 
   const port = process.env.PORT || 3000;
   await app.listen(port);
+
+  // SIGTERM (a deploy, `docker stop`) and SIGINT: jobs and scheduled runs in
+  // flight finish, then the application closes and its shutdown hooks run.
+  installGracefulShutdown(app);
 
   console.log(`🚀 INITE Billing Service running on http://localhost:${port}`);
   console.log(`📚 Swagger docs available at http://localhost:${port}/api`);

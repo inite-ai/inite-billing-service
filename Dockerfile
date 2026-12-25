@@ -57,4 +57,9 @@ USER nestjs
 
 EXPOSE 3000
 
-CMD ["sh", "-c", "sh scripts/migrate.sh && node dist/main"]
+# `exec`: the application is PID 1 whatever the shell, so the SIGTERM of
+# `docker stop` reaches it (src/common/shutdown/graceful-shutdown.ts handles
+# it). busybox's sh already replaced itself with the last command of `-c`;
+# this no longer depends on that. test/graceful-stop/run.sh checks, on the
+# built image, that PID 1 is node and that a stop exits 0 within seconds.
+CMD ["sh", "-c", "sh scripts/migrate.sh && exec node dist/main"]

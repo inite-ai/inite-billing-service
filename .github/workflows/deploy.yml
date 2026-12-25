@@ -209,7 +209,7 @@ jobs:
         if "$GITHUB_WORKSPACE/deploy/gapless-swap.sh" --service billing-service --name inite-billing-service \
             --image "$IMAGE:$NEW_TAG" \
             --pre 'sh scripts/migrate.sh' \
-            --health-timeout 180 --stop-grace 10 \
+            --health-timeout 180 --stop-grace 30 \
             --traefik traefik-global \
             --probe-url "https://${{ env.DOMAIN }}/health"; then
           echo "Backend deployed successfully"
@@ -412,7 +412,7 @@ jobs:
         if ! "$SWAP" --service billing-service --name inite-billing-service \
             --image "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:${{ github.sha }}" \
             --pre 'sh scripts/migrate.sh' \
-            --health-timeout 180 --stop-grace 10 \
+            --health-timeout 180 --stop-grace 30 \
             --traefik traefik-global \
             --probe-url "https://${{ env.DOMAIN }}/health"; then
           keep_previous BILLING_API_TAG "$PREV_API_TAG"

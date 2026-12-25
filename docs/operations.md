@@ -78,7 +78,7 @@ Auth's).
    `inite-billing-service-retiring-<SWAP_ID>`, the new one
    `inite-billing-service`.
 8. **The old container retires**: by now no router sends it anything. After
-   5 s for requests in flight it is stopped (10 s, then SIGKILL: see below),
+   5 s for requests in flight it is stopped (SIGTERM, 30 s to finish: see below),
    the probe runs once more (a failure starts the old container again and
    removes the new one), then it is removed.
 9. The same for `billing-frontend` when it changed (no one-off step).
@@ -117,14 +117,29 @@ old one runs on the new schema from step 2 on.**
   change gets a new name. A router that two containers define differently is
   dropped by Traefik.
 
-**The old container is killed, not shut down**, exactly as before the swap:
-the image's command is `sh -c "… && node dist/main"`, so SIGTERM reaches a
-shell that ignores it, and `main.ts` does not enable Nest's shutdown hooks.
-By then it serves no request, but a queue job or a scheduled run in flight is
-cut: BullMQ gives a stalled job to the other worker (webhook jobs are claimed
-in the database; the outbox can deliver an event a second time under the same
-`x-event-id`), and a cron lock held by the killed process stays until its TTL
-(5 to 10 minutes) before that job runs again.
+**The old container is shut down, not killed.** The application is PID 1
+(the image's command ends in `exec node dist/main`) and handles SIGTERM and
+SIGINT (`src/common/shutdown/`). Before, nothing in it did: a PID 1 with no
+handler is not terminated by SIGTERM, so every `docker stop` waited out its
+grace period and ended in SIGKILL (exit code 137), with no shutdown hook run.
+Now, on the signal:
+
+1. every cron job is stopped and every BullMQ worker paused: nothing new
+   starts;
+2. the jobs and scheduled runs in flight finish, for at most 20 s;
+3. the application closes (the HTTP server, then every shutdown hook: database
+   and Redis clients disconnect), for at most 8 s, and the process exits 0.
+
+That fits the 30 s the swap gives it (`--stop-grace 30`, and
+`stop_grace_period` in the compose file); an idle container is gone in a
+second or two. What is still running at the 20 s mark is not waited for: a
+worker's job keeps its lock until the lock expires (30 s) and BullMQ's
+stalled check on the other container's worker then puts it back in the queue
+(webhook jobs are claimed in the database; the outbox can deliver an event a
+second time under the same `x-event-id`), and a scheduled run is cut, its
+cron lock staying until its TTL (5 to 10 minutes) — which is also what
+happens to all of them if the process is killed outright.
+`test/graceful-stop/run.sh` checks the first paragraph on the built image.
 
 ### Names
 

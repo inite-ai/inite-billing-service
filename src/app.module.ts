@@ -6,6 +6,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { LockModule } from './common/locks/lock.module';
+import { ShutdownModule } from './common/shutdown/shutdown.module';
 import { ProblemDetailsFilter } from './common/problem/problem.filter';
 import { bullConnectionFromUrl } from './common/redis-connection';
 import { AnthropicModule } from './common/anthropic/anthropic.module';
@@ -55,6 +56,7 @@ import { SecurityEventsModule } from './security-events/security-events.module';
     }),
     ScheduleModule.forRoot(),
     LockModule,
+    ShutdownModule,
     BullModule.forRootAsync({
       useFactory: () => ({ connection: bullConnectionFromUrl(process.env.REDIS_URL) }),
     }),

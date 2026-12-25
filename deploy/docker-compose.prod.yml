@@ -21,6 +21,10 @@ services:
   billing-service:
     image: ${DOCKERHUB_USERNAME}/inite-billing-service:${BILLING_API_TAG}
     restart: unless-stopped
+    # On SIGTERM the API finishes its queue jobs and scheduled runs in flight
+    # (20 s at most), then closes (8 s at most): docs/operations.md. The swap
+    # stops it with the same 30 s; this is for a stop by compose itself.
+    stop_grace_period: 30s
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=traefik-global"

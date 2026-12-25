@@ -163,6 +163,15 @@ jobs:
       - name: Build image
         run: docker build -t inite-billing-service:ci .
 
+      # The image as it will run: the application is PID 1, and `docker stop`
+      # is answered (work drained, application closed, exit code 0) instead of
+      # ending in SIGKILL after the grace period.
+      - name: A stop of the container is a shutdown, not a kill
+        run: |
+          bash -n test/graceful-stop/run.sh
+          shellcheck test/graceful-stop/run.sh
+          IMAGE=inite-billing-service:ci test/graceful-stop/run.sh
+
   # The production deploy procedure, reproduced: deploy/gapless-swap.sh
   # replaces the containers of deploy/docker-compose.prod.yml behind a Traefik
   # under load, and no request may fail (test/deploy-swap/run.sh says what is
