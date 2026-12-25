@@ -8,7 +8,7 @@ import {
   periodLeftAfterCharge,
   settledCharge,
 } from './arithmetic';
-import { expiredOfHold, HOLD_EXPIRY_ROW, TURNOVER_ROW } from './expiry';
+import { expiredOfHold, HOLD_EXPIRY_ROW, periodTurnedOver } from './expiry';
 
 /**
  * The idempotency keys of holds taken through `/v1/credits/holds`, as stored:
@@ -109,18 +109,8 @@ export class CreditHoldLedger {
 
       const fromPeriod = heldFromPeriod(found.metadata, held);
       const periodBack = periodLeftAfterCharge(fromPeriod, charge);
-      const turnedOver =
-        periodBack > 0
-          ? await tx.creditUsage.findFirst({
-              where: {
-                creditBalanceId: found.creditBalanceId,
-                type: TURNOVER_ROW,
-                createdAt: { gt: found.createdAt },
-              },
-              select: { id: true },
-            })
-          : null;
-      const ended = givenBack(back, periodBack, !!turnedOver);
+      const turnedOver = periodBack > 0 ? await periodTurnedOver(tx, found) : false;
+      const ended = givenBack(back, periodBack, turnedOver);
       const returned = await this.recordExpired(tx, found, ended.expired);
       const give = ended.give + returned;
       const toPeriod = ended.toPeriod + returned;
@@ -210,18 +200,8 @@ export class CreditHoldLedger {
       // If the period turned over while the hold was open, the part taken
       // from the expiring bucket expired with it and is not put back: giving
       // it back would hand out credits of a period that has ended.
-      const turnedOver =
-        fromPeriod > 0
-          ? await tx.creditUsage.findFirst({
-              where: {
-                creditBalanceId: found.creditBalanceId,
-                type: TURNOVER_ROW,
-                createdAt: { gt: found.createdAt },
-              },
-              select: { id: true },
-            })
-          : null;
-      const ended = givenBack(amount, fromPeriod, !!turnedOver);
+      const turnedOver = fromPeriod > 0 ? await periodTurnedOver(tx, found) : false;
+      const ended = givenBack(amount, fromPeriod, turnedOver);
       const returned = await this.recordExpired(tx, found, ended.expired);
       const back = ended.give + returned;
       const toPeriod = ended.toPeriod + returned;

@@ -322,8 +322,15 @@ export class CreditCharges {
         idempotencyKey: data.idempotencyKey ?? null,
         // What a release has to put back into the bucket that expires, and
         // what was held, which a settle for less would otherwise overwrite.
+        // And the period it was taken in, read behind the lock taken above:
+        // the hold tells by it, when it ends, whether that period is over.
         metadata: data.hold
-          ? { ...(data.metadata ?? {}), held: chargeAmount, heldFromPeriod: fromPeriod }
+          ? {
+              ...(data.metadata ?? {}),
+              held: chargeAmount,
+              heldFromPeriod: fromPeriod,
+              heldInPeriod: balance.periodSeq ?? 0,
+            }
           : (data.metadata ?? {}),
       },
     });

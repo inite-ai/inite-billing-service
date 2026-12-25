@@ -34,6 +34,28 @@ export function heldFromPeriod(metadata: unknown, held: number): number {
 }
 
 /**
+ * The period a hold was taken in, as its row recorded it: the balance's
+ * `periodSeq` at that moment. Null for a row that recorded none readable (a
+ * hold written before the counter existed), which is told apart by time as it
+ * used to be.
+ */
+export function heldInPeriod(metadata: unknown): number | null {
+  return periodRecorded(metadata, 'heldInPeriod');
+}
+
+/**
+ * A period's number as a row recorded it under `field`: the balance's
+ * `periodSeq` when the row was written. Null for a row that recorded none
+ * readable (one written before the counter existed).
+ */
+export function periodRecorded(metadata: unknown, field: string): number | null {
+  const recorded = (metadata as any)?.[field];
+  return typeof recorded === 'number' && Number.isInteger(recorded) && recorded >= 0
+    ? recorded
+    : null;
+}
+
+/**
  * What a hold is settled for: `actual` clamped to what was held, so a settle
  * can never charge more than the hold; an amount that is not whole settles
  * for all of it.
