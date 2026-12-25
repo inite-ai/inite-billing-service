@@ -454,7 +454,10 @@ export default function ChatPanel() {
             {/* Error */}
             {error && (
               <div className="text-center">
-                <p className="text-xs text-red-500">{t('error')}</p>
+                <p className="text-xs text-red-500">
+                  {/* The transport's error carries the response body: a 429 of the chat budget names its code. */}
+                  {error.message?.includes('assistant_budget_exceeded') ? t('limitReached') : t('error')}
+                </p>
               </div>
             )}
 

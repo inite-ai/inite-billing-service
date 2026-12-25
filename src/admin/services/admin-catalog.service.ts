@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from '../../common/services/prisma.service';
+import { SecurityEventsService } from '../../security-events/security-events.service';
 
 @Injectable()
 export class AdminCatalogService {
@@ -10,6 +11,7 @@ export class AdminCatalogService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly securityEvents: SecurityEventsService,
     @Optional()
     @InjectQueue('embeddings')
     private readonly embeddingsQueue?: Queue,
@@ -55,20 +57,39 @@ export class AdminCatalogService {
     return this.withoutSecret(await this.prisma.service.update({ where: { id }, data }));
   }
 
+  /**
+   * The full key, for the operator who asked. Recorded as
+   * `service_key.revealed` in the same transaction as the read: when the row
+   * cannot be written the key is not handed out.
+   */
   async revealServiceApiKey(id: string) {
-    const service = await this.prisma.service.findUnique({ where: { id } });
-    if (!service) throw new NotFoundException(`Service not found: ${id}`);
-    return { apiKey: service.apiKey };
+    return this.securityEvents.withChange(
+      { event: 'service_key.revealed', targetId: id },
+      async (tx) => {
+        const service = await tx.service.findUnique({ where: { id } });
+        if (!service) throw new NotFoundException(`Service not found: ${id}`);
+        return { apiKey: service.apiKey };
+      },
+    );
   }
 
+  /**
+   * A new key in place of the old one. Recorded as `service_key.rotated` in
+   * the same transaction as the update: neither happens without the other.
+   */
   async regenerateServiceApiKey(id: string) {
-    const service = await this.prisma.service.findUnique({ where: { id } });
-    if (!service) throw new NotFoundException(`Service not found: ${id}`);
-    return this.withoutSecret(
-      await this.prisma.service.update({
-        where: { id },
-        data: { apiKey: this.generateApiKey() },
-      }),
+    return this.securityEvents.withChange(
+      { event: 'service_key.rotated', targetId: id },
+      async (tx) => {
+        const service = await tx.service.findUnique({ where: { id } });
+        if (!service) throw new NotFoundException(`Service not found: ${id}`);
+        return this.withoutSecret(
+          await tx.service.update({
+            where: { id },
+            data: { apiKey: this.generateApiKey() },
+          }),
+        );
+      },
     );
   }
 

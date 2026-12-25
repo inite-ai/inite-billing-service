@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
+import { SecurityEventsService } from '../security-events/security-events.service';
 import { AccessStore } from './access-store';
 
 /**
@@ -66,6 +67,10 @@ export function parseSettings(raw: string | null): AccessPolicySettings {
   }
 }
 
+/** The per-group overrides as an event carries them: `group:checkout: enforce`. */
+const groupModes = (groups: Record<string, AccessPolicyMode>): Record<string, string> =>
+  Object.fromEntries(Object.entries(groups).map(([group, mode]) => [`group:${group}`, mode]));
+
 @Injectable()
 export class AccessSettingsService {
   private readonly logger = new Logger(AccessSettingsService.name);
@@ -73,7 +78,12 @@ export class AccessSettingsService {
   private readAt = 0;
   private reading: Promise<void> | null = null;
 
-  constructor(private readonly store: AccessStore) {}
+  // Optional for a test that builds the service by hand; the application
+  // always provides it (SecurityEventsModule is global).
+  constructor(
+    private readonly store: AccessStore,
+    @Optional() private readonly securityEvents?: SecurityEventsService,
+  ) {}
 
   /**
    * The settings in hand. Starts a re-read when they are older than
@@ -151,7 +161,22 @@ export class AccessSettingsService {
       }
       next.groups = groups;
     }
-    await this.store.set(SETTINGS_KEY, JSON.stringify(next));
+    // Recorded as `setting.changed`, old and new, with the write: a change
+    // that cannot be recorded is not made.
+    const write = () => this.store.set(SETTINGS_KEY, JSON.stringify(next));
+    if (this.securityEvents) {
+      await this.securityEvents.withChange(
+        {
+          event: 'setting.changed',
+          key: 'ACCESS_POLICY_MODE',
+          old: { mode: before.mode, ...groupModes(before.groups) },
+          new: { mode: next.mode, ...groupModes(next.groups) },
+        },
+        write,
+      );
+    } else {
+      await write();
+    }
     this.cached = next;
     this.readAt = Date.now();
     this.logger.warn(

@@ -1772,3 +1772,40 @@ model CommitmentLedgerEntry {
   @@map("commitment_ledger")
   @@schema("billing")
 }
+
+/// One security event (src/security-events/catalogue.ts): a request refused,
+/// a service key rejected, revealed or replaced, an operator action, a
+/// setting changed. The column vocabulary is INITE Auth's. Never a token, a
+/// key, a secret or an e-mail address. Rows are inserted and read; only the
+/// retention job removes them.
+model SecurityEvent {
+  id               BigInt   @id @default(autoincrement())
+  ts               DateTime @default(now()) @db.Timestamptz(6)
+  event            String
+  outcome          String
+  reason           String?
+  actorKind        String   @map("actor_kind")
+  actorUserId      String?  @map("actor_user_id")
+  actorClientId    String?  @map("actor_client_id")
+  actorAgentId     String?  @map("actor_agent_id")
+  onBehalfOfUserId String?  @map("on_behalf_of_user_id")
+  targetType       String?  @map("target_type")
+  targetId         String?  @map("target_id")
+  clientId         String?  @map("client_id")
+  audience         String?
+  /// `METHOD /pattern/:id` of the matched route, never a path with an id in it.
+  route            String?
+  ip               String?
+  ipNet            String?  @map("ip_net")
+  uaHash           String?  @map("ua_hash")
+  requestId        String?  @map("request_id")
+  details          Json?
+
+  @@index([ts(sort: Desc)])
+  @@index([event, ts(sort: Desc)])
+  @@index([actorUserId, ts(sort: Desc)])
+  @@index([clientId, ts(sort: Desc)])
+  @@index([route, ts(sort: Desc)])
+  @@map("security_events")
+  @@schema("billing")
+}

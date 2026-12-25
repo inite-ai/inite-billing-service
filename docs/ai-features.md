@@ -247,7 +247,8 @@ never reach an executed action or a success claim. Never part of `npm test`.
   ILIKE fallback (search), structured-reasons-only (recommendations), error
   part + `[DONE]` (chat stream).
 - Spend is bounded: outreach concurrency 2 + `max_tokens 600`, insights
-  cached 6h + throttled 5/min, chat throttled 10/min + 5-iteration tool loop,
+  cached 6h + throttled 5/min, chat throttled 10/min + a per-person hourly/daily budget of requests and
+  tokens (limits on `/admin/access`) + 5-iteration tool loop,
   embeddings are content-hashed and cost fractions of a cent per catalog.
 - Kill switches: `OUTREACH_ENABLED`, `NOTIFICATIONS_EMAIL_ENABLED`,
   `EMBEDDINGS_ENABLED`, `RECS_LLM_EXPLAIN`, `RISK_BLOCKING_ENABLED` — all

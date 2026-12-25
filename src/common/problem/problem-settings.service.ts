@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { AccessStore } from '../../access/access-store';
+import { SecurityEventsService } from '../../security-events/security-events.service';
 
 /**
  * PROBLEM_LEGACY_MEMBERS: whether an error still carries the members it had
@@ -73,7 +74,12 @@ export class ProblemSettingsService implements OnModuleInit {
   private readAt = 0;
   private reading: Promise<void> | null = null;
 
-  constructor(private readonly store: AccessStore) {}
+  // Optional for a test that builds the service by hand; the application
+  // always provides it (SecurityEventsModule is global).
+  constructor(
+    private readonly store: AccessStore,
+    @Optional() private readonly securityEvents?: SecurityEventsService,
+  ) {}
 
   /** Read once at start, so the first error after a restart is already right. */
   onModuleInit(): void {
@@ -120,7 +126,23 @@ export class ProblemSettingsService implements OnModuleInit {
       legacyMembers: change.legacyMembers,
       updatedAt: new Date().toISOString(),
     };
-    await this.store.set(SETTINGS_KEY, JSON.stringify(next));
+    // Recorded as `setting.changed`, old and new, with the write: a change
+    // that cannot be recorded is not made.
+    const write = () => this.store.set(SETTINGS_KEY, JSON.stringify(next));
+    if (this.securityEvents) {
+      const before = parseProblemSettings(await this.store.get(SETTINGS_KEY));
+      await this.securityEvents.withChange(
+        {
+          event: 'setting.changed',
+          key: 'PROBLEM_LEGACY_MEMBERS',
+          old: before.legacyMembers,
+          new: next.legacyMembers,
+        },
+        write,
+      );
+    } else {
+      await write();
+    }
     this.cached = next;
     this.readAt = Date.now();
     // The one line about this setting. Which callers still read the old

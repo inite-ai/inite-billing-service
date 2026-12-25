@@ -1,0 +1,62 @@
+import { BadRequestException } from '@nestjs/common';
+
+/**
+ * What a charge request has to say before it can be priced: the checks of
+ * `consume` and `creditsFor`, with their wording, and nothing that reads the
+ * ledger or the feature registry.
+ */
+
+/** The terms a charge is priced by: a flat amount, or a metered feature and its units. */
+export interface ChargeTerms {
+  amount?: number;
+  featureCode?: string;
+  units?: number;
+  modelTier?: string;
+}
+
+export const HOLD_NEEDS_KEY = 'A hold needs an idempotencyKey';
+export const METERING_UNAVAILABLE = 'Metered consumption is not available';
+export const UNITS_REQUIRED = 'units (positive integer) is required with featureCode';
+export const AMOUNT_OR_FEATURE_REQUIRED = 'Either amount (>= 0) or featureCode+units is required';
+
+/** A charge that names a feature is metered; any other is the legacy flat amount. */
+export function isMetered(data: { featureCode?: string }): boolean {
+  return !!data.featureCode;
+}
+
+/** A hold is found again by its key, so it cannot be taken without one. */
+export function assertHoldHasKey(data: { hold?: boolean; idempotencyKey?: string }): void {
+  if (data.hold && !data.idempotencyKey) {
+    throw new BadRequestException(HOLD_NEEDS_KEY);
+  }
+}
+
+/** A metered charge needs a registry to price it by. */
+export function assertMeteringAvailable(metering: unknown): void {
+  if (!metering) throw new BadRequestException(METERING_UNAVAILABLE);
+}
+
+/** A metered charge names at least one unit. */
+export function assertUnits(units: number | undefined): void {
+  if (!units || units < 1) {
+    throw new BadRequestException(UNITS_REQUIRED);
+  }
+}
+
+/**
+ * The flat amount `consume` accepts: any number that is not negative.
+ * amount === 0 stays a valid no-op for backwards compatibility.
+ */
+export function assertFlatAmount(amount: unknown): asserts amount is number {
+  if (typeof amount !== 'number' || amount < 0) {
+    throw new BadRequestException(AMOUNT_OR_FEATURE_REQUIRED);
+  }
+}
+
+/** What a flat charge costs by `creditsFor`: the amount itself, in whole credits. */
+export function flatCredits(amount: unknown): number {
+  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 0) {
+    throw new BadRequestException(AMOUNT_OR_FEATURE_REQUIRED);
+  }
+  return amount;
+}

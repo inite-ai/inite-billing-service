@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
 import { PrismaService } from '../../common/services/prisma.service';
+import { findServiceByKey } from '../service-key';
 import { refuseDemoWrite } from '../demo-session';
 import { SessionTokens, takesResourceToken } from '../session-token';
 
@@ -36,9 +37,7 @@ export class JwtOrServiceGuard extends AuthGuard('jwt') {
 
     // Try service API key first
     if (apiKey) {
-      const service = await this.prisma.service.findUnique({
-        where: { apiKey },
-      });
+      const service = await findServiceByKey(this.prisma, apiKey, 'jwt-or-service');
 
       if (service && service.isActive) {
         request.user = {
