@@ -267,9 +267,10 @@ export class WebhookProcessor extends WorkerHost {
   }
 
   /**
-   * A webhook the queue has given up on, or one that matched no payment: it
-   * stays failed unless the provider sends it again. A person is told, once
-   * per event.
+   * A webhook the queue has given up on, or one that matched no payment. The
+   * recovery sweep queues it again for a few hours (FAILED_RETRY_FOR_MS);
+   * after that it stays failed unless the provider sends it again. A person
+   * is told, once per event.
    */
   private async surface(
     event: { rail: string; webhookId: string; eventType: string; entityId: string },

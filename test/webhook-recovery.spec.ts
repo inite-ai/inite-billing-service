@@ -116,6 +116,19 @@ describe('WebhookRecoveryScheduler', () => {
     expect(where.OR.some((c: any) => c.status === 'processing')).toBe(true);
   });
 
+  it('gives a failed event another round, half an hour after its last attempt, for six hours', async () => {
+    const { scheduler, prisma } = build([]);
+    const before = Date.now();
+
+    await scheduler.sweep();
+
+    const where = prisma.webhookEvent.findMany.mock.calls[0][0].where;
+    const failed = where.OR.find((c: any) => c.status === 'failed');
+    expect(before - failed.processedAt.lt.getTime()).toBeGreaterThanOrEqual(30 * 60 * 1000);
+    // Bounded by age: an old failure is not run again by every sweep for ever.
+    expect(before - failed.receivedAt.gt.getTime()).toBeLessThanOrEqual(6 * 60 * 60 * 1000 + 1000);
+  });
+
   it('takes the lock, so replicas do not all sweep at once', async () => {
     const { scheduler, lock } = build([]);
     await scheduler.sweep();

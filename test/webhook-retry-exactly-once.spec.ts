@@ -293,4 +293,47 @@ describe('a provider webhook that fails is retried and fulfils once', () => {
     expect(after).toMatchObject(once);
     expect(after.granted - before).toBe(CREDITS);
   });
+
+  it('is queued again by the sweep after the queue gave up, and pays once', async () => {
+    const lock: any = { runWithLock: (_k: string, _t: number, fn: () => unknown) => fn() };
+    const sweep = new WebhookRecoveryScheduler(prisma, lock, webhookQueue);
+    const p = await purchase();
+    const old = await purchase();
+    const before = (await fulfilment(p)).granted;
+    providerCalls = Array(10).fill('down');
+
+    await Promise.all([p.deliver(), old.deliver()]);
+    for (const each of [p, old]) {
+      await until(
+        () => queue.getJob(webhookJobId(RAIL, each.webhookId)),
+        (j) => !!j && !!j.finishedOn,
+      );
+    }
+
+    // The provider is back. A sweep right away leaves both: the last attempt
+    // was a moment ago.
+    await sweep.sweep();
+    expect(statusCalls).toBe(10);
+
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    const where = (each: typeof p) => ({
+      rail_webhookId: { rail: RAIL, webhookId: each.webhookId },
+    });
+    // One failed 31 minutes ago; the other arrived seven hours ago.
+    await prisma.webhookEvent.update({ where: where(p), data: { processedAt: ago(31) } });
+    await prisma.webhookEvent.update({
+      where: where(old),
+      data: { processedAt: ago(31), receivedAt: ago(7 * 60) },
+    });
+
+    await sweep.sweep();
+    await until(p.event, (e) => e.status === 'processed');
+
+    const after = await fulfilment(p);
+    expect(after).toMatchObject(once);
+    expect(after.granted - before).toBe(CREDITS);
+    expect(statusCalls).toBe(11);
+    expect(await old.event()).toMatchObject({ status: 'failed', attempts: 5 });
+    expect((await fulfilment(old)).order).toBe('created');
+  });
 });
