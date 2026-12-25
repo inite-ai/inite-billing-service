@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { problem } from '@/lib/problem';
 
 const AUTH_DOMAIN = process.env.AUTH_SERVICE_URL || process.env.NEXT_PUBLIC_AUTH_SERVICE_URL || 'https://auth.inite.ai';
 const CLIENT_ID = process.env.OAUTH_CLIENT_ID || process.env.NEXT_PUBLIC_OAUTH_CLIENT_ID || 'inite-billing';
@@ -6,17 +7,14 @@ const CLIENT_SECRET = process.env.OAUTH_CLIENT_SECRET;
 
 export async function POST(request: NextRequest) {
   if (!CLIENT_SECRET) {
-    return NextResponse.json({ error: 'OAuth configuration error' }, { status: 500 });
+    return problem(500, 'oauth_not_configured', 'OAuth configuration error');
   }
 
   try {
     const refreshToken = request.cookies.get('refresh_token')?.value;
 
     if (!refreshToken) {
-      const response = NextResponse.json(
-        { error: 'No refresh token found' },
-        { status: 401 }
-      );
+      const response = problem(401, 'not_authenticated', 'No refresh token found');
       // Clear stale access_token so middleware stops treating user as authenticated
       response.cookies.set('access_token', '', {
         httpOnly: true,
@@ -46,10 +44,7 @@ export async function POST(request: NextRequest) {
       // Log the full error server-side only — never expose to the client
       console.error('Token refresh failed:', error);
 
-      const response = NextResponse.json(
-        { error: 'Token refresh failed' },
-        { status: tokenResponse.status }
-      );
+      const response = problem(tokenResponse.status, 'token_refresh_failed', 'Token refresh failed');
 
       response.cookies.delete('refresh_token');
       // Clear stale access_token so middleware stops treating user as authenticated
@@ -93,9 +88,6 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error) {
     console.error('Token refresh error:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    return problem(500, 'internal_error', 'Internal server error');
   }
 }

@@ -9,7 +9,9 @@
  * routing because the worst case is a UX mismatch, not a security bypass.
  */
 
+import { may, sectionOfPath } from '../access-policy';
 import { decodeJWT, isJWTExpired } from '../pkce';
+import { callerOfUser, isOperatorClaims } from '../session-claims';
 
 export interface UserToken {
   id: string;
@@ -29,12 +31,6 @@ function parseCookies(cookieHeader: string): Record<string, string> {
 
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
-}
-
-function isAdminFromToken(decoded: Record<string, unknown>): boolean {
-  const roles = decoded.roles as string[] | undefined;
-  const metadata = decoded.metadata as { isAdmin?: boolean } | undefined;
-  return roles?.includes('admin') || metadata?.isAdmin === true;
 }
 
 export async function getUserToken(request: Request): Promise<UserToken | null> {
@@ -66,7 +62,7 @@ export async function getUserToken(request: Request): Promise<UserToken | null> 
     return null;
   }
 
-  const isAdmin = isAdminFromToken(decoded);
+  const isAdmin = isOperatorClaims(decoded);
 
   // Claims are whatever the issuer put there, so each one is checked rather
   // than asserted. A token with no subject is not a session.
@@ -94,27 +90,20 @@ export function getUserDestination(token: UserToken): string {
   return '/dashboard';
 }
 
-const PROTECTED_ROUTES: Record<string, Array<'USER' | 'ADMIN'>> = {
-  '/dashboard': ['USER', 'ADMIN'],
-  '/orders': ['USER', 'ADMIN'],
-  '/subscriptions': ['USER', 'ADMIN'],
-  '/referrals': ['USER', 'ADMIN'],
-  '/notifications': ['USER', 'ADMIN'],
-  '/admin': ['ADMIN'],
-};
-
 // Routes that handle auth on the client side (auto-trigger OAuth if needed)
 export const CLIENT_AUTH_ROUTES = ['/checkout'];
 
+/**
+ * Whether the policy opens the path's section to the caller. A convenience
+ * for the address bar: the page asks again for itself (lib/access.ts).
+ */
 export function checkRouteAccess(
   token: UserToken | null,
   pathname: string
 ): { allowed: boolean; redirectTo?: string } {
-  const protectedRoute = Object.keys(PROTECTED_ROUTES).find(route =>
-    pathname.startsWith(route)
-  );
+  const section = sectionOfPath(pathname);
 
-  if (!protectedRoute) {
+  if (!section) {
     return { allowed: true };
   }
 
@@ -122,8 +111,7 @@ export function checkRouteAccess(
     return { allowed: false, redirectTo: `/login?returnTo=${encodeURIComponent(pathname)}` };
   }
 
-  const allowedRoles = PROTECTED_ROUTES[protectedRoute];
-  if (!allowedRoles.includes(token.role)) {
+  if (!may(section, callerOfUser(token))) {
     return { allowed: false, redirectTo: '/dashboard' };
   }
 

@@ -1,0 +1,20 @@
+{
+  "profile": "next",
+  "backoffice": ["frontend/app/admin/layout.tsx"],
+  "access": {
+    "policy": "frontend/lib/access-policy.ts",
+    "matrix": "frontend/test/access-matrix.test.ts",
+    "personas": "this web app has no demo personas or picker of its own; a family demo token is an `account` here, never the operator, and the API refuses its writes (src/auth/demo-session.ts)",
+    "guards": {
+      "access": "frontend/lib/access.ts"
+    },
+    "public": {
+      "frontend/app/api/auth/token/route.ts": { "reason": "the sign-in itself: exchanges the OAuth code and PKCE verifier at INITE Auth before any session exists; sets the tokens as httpOnly cookies and answers the id_token only", "date": "2026-12-25" },
+      "frontend/app/api/auth/refresh/route.ts": { "reason": "the caller's own session: the httpOnly refresh_token cookie is the credential, INITE Auth checks it; answers the id_token only", "date": "2026-12-25" },
+      "frontend/app/api/auth/logout/route.ts": { "reason": "clears the caller's own two session cookies; reads and answers nothing", "date": "2026-12-25" },
+      "frontend/app/api/og/route.tsx": { "reason": "the social-card image of public pages, drawn from the title, subtitle and kicker in the query; reads no data", "date": "2026-12-25" },
+      "frontend/app/llms.txt/route.ts": { "reason": "the public description of the product for language models; a constant text", "date": "2026-12-25" },
+      "frontend/app/llms-full.txt/route.ts": { "reason": "the public description of the product in full for language models; a constant text", "date": "2026-12-25" }
+    }
+  }
+}

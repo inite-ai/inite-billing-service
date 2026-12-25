@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { problem } from '@/lib/problem';
 
 const AUTH_DOMAIN = process.env.AUTH_SERVICE_URL || process.env.NEXT_PUBLIC_AUTH_SERVICE_URL || 'https://auth.inite.ai';
 const CLIENT_ID = process.env.OAUTH_CLIENT_ID || process.env.NEXT_PUBLIC_OAUTH_CLIENT_ID || 'inite-billing';
@@ -10,10 +11,7 @@ export async function POST(request: NextRequest) {
     const { code, code_verifier, redirect_uri } = body;
 
     if (!code || !code_verifier || !redirect_uri) {
-      return NextResponse.json(
-        { error: 'Missing required parameters' },
-        { status: 400 }
-      );
+      return problem(400, 'missing_parameters', 'Missing required parameters');
     }
 
     const params: Record<string, string> = {
@@ -37,10 +35,7 @@ export async function POST(request: NextRequest) {
 
     if (!tokenResponse.ok) {
       const error = await tokenResponse.json();
-      return NextResponse.json(
-        { error: error.error_description || 'Token exchange failed' },
-        { status: tokenResponse.status }
-      );
+      return problem(tokenResponse.status, 'token_exchange_failed', error.error_description || 'Token exchange failed');
     }
 
     const tokens = await tokenResponse.json();
@@ -74,9 +69,6 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error) {
     console.error('Token exchange error:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    return problem(500, 'internal_error', 'Internal server error');
   }
 }

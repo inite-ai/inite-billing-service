@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { problem } from '@/lib/problem';
 
 export async function POST() {
   try {
@@ -23,9 +24,6 @@ export async function POST() {
     return response;
   } catch (error) {
     console.error('Logout error:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
+    return problem(500, 'internal_error', 'Internal server error');
   }
 }

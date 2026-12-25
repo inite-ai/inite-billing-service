@@ -6,6 +6,8 @@ import { LayoutDashboard, ShoppingBag, Receipt, CreditCard, Users, Settings, Log
 import { useAuth } from '@/contexts/AuthContext'
 import { useTranslations } from 'next-intl'
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher'
+import { may } from '@/lib/access-policy'
+import { callerOfUser } from '@/lib/session-claims'
 
 const navItems = [
   { href: '/dashboard', key: 'dashboard', icon: LayoutDashboard },
@@ -51,7 +53,7 @@ export function Header() {
           </div>
           <div className="flex items-center gap-3">
             <LanguageSwitcher />
-            {user?.role === 'ADMIN' && (
+            {may('overview', callerOfUser(user)) && (
               <Link
                 href="/admin"
                 className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"

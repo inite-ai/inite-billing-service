@@ -8,9 +8,11 @@ import {
   CreditCard, Key, Users, GitBranch, Wallet, Webhook, ArrowLeft, Plug, Tag, TrendingUp, Coins, UserCheck, Send, Gauge, ShieldAlert, ShieldCheck, Waypoints, Bitcoin, X
 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { CONSOLE_PAGES, sectionsFor, type Caller, type ConsoleSection } from '@/lib/access-policy'
 
 interface NavItem {
-  href: string
+  /** The policy's section: its page is the link, and the link is drawn when the policy opens it. */
+  section: ConsoleSection
   label: string
   icon: React.ElementType
   exact?: boolean
@@ -30,7 +32,7 @@ interface NavGroup {
  * from `lg` up and an off-canvas drawer below it, and it scrolls inside itself
  * so twenty-one destinations do not push the page.
  */
-export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
+export function Sidebar({ caller, open = false, onClose }: { caller: Caller | null; open?: boolean; onClose?: () => void }) {
   const pathname = usePathname()
   const t = useTranslations('nav')
   const ta = useTranslations('admin')
@@ -53,56 +55,60 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [open, onClose])
 
-  const groups: NavGroup[] = [
+  const opened = sectionsFor(caller)
+  const all: NavGroup[] = [
     {
       labelKey: 'groupOverview',
       items: [
-        { href: '/admin', label: t('dashboard'), icon: LayoutDashboard, exact: true },
-        { href: '/admin/funnel', label: ta('funnel.title'), icon: TrendingUp },
-        { href: '/admin/outreach', label: ta('outreach.title'), icon: Send },
-        { href: '/admin/risk', label: ta('risk.title'), icon: ShieldAlert },
+        { section: 'overview', label: t('dashboard'), icon: LayoutDashboard, exact: true },
+        { section: 'funnel', label: ta('funnel.title'), icon: TrendingUp },
+        { section: 'outreach', label: ta('outreach.title'), icon: Send },
+        { section: 'risk', label: ta('risk.title'), icon: ShieldAlert },
       ],
     },
     {
       labelKey: 'groupCatalog',
       items: [
-        { href: '/admin/services', label: ta('services.title'), icon: Server },
-        { href: '/admin/products', label: ta('products.title'), icon: Package },
-        { href: '/admin/prices', label: ta('prices.title'), icon: DollarSign },
-        { href: '/admin/promo-codes', label: ta('promoCodes.title'), icon: Tag },
+        { section: 'services', label: ta('services.title'), icon: Server },
+        { section: 'products', label: ta('products.title'), icon: Package },
+        { section: 'prices', label: ta('prices.title'), icon: DollarSign },
+        { section: 'promoCodes', label: ta('promoCodes.title'), icon: Tag },
       ],
     },
     {
       labelKey: 'groupSales',
       items: [
-        { href: '/admin/customers', label: ta('customers.title'), icon: Users },
-        { href: '/admin/orders', label: ta('orders.title'), icon: Receipt },
-        { href: '/admin/subscriptions', label: ta('subscriptions.title'), icon: CreditCard },
+        { section: 'customers', label: ta('customers.title'), icon: Users },
+        { section: 'orders', label: ta('orders.title'), icon: Receipt },
+        { section: 'subscriptions', label: ta('subscriptions.title'), icon: CreditCard },
       ],
     },
     {
       labelKey: 'groupReferrals',
       items: [
-        { href: '/admin/affiliates', label: ta('affiliates.title'), icon: UserCheck },
-        { href: '/admin/referral-config', label: ta('referralConfig.title'), icon: GitBranch },
-        { href: '/admin/payouts', label: ta('payouts.title'), icon: Wallet },
+        { section: 'affiliates', label: ta('affiliates.title'), icon: UserCheck },
+        { section: 'referralConfig', label: ta('referralConfig.title'), icon: GitBranch },
+        { section: 'payouts', label: ta('payouts.title'), icon: Wallet },
       ],
     },
     {
       labelKey: 'groupSystem',
       items: [
-        { href: '/admin/payment-providers', label: ta('providers.title'), icon: Plug },
-        { href: '/admin/crypto', label: ta('crypto.title'), icon: Bitcoin },
-        { href: '/admin/payout-providers', label: ta('payoutProviders.title'), icon: Receipt },
-        { href: '/admin/credits', label: ta('credits.title'), icon: Coins },
-        { href: '/admin/metering', label: ta('metering.title'), icon: Gauge },
-        { href: '/admin/mcp', label: ta('mcp.title'), icon: Waypoints },
-        { href: '/admin/entitlements', label: ta('entitlements.title'), icon: Key },
-        { href: '/admin/webhooks', label: ta('webhooks.title'), icon: Webhook },
-        { href: '/admin/access', label: ta('access.title'), icon: ShieldCheck },
+        { section: 'paymentProviders', label: ta('providers.title'), icon: Plug },
+        { section: 'crypto', label: ta('crypto.title'), icon: Bitcoin },
+        { section: 'payoutProviders', label: ta('payoutProviders.title'), icon: Receipt },
+        { section: 'credits', label: ta('credits.title'), icon: Coins },
+        { section: 'metering', label: ta('metering.title'), icon: Gauge },
+        { section: 'mcp', label: ta('mcp.title'), icon: Waypoints },
+        { section: 'entitlements', label: ta('entitlements.title'), icon: Key },
+        { section: 'webhooks', label: ta('webhooks.title'), icon: Webhook },
+        { section: 'access', label: ta('access.title'), icon: ShieldCheck },
       ],
     },
   ]
+  const groups = all
+    .map((group) => ({ ...group, items: group.items.filter((item) => opened.includes(item.section)) }))
+    .filter((group) => group.items.length > 0)
 
   return (
     <>
@@ -158,13 +164,14 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
               <div className="space-y-0.5 pl-1">
                 {group.items.map((item) => {
                   const Icon = item.icon
+                  const href = CONSOLE_PAGES[item.section]
                   const isActive = item.exact
-                    ? pathname === item.href
-                    : pathname.startsWith(item.href)
+                    ? pathname === href
+                    : pathname.startsWith(href)
                   return (
                     <Link
-                      key={item.href}
-                      href={item.href}
+                      key={item.section}
+                      href={href}
                       aria-current={isActive ? 'page' : undefined}
                       className={`sidebar-item ${isActive ? 'active' : ''}`}
                     >
