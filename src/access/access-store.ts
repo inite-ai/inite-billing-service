@@ -17,6 +17,8 @@ export class AccessStore implements OnModuleDestroy {
   private resolved = false;
   private readonly values = new Map<string, string>();
   private readonly hashes = new Map<string, Map<string, number>>();
+  /** When a hash kept in this process ends, for the ones written with `incrementBy`. */
+  private readonly expiries = new Map<string, number>();
 
   constructor(private readonly config: ConfigService) {}
 
@@ -63,14 +65,56 @@ export class AccessStore implements OnModuleDestroy {
     this.hashes.set(key, hash);
   }
 
+  /**
+   * Adds `by` to a field of a hash that expires `ttlSeconds` after its last
+   * write, and answers the field's new value: a counter a caller compares
+   * with a limit. One round trip, and two instances adding at once each get
+   * a different answer.
+   */
+  async incrementBy(key: string, field: string, by: number, ttlSeconds: number): Promise<number> {
+    const redis = this.client();
+    if (redis) {
+      const replies = await redis.multi().hincrby(key, field, by).expire(key, ttlSeconds).exec();
+      const [error, value] = replies?.[0] ?? [new Error('no reply'), null];
+      if (error) throw error;
+      const total = Number(value);
+      if (!Number.isFinite(total)) throw new Error('no count');
+      return total;
+    }
+    const now = Date.now();
+    // Redis drops an expired key by itself; here the ended ones are swept
+    // once there are many, so a long-lived process does not keep them all.
+    if (this.expiries.size > 5000) {
+      for (const [k, at] of this.expiries) if (at <= now) this.drop(k);
+    }
+    const hash = this.live(key, now) ?? new Map<string, number>();
+    const total = (hash.get(field) ?? 0) + by;
+    hash.set(field, total);
+    this.hashes.set(key, hash);
+    this.expiries.set(key, now + ttlSeconds * 1000);
+    return total;
+  }
+
+  private drop(key: string): void {
+    this.hashes.delete(key);
+    this.expiries.delete(key);
+  }
+
+  /** The hash kept in this process, unless its time has passed. */
+  private live(key: string, now = Date.now()): Map<string, number> | undefined {
+    const at = this.expiries.get(key);
+    if (at !== undefined && at <= now) this.drop(key);
+    return this.hashes.get(key);
+  }
+
   async size(key: string): Promise<number> {
     const redis = this.client();
-    return redis ? redis.hlen(key) : (this.hashes.get(key)?.size ?? 0);
+    return redis ? redis.hlen(key) : (this.live(key)?.size ?? 0);
   }
 
   async readHash(key: string): Promise<Record<string, number>> {
     const redis = this.client();
-    if (!redis) return Object.fromEntries(this.hashes.get(key) ?? []);
+    if (!redis) return Object.fromEntries(this.live(key) ?? []);
     const raw = await redis.hgetall(key);
     return Object.fromEntries(Object.entries(raw).map(([field, n]) => [field, Number(n) || 0]));
   }

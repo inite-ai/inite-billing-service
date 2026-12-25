@@ -156,6 +156,17 @@ const SPECIFIC = {
     title: 'Demo session is read-only',
     what: 'A demo session can look but not change anything. Sign in with an account of your own.',
   },
+  // src/assistant/assistant-budget.service.ts.
+  assistant_budget_exceeded: {
+    status: 429,
+    title: 'Assistant limit reached',
+    what: 'The requests or model tokens this account may use on the assistant chat in the hour or the day are used up. limit says which; wait the seconds in Retry-After (also in retry_after) before asking again.',
+  },
+  assistant_budget_unavailable: {
+    status: 503,
+    title: 'Assistant not available',
+    what: 'The use of a demo session could not be counted, so the assistant did not answer. Try again after the seconds in Retry-After.',
+  },
   // src/credits/credit-holds.service.ts (HOLD_ERRORS). The old member is `code`.
   INSUFFICIENT_CREDITS: {
     status: 402,

@@ -1577,6 +1577,27 @@
         "save": "Save",
         "saved": "Setting saved"
       },
+      "assistantBudget": {
+        "title": "Assistant chat budget",
+        "help": "How much one signed-in person may use the AI assistant. A request over a limit is answered 429 assistant_budget_exceeded with Retry-After. 0 refuses every request the limit applies to.",
+        "users": "Signed-in people",
+        "demo": "Demo sessions",
+        "demoHelp": "A demo persona is one account shared by every visitor, so its limits are lower, and each network address has its own hour within them.",
+        "fields": {
+          "requestsPerHour": "Requests per hour",
+          "requestsPerDay": "Requests per day",
+          "tokensPerDay": "Model tokens per day",
+          "demoRequestsPerHour": "Requests per hour, per persona",
+          "demoRequestsPerDay": "Requests per day, per persona",
+          "demoTokensPerDay": "Model tokens per day, per persona",
+          "demoAddressRequestsPerHour": "Requests per hour, per address"
+        },
+        "default": "Default: {value}",
+        "invalid": "A whole number from 0 to {max}",
+        "notShared": "REDIS_URL is not set: the limits and the counters live in this one process and start again after a restart.",
+        "save": "Save",
+        "saved": "Limits saved"
+      },
       "modeLabel": "Mode (ACCESS_POLICY_MODE)",
       "mode": {
         "off": "Off",
@@ -1678,6 +1699,7 @@
     "placeholder": "Ask about your subscriptions, orders...",
     "thinking": "Thinking...",
     "error": "Something went wrong. Try again.",
+    "limitReached": "You have reached the assistant's limit for now. Try again later.",
     "welcome": "Hi! I can help you with your subscriptions, orders, referrals, and billing. What would you like to know?",
     "action": {
       "title": "Action confirmation required",
