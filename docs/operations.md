@@ -319,6 +319,22 @@ refuse is a runtime setting, changed on `/admin/access` (or
 - **Stuck jobs**: BullMQ queues (`webhooks`, `outbox`, `notifications`,
   `outreach`, `embeddings`, `affiliate-payouts`) retry with exponential
   backoff; failed notification rows keep `lastError`.
+- **Provider webhooks that fail**: a stored webhook is processed up to five
+  times by the queue (2, 4, 8, 16 s apart; `WEBHOOK_JOB_OPTIONS`), then again
+  by the recovery sweep every half hour until it is six hours old. After the
+  queue's first five attempts an operator item `webhook_failed` is written.
+  Past six hours it stays `failed` until the provider sends it again. Events
+  that are not moving:
+
+  ```sql
+  SELECT rail, webhook_id, event_type, entity_id, status, attempts,
+         received_at, processed_at AS last_attempt_at, left(last_error, 200) AS last_error
+  FROM billing.webhook_events
+  WHERE status = 'failed'
+     OR (status = 'received' AND received_at < now() - interval '5 minutes')
+     OR (status = 'processing' AND coalesce(processed_at, received_at) < now() - interval '10 minutes')
+  ORDER BY received_at;
+  ```
 - **Assistant abuse**: chat is throttled 10/min per address and each person has an
   hourly and daily budget of requests and tokens ([Assistant chat budget](#assistant-chat-budget));
   the tool loop caps at 5 iterations; admin tools require the `admin` role from the JWT.
