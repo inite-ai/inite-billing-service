@@ -1,4 +1,4 @@
-import { WebhookQueue } from '../src/webhooks/webhook-queue';
+import { WebhookQueue, webhookJobId } from '../src/webhooks/webhook-queue';
 import { WebhooksService } from '../src/webhooks/webhooks.service';
 import { WebhookRecoveryScheduler } from '../src/workers/webhook-recovery.scheduler';
 import {
@@ -69,7 +69,7 @@ describe('WebhooksService.storeWebhookEvent', () => {
   it('uses a job id derived from the event, so re-queues collapse', async () => {
     const { service, queue } = build();
     await store(service);
-    expect(queue.add.mock.calls[0][2]).toMatchObject({ jobId: 'webhook:STRIPE:wh_1' });
+    expect(queue.add.mock.calls[0][2]).toMatchObject({ jobId: 'webhook%3ASTRIPE%3Awh_1' });
   });
 
   it('still surfaces a real database error', async () => {
@@ -100,7 +100,36 @@ describe('WebhookRecoveryScheduler', () => {
     await scheduler.sweep();
 
     expect(queue.add).toHaveBeenCalledTimes(2);
-    expect(queue.add.mock.calls[0][2].jobId).toBe('webhook:STRIPE:wh_1');
+    expect(queue.add.mock.calls[0][2].jobId).toBe('webhook%3ASTRIPE%3Awh_1');
+  });
+
+  it('queues the rows after one that could not be queued, and says which one', async () => {
+    const { scheduler, queue } = build([
+      { rail: 'STRIPE', webhookId: 'wh_1', status: 'received' },
+      { rail: 'STRIPE', webhookId: 'wh_2', status: 'failed' },
+      { rail: 'LAVA', webhookId: 'wh_3', status: 'received' },
+    ]);
+    queue.add.mockImplementation(async (_name: string, data: any) => {
+      if (data.webhookId === 'wh_1') throw new Error('redis refused the add');
+      return {};
+    });
+    const errors: string[] = [];
+    const logger = (scheduler as any).logger;
+    jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(logger, 'error').mockImplementation((message: any) => {
+      errors.push(String(message));
+    });
+
+    await expect(scheduler.sweep()).resolves.toBeUndefined();
+
+    expect(queue.add.mock.calls.map((call: any[]) => call[1].webhookId)).toEqual([
+      'wh_1',
+      'wh_2',
+      'wh_3',
+    ]);
+    expect(errors[0]).toContain('STRIPE/wh_1');
+    expect(errors[0]).toContain('redis refused the add');
+    expect(errors[1]).toContain('1 of 3');
   });
 
   it('looks for rows nobody is working on, not for fresh ones', async () => {
@@ -164,5 +193,35 @@ describe('subscription event routing', () => {
   it('does not swallow payment events', () => {
     expect(isSubscriptionEvent('payment.paid')).toBe(false);
     expect(isSubscriptionEvent('payment.refunded')).toBe(false);
+  });
+});
+
+describe('webhookJobId', () => {
+  // BullMQ's own rule (Job.validateOptions): a custom id with a colon is
+  // refused unless it has exactly three colon-separated parts.
+  it('has no colon, whatever the provider put in its event id', () => {
+    for (const id of [
+      'wh_1',
+      'evt:123',
+      'urn:uuid:6e8b',
+      'a:b:c:d',
+      ':',
+      '%3A',
+      'eip155:8453:0xabc',
+    ]) {
+      expect(webhookJobId('STRIPE', id)).not.toContain(':');
+    }
+  });
+
+  it('is the same for the same event and different for different events', () => {
+    expect(webhookJobId('STRIPE', 'evt:1')).toBe(webhookJobId('STRIPE', 'evt:1'));
+    // Pairs that an encoding which forgot `%` would fold together.
+    const ids = ['evt:1', 'evt%3A1', 'evt%253A1', 'evt1', 'evt:', ':evt', 'evt::1', 'evt:%3A1'];
+    expect(new Set(ids.map((id) => webhookJobId('STRIPE', id))).size).toBe(ids.length);
+    expect(webhookJobId('STRIPE', 'x')).not.toBe(webhookJobId('LAVA', 'x'));
+  });
+
+  it('does not throw on an id that is not well-formed text', () => {
+    expect(() => webhookJobId('STRIPE', 'evt\ud800:1')).not.toThrow();
   });
 });

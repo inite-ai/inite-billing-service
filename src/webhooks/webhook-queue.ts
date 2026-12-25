@@ -30,8 +30,25 @@ export interface WebhookJobData {
   webhookId: string;
 }
 
-/** One job per stored event: a second request for the same event joins it. */
-export const webhookJobId = (rail: string, webhookId: string) => `webhook:${rail}:${webhookId}`;
+/**
+ * One job per stored event: a second request for the same event joins it.
+ *
+ * BullMQ refuses a custom job id that contains a colon ("Custom Id cannot
+ * contain :"); only an id of exactly three colon-separated parts gets through,
+ * for old repeatable jobs. `webhook:<rail>:<webhookId>` was such an id by
+ * luck, for as long as the provider's event id had no colon of its own. One
+ * that has (`evt:123`, a URN, a chain-qualified transaction id) made every
+ * `add` throw after the event was stored, at intake and at every sweep.
+ *
+ * So the colon is written `%3A`, and `%` itself `%25` so that the encoding can
+ * be read back one way only: two different (rail, webhookId) pairs never share
+ * an id, and the same pair always has the same one. A rail code has no colon,
+ * so the first encoded colon after `webhook` always ends the rail. Nothing
+ * else is touched: unlike `encodeURIComponent` this cannot throw on a lone
+ * surrogate in a provider's id.
+ */
+export const webhookJobId = (rail: string, webhookId: string) =>
+  `webhook:${rail}:${webhookId}`.replace(/[%:]/g, (c) => (c === '%' ? '%25' : '%3A'));
 
 /**
  * The only way a stored webhook reaches the queue: intake, the provider's
