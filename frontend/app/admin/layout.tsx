@@ -6,20 +6,24 @@ import { useTranslations } from 'next-intl'
 import { useAuth } from '@/contexts/AuthContext'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { Loader2, Menu } from 'lucide-react'
+import { may } from '@/lib/access-policy'
+import { callerOfUser } from '@/lib/session-claims'
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth()
   const router = useRouter()
   const t = useTranslations('nav')
   const [navOpen, setNavOpen] = useState(false)
+  // A second line: each page under /admin asks the server for its own section.
+  const opens = may('overview', callerOfUser(user))
 
   useEffect(() => {
-    if (!isLoading && (!user || user.role !== 'ADMIN')) {
+    if (!isLoading && !opens) {
       router.push('/dashboard')
     }
-  }, [user, isLoading, router])
+  }, [opens, isLoading, router])
 
-  if (isLoading || !user || user.role !== 'ADMIN') {
+  if (isLoading || !opens) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <Loader2 className="w-8 h-8 animate-spin text-violet-500" aria-label={t('adminPanel')} />
@@ -29,7 +33,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <div className="app flex min-h-screen">
-      <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
+      <Sidebar caller={callerOfUser(user)} open={navOpen} onClose={() => setNavOpen(false)} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Below `lg` the sidebar is a drawer, so the page needs its own way in.
