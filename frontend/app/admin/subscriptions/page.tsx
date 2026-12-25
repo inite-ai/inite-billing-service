@@ -24,6 +24,7 @@ import { ExportButton } from '@/components/ui/ExportButton'
 import { IconButton } from '@/components/ui/IconButton'
 import { useTableState } from '@/hooks/useTableState'
 import { useNow } from '@/hooks/useNow'
+import { getErrorMessage } from '@/lib/api-error'
 
 export default function AdminSubscriptionsPage() {
   const t = useTranslations('admin')
@@ -65,7 +66,7 @@ export default function AdminSubscriptionsPage() {
       setData(res.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      const message = err.response?.data?.message || 'Failed to load subscriptions'
+      const message = getErrorMessage(err, 'Failed to load subscriptions')
       setLoadError(message)
       toast.error(message)
     } finally {
@@ -90,7 +91,7 @@ export default function AdminSubscriptionsPage() {
           load()
         } catch (e: unknown) {
           const err = e as { response?: { data?: { message?: string } } }
-          toast.error(err.response?.data?.message || t('subscriptions.cancelError'))
+          toast.error(getErrorMessage(err, t('subscriptions.cancelError')))
           throw e
         }
       },

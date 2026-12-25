@@ -198,7 +198,15 @@ to clients that declare it on the request. Everyone else gets the gateway descri
 It is off unless the service runs with `MCP_PAID_CALLS_ENABLED=true`, and applies to `per_call`
 servers.
 
-A client that declares the extension sees the price on every tool in `tools/list`:
+On MCP `2026-07-28`, a client declaring `methods: ["x402"]` receives only x402
+terms. Billing multiplies the tool tariff by `x402CreditPrice` on the server.
+Both `tools/list` and the signed offer use atomic Base USDC. For example, a
+tariff of 2 at 10000 per unit gives `amount: "20000"` (0.02 USDC). The offer
+for the actual call determines what the wallet can sign. If x402 is unavailable,
+discovery returns empty payment methods and paid tools report `unsupported_method`.
+The gateway never falls back to spending the agent's prepaid balance.
+
+A prepaid client sees the following price in `tools/list`
 
 ```json
 {
@@ -216,14 +224,16 @@ and authorises each call in the request's `_meta`:
 
 ```json
 "_meta": {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": { "name": "buyer", "version": "1.0.0" },
   "io.modelcontextprotocol/clientCapabilities": { "extensions": { "ai.inite/paid-calls": { "methods": ["prepaid"] } } },
-  "ai.inite/paid-calls": { "max": { "amount": "5", "unit": "ai.inite/credit" }, "idempotencyKey": "6f1c0a2e-…" }
+  "ai.inite/paid-calls": { "max": { "amount": "5", "unit": "ai.inite/credit" }, "operationKey": "6f1c0a2e-…" }
 }
 ```
 
 - The call is never charged more than `max`. A price above it is refused before your server is
   called.
-- An `idempotencyKey` pays for one call, once. A key that already carries a charge is refused
+- An `operationKey` pays for one call, once. A key that already carries a charge is refused
   before your server is called, whether it comes back with the same call or another one:
   `-32602` with `data.reason: "key_used"`. For the same call `data` also has `sameCall: true` and
   what the key was charged (`charged`, `chargedAt`), so a client that lost the first answer knows
@@ -240,10 +250,15 @@ and authorises each call in the request's `_meta`:
 - The result carries what was charged:
   `"_meta": { "ai.inite/paid-calls": { "charged": { "amount": "2", "unit": "ai.inite/credit" }, "chargeId": "…", "method": "prepaid", "replayed": false } }`.
   `chargeId` is the id of the call in the call log.
-- A call that is not paid for is a JSON-RPC error `-32402` whose `data` has the `reason`
-  (`payment_required`, `over_max`, `insufficient_funds`, `unit_mismatch`, `unsupported_method`),
-  the `price`, and under `accepts` the caller's balance and a `topUpUrl` when you set a
-  `priceCode`. It is an error and not a result because the one who reads it is the host.
+- On MCP `2026-07-28`, an unpaid tool call returns `resultType: "complete"`
+  and `isError: true`. The tool stays idle. Read the reason, price, available
+  methods and terms from `result._meta["ai.inite/paid-calls"]`. For x402 the
+  seller supplies the same PaymentRequired object in `structuredContent`
+  and as JSON in `content[0].text`. An intermediate `input_required` result
+  does not settle a payment.
+- Send matching `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers
+  for HTTP tool calls. Legacy paid-calls clients without the modern protocol
+  declaration still receive the challenge in `error.data` under code `-32402`.
 - A `200` from your server that carries a JSON-RPC error is not charged.
 
 The gateway keeps no session, so the declaration has to be on each request (protocol
@@ -291,7 +306,7 @@ force.
 With x402, a caller can make its own signature cover the terms. What it signs names an amount
 and a payee and nothing about the tool or its arguments, so the gateway's `termsHash` is only
 the gateway's word. The payment's nonce is 32 bytes the caller also signs. Set it to SHA-256
-over the JCS text of `{ "idempotencyKey": …, "termsHash": … }` and send `"binding": "nonce"`
+over the JCS text of `{ "operationKey": …, "termsHash": … }` and send `"binding": "nonce"`
 beside `termsHash`: the gateway then refuses a payment whose nonce is not that value
 (`invalid_payment`), so a payment signed for one call cannot pay for another. The statement
 says `"binding": "nonce"` for any payment whose nonce is the bound one, asked for or not, and
@@ -303,7 +318,7 @@ EdDSA). The terms of paying by x402 in a refusal carry `offer`: the resource, th
 network, the asset, the payee, the amount, `termsId` and `termsHash`. The same call at the
 same price is the same offer, byte for byte. A result paid by x402 carries `receipt` in its
 statement and in `x402/payment-response`: the payer, the transaction, the amount, `termsId`,
-`termsHash`, `idempotencyKey`, the payment's `nonce`, whether it is the bound one, and
+`termsHash`, `operationKey`, the payment's `nonce`, whether it is the bound one, and
 `resultHash`, SHA-256 over the JCS text of the result without the two `_meta` members the
 gateway adds. Numbers in it are written as RFC 8785 writes them (`21.0` is `21`), so check it
 with a JCS library and not with a serializer that only sorts keys. A kept answer comes back with the receipt it was first given. Each server has
@@ -354,7 +369,7 @@ above costs 0.02 USDC. It needs `per_call` pricing in credits, not a `featureCod
 - The gateway then declares `"methods": ["prepaid", "x402"]`, and a refusal lists the x402 terms
   under `accepts` beside the balance.
 - The client sends `"method": "x402"`, a `max` in the asset
-  (`eip155:8453/erc20:0x8335…2913`, smallest unit) and an `idempotencyKey` of 16 to 128 letters,
+  (`eip155:8453/erc20:0x8335…2913`, smallest unit) and an `operationKey` of 16 to 128 letters,
   digits, hyphens or underscores, with the payment in `_meta["x402/payment"]` as
   [x402's MCP transport](https://github.com/coinbase/x402/blob/main/specs/transports-v2/mcp.md)
   has it. Without the payment the answer is x402's own: a result with `isError` and the
@@ -399,3 +414,43 @@ with the amount and the transaction.
 
 - [Billing tools for agents](/docs/mcp) — the billing service's own MCP tools.
 - [Meter AI usage with credits](/docs/metering-credits) — rates, tiers and quotas behind `featureCode`.
+
+## Recover a stored x402 answer
+
+Use one `operationKey` for a paid tool call. Save the key and the approved
+`termsHash` before sending. A version 2 receipt signs both. A JSON-RPC id
+correlates one exchange and can change across retries.
+
+When discovery lists `io.github.kingyewchoo/call-outcome`, the same buyer
+can ask the same seller for the saved answer after losing the reply.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 6,
+  "method": "io.github.kingyewchoo/get-outcome",
+  "params": {
+    "operationKey": "call_0123456789abcdef",
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {
+        "extensions": { "io.github.kingyewchoo/call-outcome": {} }
+      }
+    }
+  }
+}
+```
+
+This experimental extension reads a confirmed x402 call without resubmitting
+payment or executing a tool. The lookup result wraps the original
+`savedResult` and signed `receipt`. Treat `unknown` as unresolved. Never
+create another payment automatically. Existing pending purchases from the
+earlier nonce format need reconciliation before signing again.
+
+The server returns `result.observation` outside the signed answer. Its
+`source` is `retained-paid-calls`. The `window` covers one `current-record`
+for the requested `operationKey` within this seller and authenticated buyer.
+`checkedAt` records the server's UTC check time. `exhausted: true` means
+the current lookup completed, including an empty or expired result. A read
+failure leaves `exhausted: false`. Neither value covers historical records,
+the tool's own ledger or later writes. An empty read remains `unknown`.

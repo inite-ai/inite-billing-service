@@ -11,6 +11,7 @@ import type { RequestUser } from '../auth/decorators/user.decorator';
 import { WALLET_GRANT_TYPE, WALLET_SCOPE } from './agent-limits';
 import { selfAgentId } from './self-agent';
 import { primaryIssuer } from '../auth/token-contract';
+import { refuseDemo } from '../auth/demo-session';
 
 /** The wallet's MCP endpoint: the OAuth resource agents get tokens for. */
 export function walletResource(config: ConfigService): string {
@@ -58,6 +59,7 @@ export class AgentTokenGuard extends AuthGuard('jwt') {
       throw error instanceof UnauthorizedException ? error : new UnauthorizedException();
     }
     const user = http.getRequest<Request & { user: RequestUser }>().user;
+    refuseDemo(user);
     if (!user.audience?.includes(walletResource(this.config))) {
       challenge('invalid_token');
       throw new UnauthorizedException('This token was not issued for the INITE wallet');

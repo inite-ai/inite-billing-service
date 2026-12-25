@@ -21,6 +21,7 @@ import { ExportButton } from '@/components/ui/ExportButton'
 import { IconButton } from '@/components/ui/IconButton'
 import { Tabs } from '@/components/ui/Tabs'
 import { useTableState } from '@/hooks/useTableState'
+import { getErrorMessage } from '@/lib/api-error'
 
 /** The states the API accepts. `inactive` was offered here and rejected there. */
 const AFFILIATE_STATUSES = ['pending', 'active', 'suspended', 'terminated'] as const
@@ -65,7 +66,7 @@ export default function AdminAffiliatesPage() {
       // A rejected request used to leave `loading` true forever: the operator
       // watched a skeleton that would never resolve.
       const err = e as { response?: { data?: { message?: string } } }
-      setLoadError(err.response?.data?.message || tc('loadFailed'))
+      setLoadError(getErrorMessage(err, tc('loadFailed')))
     } finally {
       setLoading(false)
     }
@@ -82,7 +83,7 @@ export default function AdminAffiliatesPage() {
       toast.success(t('affiliates.updated'))
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      toast.error(err.response?.data?.message || tc('loadFailed'))
+      toast.error(getErrorMessage(err, tc('loadFailed')))
     } finally {
       load()
     }

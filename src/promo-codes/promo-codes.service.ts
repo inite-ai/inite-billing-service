@@ -8,6 +8,7 @@ import {
   roundMoney,
   toMoney,
 } from '../common/money';
+import { isWalletTopupProduct } from '../wallet/topup-product';
 
 @Injectable()
 export class PromoCodesService {
@@ -90,7 +91,7 @@ export class PromoCodesService {
 
     // A wallet top-up is paid out in USDC, a dollar for a dollar. No code
     // takes anything off it, whatever the code's scope says.
-    if ((price.product.metadata as Record<string, any> | null)?.walletTopup === true) {
+    if (isWalletTopupProduct(price.product)) {
       return { isValid: false, error: 'wrong_product', errorCode: 'wrong_product' };
     }
 

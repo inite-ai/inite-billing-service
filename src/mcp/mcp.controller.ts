@@ -8,6 +8,7 @@ import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { McpCaller, McpToolsService } from './mcp-tools.service';
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from './mcp.constants';
 import { McpChallengeFilter, McpResourceGuard } from './mcp-resource';
+import { Access, Machine, Token } from '../common/access-policy';
 
 /**
  * This billing service, spoken as MCP.
@@ -36,6 +37,11 @@ export class McpController {
     summary: 'MCP endpoint (streamable HTTP). POST JSON-RPC; authenticate as any other API caller.',
   })
   @ApiExcludeEndpoint()
+  @Access(
+    Token({ audience: 'mcp', scope: 'billing:account', subject: ['person', 'agent-for-person'] }),
+    Machine({ credential: 'key' }),
+    { enforced: false },
+  )
   async handle(
     @User() user: RequestUser,
     @Req() req: Request,

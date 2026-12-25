@@ -15,6 +15,75 @@ export const DEFAULT_EXPIRY_MINUTES = 60;
  */
 export const DEFAULT_LATE_GRACE_HOURS = 24;
 
+/**
+ * The hosts a node address (an EVM network's RPC override, the Solana RPC)
+ * may point at, until the admin sets a list of their own (`rpcAllowedHosts`).
+ *
+ * Billing believes what the node says: that a transfer reached the wallet,
+ * what a balance is, that a settlement landed. And every poll is a request
+ * from inside the deployment to that host. So the address is not free text:
+ * it is one of the node providers below, or a host the operator added by
+ * name. An entry is an exact host, or `.suffix` for any host under it.
+ */
+export const DEFAULT_RPC_ALLOWED_HOSTS: readonly string[] = [
+  ...new Set(
+    CHAIN_IDS.flatMap((chain) =>
+      CHAINS[chain].evm ? [new URL(CHAINS[chain].evm.rpcUrl).host] : [],
+    ),
+  ),
+  'api.mainnet-beta.solana.com',
+  'mainnet.base.org',
+  '.publicnode.com',
+  '.alchemy.com',
+  '.infura.io',
+  '.quiknode.pro',
+  '.ankr.com',
+  '.drpc.org',
+  '.blastapi.io',
+  '.helius-rpc.com',
+];
+
+export const MAX_RPC_ALLOWED_HOSTS = 50;
+
+/** A host name with at least two labels, or the same with a leading dot. Never an IP address. */
+const RPC_HOST_ENTRY =
+  /^\.?(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** An allow-list entry in its stored form, or null when it is not a host name. */
+export function normalizeRpcHost(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const host = value.trim().toLowerCase();
+  return RPC_HOST_ENTRY.test(host) ? host : null;
+}
+
+/** The list in force: the stored one when it is a well-formed list, else the default. */
+export function rpcAllowedHosts(stored: unknown): string[] {
+  if (!Array.isArray(stored)) return [...DEFAULT_RPC_ALLOWED_HOSTS];
+  const hosts = stored.map(normalizeRpcHost).filter((host): host is string => host !== null);
+  return [...new Set(hosts)].slice(0, MAX_RPC_ALLOWED_HOSTS);
+}
+
+/**
+ * Whether a node address may be used: https on the default port, no
+ * credentials in it, and a host on the list. Anything that does not parse is
+ * refused.
+ */
+export function rpcUrlAllowed(url: unknown, hosts: readonly string[]): boolean {
+  if (typeof url !== 'string' || !/^https:\/\/\S+$/.test(url)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== '443') return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  return hosts.some((entry) =>
+    entry.startsWith('.') ? host.endsWith(entry) && host.length > entry.length : host === entry,
+  );
+}
+
 /** x402 settlement through Turnkey. Not secrets: the key is billing's own (RelayerKeys). */
 export interface X402Settings {
   /** Turnkey organization the fee wallet is in. */
@@ -51,8 +120,10 @@ export interface CryptoSettings {
   fxMarkupPercent: number;
   /** Admin-pinned rates, units of the currency per US dollar. Win over any source. */
   fixedRates: Record<string, string>;
-  /** Per-network RPC overrides for the EVM watcher (https only). */
+  /** Per-network RPC overrides for the EVM watcher (https, a host on `rpcAllowedHosts`). */
   rpcUrls: Partial<Record<ChainId, string>>;
+  /** The hosts a node address may point at (DEFAULT_RPC_ALLOWED_HOSTS unless set). */
+  rpcAllowedHosts: string[];
   x402: X402Settings;
 }
 
@@ -105,11 +176,15 @@ export function parseCryptoSettings(
     const address = text(config.wallets?.[chain]) ?? (isEvm(chain) ? shared : undefined);
     if (address && isValidAddress(chain, address)) wallets[chain] = address;
   }
+  // A stored node address off the list is dropped, not used: the network then
+  // reads from its built-in node, as if no override had been set.
+  const allowedHosts = rpcAllowedHosts(config.rpcAllowedHosts);
   const rpcUrls: Partial<Record<ChainId, string>> = {};
   for (const chain of CHAIN_IDS) {
     const url = text(config.rpcUrls?.[chain]);
-    if (url && /^https:\/\/\S+$/.test(url) && CHAINS[chain].evm) rpcUrls[chain] = url;
+    if (url && CHAINS[chain].evm && rpcUrlAllowed(url, allowedHosts)) rpcUrls[chain] = url;
   }
+  const solanaRpcUrl = text(config.solanaRpcUrl) ?? text(config.chains?.SOL?.rpcUrl);
 
   return {
     isActive: provider.isActive,
@@ -119,11 +194,12 @@ export function parseCryptoSettings(
     etherscanApiKey: text(config.etherscanApiKey),
     trongridApiKey: text(config.trongridApiKey),
     toncenterApiKey: text(config.toncenterApiKey),
-    solanaRpcUrl: text(config.solanaRpcUrl) ?? text(config.chains?.SOL?.rpcUrl),
+    solanaRpcUrl: rpcUrlAllowed(solanaRpcUrl, allowedHosts) ? solanaRpcUrl : undefined,
     webhookSecret: text(config.webhookSecret),
     fxMarkupPercent: markup(config.fxMarkupPercent),
     fixedRates: fixedRates(config.fixedRates),
     rpcUrls,
+    rpcAllowedHosts: allowedHosts,
     x402: {
       organizationId: text(config.x402?.organizationId),
       relayerAddress:

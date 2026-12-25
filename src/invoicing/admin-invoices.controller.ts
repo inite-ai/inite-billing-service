@@ -19,11 +19,13 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { InvoicingService } from './invoicing.service';
 import { MarkInvoicePaidDto } from './invoicing.dto';
+import { Access, Operator } from '../common/access-policy';
 
 /** Invoices of every service, for an admin: read, mark paid by hand, cancel. */
 @ApiTags('Admin Invoices')
 @Controller('v1/admin/invoices')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class AdminInvoicesController {
   constructor(private readonly invoicing: InvoicingService) {}

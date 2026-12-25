@@ -23,6 +23,7 @@ import { CopyableId } from '@/components/ui/CopyableId'
 import { ExportButton } from '@/components/ui/ExportButton'
 import { IconButton } from '@/components/ui/IconButton'
 import { useTableState } from '@/hooks/useTableState'
+import { getErrorMessage } from '@/lib/api-error'
 
 export default function AdminOrdersPage() {
   const t = useTranslations('admin')
@@ -68,7 +69,7 @@ export default function AdminOrdersPage() {
       setData(res.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      const message = err.response?.data?.message || 'Failed to load orders'
+      const message = getErrorMessage(err, 'Failed to load orders')
       setLoadError(message)
       toast.error(message)
     } finally {
@@ -112,7 +113,7 @@ export default function AdminOrdersPage() {
           load()
         } catch (e: unknown) {
           const err = e as { response?: { data?: { message?: string } } }
-          toast.error(err.response?.data?.message || t('orders.refundError'))
+          toast.error(getErrorMessage(err, t('orders.refundError')))
           throw e
         }
       },

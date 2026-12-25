@@ -16,12 +16,17 @@
  */
 import { createHash } from 'node:crypto';
 
+// Experimental FSIG #20 lookup. The existing paid-calls operationKey is the lookup key.
+export const CALL_OUTCOME = 'io.github.kingyewchoo/call-outcome';
+export const GET_OUTCOME = 'io.github.kingyewchoo/get-outcome';
 export const PAID_CALLS = 'ai.inite/paid-calls';
 /** Credits have no currency: the unit is the gateway's own, under its own name. */
 export const CREDIT_UNIT = 'ai.inite/credit';
 export const PAYMENT_REQUIRED = -32402;
 const INVALID_PARAMS = -32602;
-const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
+export const MCP_VERSION = '2026-07-28';
+export const PROTOCOL_VERSION = 'io.modelcontextprotocol/protocolVersion';
+export const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
 
 export type Basis = 'fixed' | 'max';
 
@@ -36,7 +41,7 @@ export interface Authorization {
   /** `max.amount` as it was written, for a method that does not count in credits. */
   max: string;
   unit: string;
-  idempotencyKey: string;
+  operationKey: string;
   method: string;
   /** The terms the caller says it pays under, when it names them. */
   termsHash?: string;
@@ -52,10 +57,12 @@ export type RefusalReason =
   | 'unit_mismatch'
   | 'terms_changed';
 
-const credits = (n: number): Amount => ({ amount: String(n), unit: CREDIT_UNIT });
+export const credits = (n: number): Amount => ({ amount: String(n), unit: CREDIT_UNIT });
 
 /** What a method other than `prepaid` adds to the terms: x402's own requirements, in its unit. */
 export interface X402Terms {
+  /** Built from the same offer used for accepts and the signed terms. */
+  required?: (error?: string) => Record<string, unknown>;
   unit: string;
   accepts: Record<string, unknown>;
 }
@@ -63,19 +70,35 @@ export interface X402Terms {
 const record = (v: unknown): Record<string, any> | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : null;
 
-/** What the gateway advertises for a server that charges per call. */
-export function capability(
-  x402Unit?: string | null,
+// Negotiate afresh for each modern request. A client with no method list
+// still gets the full catalogue, as do older hosts.
+export function x402Only(request: any): boolean {
+  const meta = request?.params?._meta;
+  const methods = meta?.[CLIENT_CAPABILITIES]?.extensions?.[PAID_CALLS]?.methods;
+  return (
+    meta?.[PROTOCOL_VERSION] === MCP_VERSION &&
+    Array.isArray(methods) &&
+    methods.includes('x402') &&
+    !methods.includes('prepaid')
+  );
+}
+
+export function capability({
+  x402Unit,
   keyLifetime = KEY_LIFETIME_SECONDS,
-): Record<string, unknown> {
-  return x402Unit
-    ? {
-        units: [CREDIT_UNIT, x402Unit],
-        methods: ['prepaid', 'x402'],
-        keyLifetime,
-        bindings: ['nonce'],
-      }
-    : { units: [CREDIT_UNIT], methods: ['prepaid'], keyLifetime };
+  prepaid,
+}: {
+  x402Unit: string | null;
+  keyLifetime?: number;
+  prepaid: boolean;
+}) {
+  const methods = prepaid ? ['prepaid'] : [];
+  const units = prepaid ? [CREDIT_UNIT] : [];
+  if (x402Unit) {
+    methods.push('x402');
+    units.push(x402Unit);
+  }
+  return { methods, units, keyLifetime, ...(x402Unit ? { bindings: ['nonce'] } : {}) };
 }
 
 /** The least time a charged key is remembered and refused, unless configured. */
@@ -94,6 +117,82 @@ export function canonical(value: unknown): string {
     return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
   }
   return JSON.stringify(value ?? null);
+}
+
+/** A UTF-16 surrogate without its other half. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * Whether JSON text names one value to every parser (RFC 7493, I-JSON). Three
+ * kinds of text pass `JSON.parse` and change on the way in, so a hash over the
+ * parsed value would no longer name one answer:
+ *
+ * - an integer written out beyond 2^53 - 1 (`…7890` and `…7891` are read as
+ *   the same double, so one receipt would cover either answer);
+ * - a name used twice in one object (which use wins depends on the parser);
+ * - a string with a lone surrogate (it has no UTF-8 form, and no RFC 8785 text).
+ *
+ * The gateway does not sign a `resultHash` over such a result.
+ */
+export function hashable(text: string): boolean {
+  let at = 0;
+  const space = () => {
+    while (at < text.length && ' \t\n\r'.includes(text[at])) at++;
+  };
+  const string = (): string | null => {
+    const from = at++;
+    while (at < text.length && text[at] !== '"') at += text[at] === '\\' ? 2 : 1;
+    if (at >= text.length) return null;
+    let value: unknown;
+    try {
+      value = JSON.parse(text.slice(from, ++at));
+    } catch {
+      return null;
+    }
+    return typeof value === 'string' && !LONE_SURROGATE.test(value) ? value : null;
+  };
+  const value = (): boolean => {
+    space();
+    const c = text[at];
+    if (c === '"') return string() !== null;
+    if (c === '{') {
+      const names = new Set<string>();
+      at++;
+      for (space(); text[at] !== '}'; space()) {
+        if (at >= text.length) return false;
+        if (names.size && text[at++] !== ',') return false;
+        space();
+        if (text[at] !== '"') return false;
+        const name = string();
+        if (name === null || names.has(name)) return false;
+        names.add(name);
+        space();
+        if (text[at++] !== ':' || !value()) return false;
+      }
+      at++;
+      return true;
+    }
+    if (c === '[') {
+      at++;
+      let some = false;
+      for (space(); text[at] !== ']'; space()) {
+        if (at >= text.length) return false;
+        if (some && text[at++] !== ',') return false;
+        some = true;
+        if (!value()) return false;
+      }
+      at++;
+      return true;
+    }
+    const token = /^(-?\d+(\.\d+)?([eE][+-]?\d+)?|true|false|null)/.exec(text.slice(at, at + 400));
+    if (!token) return false;
+    if (/^-?\d+$/.test(token[0]) && !Number.isSafeInteger(Number(token[0]))) return false;
+    at += token[0].length;
+    return true;
+  };
+  if (!value()) return false;
+  space();
+  return at === text.length;
 }
 
 /**
@@ -150,7 +249,7 @@ export const termsHash = (terms: unknown) => sha256(canonical(terms));
 
 /**
  * The nonce of an x402 payment that is bound to terms: SHA-256 over the JCS
- * text of `{ idempotencyKey, termsHash }`, as 32 bytes.
+ * text of `{ operationKey, termsHash }`, as 32 bytes.
  *
  * What a payer signs in x402 names an amount and a payee and nothing about
  * the tool or its arguments, so a `termsHash` beside the payment is only the
@@ -161,8 +260,8 @@ export const termsHash = (terms: unknown) => sha256(canonical(terms));
  * one, and the terms cannot be worked out from the public nonce by trying
  * candidates.
  */
-export const boundNonce = (hash: string, idempotencyKey: string): `0x${string}` =>
-  `0x${sha256(canonical({ idempotencyKey, termsHash: hash }))}`;
+export const boundNonce = (hash: string, operationKey: string): `0x${string}` =>
+  `0x${sha256(canonical({ operationKey, termsHash: hash }))}`;
 
 export function termsOf(call: {
   method: string;
@@ -207,8 +306,8 @@ export function keyUsed(id: unknown, earlier: Earlier, digest: string, charged?:
   return error(id, INVALID_PARAMS, 'Invalid params', {
     reason: 'key_used',
     detail: same
-      ? 'this idempotencyKey already paid for this call; the answer is not kept, a new call needs a new key'
-      : 'this idempotencyKey already paid for another call; a new call needs a new key',
+      ? 'this operationKey already paid for this call; the answer is not kept, a new call needs a new key'
+      : 'this operationKey already paid for another call; a new call needs a new key',
     sameCall: same,
     ...(same && paidFor ? { charged: paidFor, chargedAt: earlier.createdAt.toISOString() } : {}),
   });
@@ -245,9 +344,10 @@ export function authorization(payload: any): Authorization | null | { invalid: s
     return { invalid: 'max.amount must be a decimal string.' };
   }
   if (typeof max.unit !== 'string' || !max.unit) return { invalid: 'max.unit is required.' };
-  const key = given.idempotencyKey;
+  if ('idempotencyKey' in given) return { invalid: 'Send only operationKey for this purchase.' };
+  const key = given.operationKey;
   if (typeof key !== 'string' || key.length < 1 || key.length > 128) {
-    return { invalid: 'idempotencyKey must be a string of 1 to 128 characters.' };
+    return { invalid: 'operationKey must be a string of 1 to 128 characters.' };
   }
   if (given.method !== undefined && typeof given.method !== 'string') {
     return { invalid: 'method must be a string.' };
@@ -267,7 +367,7 @@ export function authorization(payload: any): Authorization | null | { invalid: s
     maxCredits: whole.length > 15 ? Number.MAX_SAFE_INTEGER : parseInt(whole, 10),
     max: max.amount,
     unit: max.unit,
-    idempotencyKey: key,
+    operationKey: key,
     method: given.method ?? 'prepaid',
     ...(given.termsHash ? { termsHash: given.termsHash as string } : {}),
     ...(given.binding ? { binding: 'nonce' as const } : {}),
@@ -284,7 +384,7 @@ export function invalidPayment(id: unknown, why: string): string {
 
 /** The refusal: the terms in force now, and what would be accepted. */
 export function refusal(
-  id: unknown,
+  request: any,
   reason: RefusalReason,
   terms: {
     cost: number;
@@ -301,18 +401,67 @@ export function refusal(
     stated?: Stated[];
   },
 ): string {
+  // A wallet that only speaks x402 must see the payable asset throughout
+  // the response, including the metadata used to verify the signed offer.
+  if (modernTool(request) && x402Only(request)) {
+    const x402 = terms.x402;
+    if (!x402) {
+      const unavailable = { reason: 'unsupported_method', accepts: [] };
+      return toolRefusal(request.id, unavailable, { [PAID_CALLS]: unavailable });
+    }
+    const quote = {
+      reason,
+      price: { amount: x402.accepts.amount, unit: x402.unit },
+      basis: terms.basis ?? 'fixed',
+      accepts: [{ method: 'x402', ...x402.accepts }],
+      terms: terms.stated?.filter((row) => row.method === 'x402'),
+    };
+    return toolRefusal(request.id, x402.required?.() ?? quote, { [PAID_CALLS]: quote });
+  }
   const prepaid: Record<string, unknown> = { method: 'prepaid' };
   if (terms.balance !== undefined) prepaid.balance = credits(terms.balance);
   if (terms.topUpUrl) prepaid.topUpUrl = terms.topUpUrl;
   // The same top-up, payable by a wallet without a person: an x402 URL that
   // answers 402 with terms in USDC and takes the payment on the retry.
   if (terms.x402Url) prepaid.x402Url = terms.x402Url;
-  return error(id, PAYMENT_REQUIRED, 'Payment required', {
+  const id = request.id;
+  const challenge = {
     reason,
     price: terms.price ?? credits(terms.cost),
     basis: terms.basis ?? 'fixed',
     accepts: terms.x402 ? [prepaid, { method: 'x402', ...terms.x402.accepts }] : [prepaid],
     ...(terms.stated?.length ? { terms: terms.stated } : {}),
+  };
+  // Older hosts dispatch by error code. Only the modern tools/call profile
+  // consumes a CallToolResult. A capability alone never authorizes a debit.
+  if (!modernTool(request)) return error(id, PAYMENT_REQUIRED, 'Payment required', challenge);
+  const methods = request.params._meta[CLIENT_CAPABILITIES]?.extensions?.[PAID_CALLS]?.methods;
+  const x402 = Array.isArray(methods) && methods.includes('x402') && terms.x402?.required;
+  const content = x402 ? x402() : challenge;
+  return toolRefusal(id, content, { [PAID_CALLS]: challenge });
+}
+
+export function modernTool(request: any): boolean {
+  return (
+    request?.method === 'tools/call' && request.params?._meta?.[PROTOCOL_VERSION] === MCP_VERSION
+  );
+}
+
+function toolRefusal(
+  id: unknown,
+  content: Record<string, unknown>,
+  meta: Record<string, unknown>,
+): string {
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    id: id ?? null,
+    result: {
+      resultType: 'complete',
+      isError: true,
+      structuredContent: content,
+      content: [{ type: 'text', text: JSON.stringify(content) }],
+      _meta: meta,
+    },
   });
 }
 
@@ -372,6 +521,13 @@ function withResult(body: string, change: (result: Record<string, any>) => void)
   return found.put(found.message);
 }
 
+/** Complete the envelope before signing or storing. Never modify a replay. */
+export function complete(body: string): string {
+  return withResult(body, (result) => {
+    result.resultType ??= 'complete';
+  });
+}
+
 /**
  * A kept answer given again: the same bytes, under the id of the request that
  * asks now, with its statement marked `replayed`. Null if the body holds no
@@ -387,19 +543,51 @@ export function replay(body: string, id: unknown): string | null {
   return found.put(found.message);
 }
 
+/** The lookup envelope stays outside the signed tool result, including for SSE upstreams. */
+export function outcome(
+  id: unknown,
+  { key, exhausted, body }: { key: string; exhausted: boolean; body?: string },
+): string {
+  const savedResult = body ? record(locate(body)?.message?.result) : null;
+  const receipt = savedResult?._meta?.[PAID_CALLS]?.receipt?.signature;
+  const result =
+    typeof receipt === 'string' && receipt
+      ? { outcome: 'occurred', answer: 'available', replayed: true, receipt, savedResult }
+      : { outcome: 'unknown' };
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    id: id ?? null,
+    result: {
+      resultType: 'complete',
+      ...result,
+      observation: {
+        source: 'retained-paid-calls',
+        window: { kind: 'current-record', operationKey: key },
+        checkedAt: new Date().toISOString(),
+        exhausted: exhausted && (!body || result.outcome === 'occurred'),
+      },
+    },
+  });
+}
+
 /** `initialize` / `server/discover`: the server charges, and says so. */
-export function advertise(body: string, x402Unit?: string | null, keyLifetime?: number): string {
+export function advertise(
+  body: string,
+  negotiated: ReturnType<typeof capability>,
+  lookup = false,
+): string {
   return withResult(body, (result) => {
     const capabilities = record(result.capabilities) ?? (result.capabilities = {});
     const extensions = record(capabilities.extensions) ?? (capabilities.extensions = {});
-    extensions[PAID_CALLS] = capability(x402Unit, keyLifetime);
+    extensions[PAID_CALLS] = negotiated;
+    if (lookup) extensions[CALL_OUTCOME] = {};
   });
 }
 
 /** `tools/list`: each tool carries what a call of it costs. */
 export function priceTools(
   body: string,
-  costOf: (tool: string | null) => number,
+  priceOf: (tool: string | null) => Amount | null,
   basis: Basis = 'fixed',
 ): string {
   return withResult(body, (result) => {
@@ -408,8 +596,13 @@ export function priceTools(
       const t = record(tool);
       if (!t) continue;
       const meta = record(t._meta) ?? (t._meta = {});
+      const price = priceOf(typeof t.name === 'string' ? t.name : null);
+      if (!price) {
+        meta[PAID_CALLS] = { reason: 'unsupported_method' };
+        continue;
+      }
       meta[PAID_CALLS] = {
-        price: credits(costOf(typeof t.name === 'string' ? t.name : null)),
+        price,
         basis,
         // The gateway cannot tell an operator's refusal from its answer: a
         // result is charged whether or not it says `isError`.
@@ -446,10 +639,13 @@ export function statement(
  * structured content and as text. A client written for x402 alone reads it.
  */
 export function x402Required(
-  id: unknown,
+  request: any,
   required: Record<string, unknown>,
   response?: Record<string, unknown>,
 ): string {
+  const id = request.id;
+  if (modernTool(request))
+    return toolRefusal(id, required, response ? { 'x402/payment-response': response } : {});
   return JSON.stringify({
     jsonrpc: '2.0',
     id: id ?? null,
@@ -487,13 +683,19 @@ export function x402Statement(
     under?: Stated;
     /** The payment's nonce is `boundNonce` of the terms named here and the call's key. */
     bound?: boolean;
-    /** Signs the receipt, given the hash of the result as the operator's server gave it. */
-    receipt?: (resultHash: string) => { format: 'jws'; signature: string } | null;
+    /**
+     * Signs the receipt, given the hash of the result as the operator's server
+     * gave it, or null when that result cannot be hashed ({@link hashable}).
+     */
+    receipt?: (resultHash: string | null) => { format: 'jws'; signature: string } | null;
+    /** False when the server's answer is text no hash can name. Taken as true when absent. */
+    attestable?: boolean;
   },
 ): string {
   return withResult(body, (result) => {
     // Before anything is added: the receipt names the answer, not the statement on it.
-    const receipt = charge.receipt?.(resultHash(result)) ?? null;
+    const receipt =
+      charge.receipt?.(charge.attestable === false ? null : resultHash(result)) ?? null;
     const meta = record(result._meta) ?? (result._meta = {});
     meta['x402/payment-response'] = receipt
       ? {
@@ -547,5 +749,8 @@ export function isJsonRpcError(body: string): boolean {
  * are an upstream failure, not a result somebody owes for.
  */
 export function hasResult(body: string): boolean {
-  return Boolean(record(locate(body)?.message?.result));
+  const result = record(locate(body)?.message?.result);
+  // An intermediate exchange is not delivery. In particular an upstream
+  // elicitation must release the hold before the client supplies more input.
+  return !!result && (result.resultType === undefined || result.resultType === 'complete');
 }

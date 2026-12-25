@@ -1,9 +1,9 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
 import * as cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
+import { ProblemValidationPipe } from './common/problem/validation';
 
 async function bootstrap() {
   // rawBody: capture the exact request bytes on `req.rawBody`. Provider webhook
@@ -18,9 +18,10 @@ async function bootstrap() {
   // Real client IPs behind a reverse proxy (risk velocity checks rely on req.ip)
   app.getHttpAdapter().getInstance().set('trust proxy', 1);
 
-  // Global validation pipe
+  // Global validation pipe. ValidationPipe itself, throwing an exception that
+  // also names the fields that failed (src/common/problem/validation.ts).
   app.useGlobalPipes(
-    new ValidationPipe({
+    new ProblemValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,
       transform: true,

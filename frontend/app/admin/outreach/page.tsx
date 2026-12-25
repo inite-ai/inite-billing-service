@@ -16,6 +16,7 @@ import { PageHeader } from '@/components/ui/PageHeader'
 import { Pagination } from '@/components/ui/Pagination'
 import { TableSkeleton } from '@/components/ui/Skeleton'
 import { useTableState } from '@/hooks/useTableState'
+import { getErrorMessage } from '@/lib/api-error'
 
 interface OutreachRow {
   id: string
@@ -80,7 +81,7 @@ export default function AdminOutreachPage() {
       // There was no catch: a failed load rendered the empty state, so an
       // outage read as "nothing was ever sent".
       const err = e as { response?: { data?: { message?: string } } }
-      setLoadError(err.response?.data?.message || t('loadFailed'))
+      setLoadError(getErrorMessage(err, t('loadFailed')))
     } finally {
       setLoading(false)
     }

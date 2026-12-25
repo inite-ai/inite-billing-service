@@ -19,6 +19,7 @@ import { PrismaService } from '../common/services/prisma.service';
 import { EmailService } from '../notifications/email.service';
 import { renderTemplate, isKnownTemplate } from '../notifications/templates';
 import { resolveFrontendUrl } from '../common/config/frontend-url';
+import { Access, Operator } from '../common/access-policy';
 
 class TestEmailDto {
   @IsEmail()
@@ -38,6 +39,7 @@ class TestEmailDto {
 @ApiTags('Admin')
 @Controller('v1/admin/outreach')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class AdminOutreachController {
   constructor(

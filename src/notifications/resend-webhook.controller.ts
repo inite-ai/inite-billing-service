@@ -16,6 +16,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { Request } from 'express';
 import { PrismaService } from '../common/services/prisma.service';
 import { UserContactService } from './user-contact.service';
+import { Access, Public } from '../common/access-policy';
 
 /**
  * Resend delivery webhooks (svix format).
@@ -37,6 +38,7 @@ export class ResendWebhookController {
   @Post('resend')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Resend delivery status webhook' })
+  @Access(Public({ proof: 'provider-signature' }))
   async handle(
     @Req() req: Request,
     @Body() body: any,

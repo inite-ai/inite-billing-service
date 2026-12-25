@@ -19,6 +19,7 @@ import { CopyableId } from '@/components/ui/CopyableId'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { Pagination } from '@/components/ui/Pagination'
 import { useTableState } from '@/hooks/useTableState'
+import { getErrorMessage } from '@/lib/api-error'
 
 type UsageBadgeType = CreditUsage['type']
 
@@ -70,7 +71,7 @@ export default function AdminCreditsPage() {
       // Was `setBalances([])`: an outage rendered as an authoritative empty
       // ledger, which is a different and worse claim than "this failed".
       const err = e as { response?: { data?: { message?: string } } }
-      setLoadError(err.response?.data?.message || tc('loadFailed'))
+      setLoadError(getErrorMessage(err, tc('loadFailed')))
     } finally {
       setLoading(false)
     }

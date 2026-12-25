@@ -3,9 +3,10 @@ import { ConfigModule } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { LockModule } from './common/locks/lock.module';
+import { ProblemDetailsFilter } from './common/problem/problem.filter';
 import { bullConnectionFromUrl } from './common/redis-connection';
 import { AnthropicModule } from './common/anthropic/anthropic.module';
 import { AuthModule } from './auth/auth.module';
@@ -40,6 +41,8 @@ import { InsightsModule } from './insights/insights.module';
 import { SubscriptionLifecycleModule } from './subscription-lifecycle/subscription-lifecycle.module';
 import { CommitmentsModule } from './commitments/commitments.module';
 import { ServiceApiModule } from './service-api/service-api.module';
+import { AccessModule } from './access/access.module';
+import { ProblemModule } from './common/problem/problem.module';
 
 @Module({
   imports: [
@@ -87,11 +90,19 @@ import { ServiceApiModule } from './service-api/service-api.module';
     ServiceApiModule,
     SubscriptionLifecycleModule,
     CommitmentsModule,
+    AccessModule,
+    ProblemModule,
   ],
   providers: [
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
+    },
+    // Every error of the REST API as an RFC 9457 problem document, the old
+    // members kept: src/common/problem.
+    {
+      provide: APP_FILTER,
+      useClass: ProblemDetailsFilter,
     },
   ],
 })

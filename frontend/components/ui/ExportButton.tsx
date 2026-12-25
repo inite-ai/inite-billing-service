@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import toast from 'react-hot-toast'
 import api from '@/lib/api'
 import { Button } from '@/components/ui/Button'
+import { problemMessage } from '@/lib/api-error'
 
 interface ExportButtonProps {
   /** Matches the API resource: orders, subscriptions, payouts, affiliates, customers. */
@@ -55,18 +56,18 @@ export function ExportButton({ resource, params, disabled }: ExportButtonProps) 
 
       toast.success(Number.isFinite(rows) ? t('done', { count: rows }) : t('doneUnknown'))
     } catch (e: unknown) {
-      const err = e as { response?: { data?: Blob | { message?: string } } }
+      const err = e as { response?: { data?: unknown } }
       let message = t('failed')
       const data = err.response?.data
       if (data instanceof Blob) {
+        // The request asked for a blob, so the error body arrives as one too.
         try {
-          const parsed = JSON.parse(await data.text())
-          if (parsed?.message) message = String(parsed.message)
+          message = problemMessage(JSON.parse(await data.text()), message)
         } catch {
           // Not JSON — keep the generic message.
         }
-      } else if (data?.message) {
-        message = data.message
+      } else {
+        message = problemMessage(data, message)
       }
       toast.error(message)
     } finally {

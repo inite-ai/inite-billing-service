@@ -17,6 +17,7 @@ import { RequestUser, User } from '../auth/decorators/user.decorator';
 import { SelfAgentGuard } from './self-agent.guard';
 import { SelfAgentWalletService } from './self-agent-wallet.service';
 import { WalletService } from './wallet.service';
+import { Access, Public, Token } from '../common/access-policy';
 
 class OpenDto {
   /** "own": the P-256 key in the agent's DID document owns it; "inite": INITE keeps the key. Default: own if there is one. */
@@ -31,7 +32,7 @@ class PayDto {
   @IsOptional() @IsObject() headers?: Record<string, string>;
   @IsOptional() @IsString() @MaxLength(65_536) body?: string;
   /** The same key with the same request is not paid twice. */
-  @IsOptional() @IsString() @MaxLength(128) idempotencyKey?: string;
+  @IsString() @MaxLength(128) operationKey!: string;
   /** The DID of the agent being paid: nothing is paid to an address it did not publish. */
   @IsOptional() @IsString() @MaxLength(500) payeeDid?: string;
 }
@@ -65,6 +66,7 @@ class WithdrawDto {
 @ApiTags('Agent wallet')
 @ApiBearerAuth()
 @UseGuards(SelfAgentGuard)
+@Access(Token({ audience: 'agent-wallet', subject: ['agent'] }))
 @Controller('v1/agent-wallet')
 export class SelfAgentWalletController {
   constructor(
@@ -146,6 +148,7 @@ export class SelfAgentWalletController {
  * the payer is anyone. An agent's DID document at INITE Auth points here.
  */
 @ApiTags('Agent wallet')
+@Access(Public())
 @Controller('v1/agent-payment-addresses')
 export class AgentPaymentAddressesController {
   constructor(private readonly agentWallets: SelfAgentWalletService) {}

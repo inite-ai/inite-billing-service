@@ -17,6 +17,7 @@ import { Throttle } from '@nestjs/throttler';
 import { ServiceAuthGuard } from '../auth/guards/service-auth.guard';
 import { InvoicingService } from './invoicing.service';
 import { CreateInvoiceDto, MarkInvoicePaidDto } from './invoicing.dto';
+import { Access, Machine } from '../common/access-policy';
 
 /**
  * Invoices for the service that owns the API key (x-api-key, the key inite.ai
@@ -27,6 +28,7 @@ import { CreateInvoiceDto, MarkInvoicePaidDto } from './invoicing.dto';
 @ApiTags('Service Invoices')
 @Controller('v1/service/invoices')
 @UseGuards(ServiceAuthGuard)
+@Access(Machine({ credential: 'key' }))
 export class ServiceInvoicesController {
   constructor(private readonly invoicing: InvoicingService) {}
 

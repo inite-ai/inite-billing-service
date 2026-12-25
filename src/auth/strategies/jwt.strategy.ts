@@ -5,6 +5,12 @@ import { ConfigService } from '@nestjs/config';
 import { passportJwtSecret } from 'jwks-rsa';
 import { Request } from 'express';
 import { acceptedAudiences, acceptedIssuers } from '../token-contract';
+import {
+  PLATFORM_OPERATOR_ROLE,
+  effectiveRoles,
+  isDemoToken,
+  isPlatformOperatorToken,
+} from '../platform-operator';
 
 export interface JwtPayload {
   /** The person's DID (did:key:…), or an agent's own did:web — never a UUID. */
@@ -26,6 +32,15 @@ export interface JwtPayload {
   org_id?: string;
   /** The person's role in that organisation (Membership.role). */
   org_role?: string;
+  /**
+   * `"superadmin"` for an operator of the platform, absent for everyone else.
+   * The only claim that opens billing's platform admin surface.
+   */
+  platform_role?: string;
+  /** `true` on the token of a public demo persona. */
+  demo?: boolean;
+  /** The organisation as its company id (`co_…`). */
+  org?: string;
 }
 
 const ORG_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -161,7 +176,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     return {
       userId: payload.sub,
-      roles: payload.roles || [],
+      // An organisation role in `roles` never stands for a platform one
+      // (platform-operator.ts): `admin` survives only with the operator claim.
+      roles: effectiveRoles(payload),
+      ...(isPlatformOperatorToken(payload) ? { platformRole: PLATFORM_OPERATOR_ROLE } : {}),
+      ...(isDemoToken(payload) ? { demo: true } : {}),
       email: payload.email,
       emailVerified: payload.email_verified === true,
       ...(typeof payload.act?.sub === 'string'

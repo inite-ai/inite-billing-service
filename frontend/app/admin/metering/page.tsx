@@ -15,9 +15,6 @@ import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import toast from 'react-hot-toast'
 import { getErrorMessage } from '@/lib/api-error'
 
-const errorMessage = (e: unknown, fallback: string) =>
-  (e as { response?: { data?: { message?: string } } }).response?.data?.message || fallback
-
 interface Feature {
   id: string
   code: string
@@ -166,7 +163,7 @@ export default function AdminMeteringPage() {
         isActive: !feature.isActive,
       })
     } catch (e) {
-      toast.error(errorMessage(e, t('actionFailed')))
+      toast.error(getErrorMessage(e, t('actionFailed')))
     } finally {
       load()
     }
@@ -183,7 +180,7 @@ export default function AdminMeteringPage() {
     try {
       await api.delete(`/v1/admin/metering/features/${feature.id}`)
     } catch (e) {
-      toast.error(errorMessage(e, t('actionFailed')))
+      toast.error(getErrorMessage(e, t('actionFailed')))
     } finally {
       load()
     }
@@ -227,7 +224,7 @@ export default function AdminMeteringPage() {
     try {
       await api.delete(`/v1/admin/metering/quotas/${quota.id}`)
     } catch (e) {
-      toast.error(errorMessage(e, t('actionFailed')))
+      toast.error(getErrorMessage(e, t('actionFailed')))
     } finally {
       load()
     }

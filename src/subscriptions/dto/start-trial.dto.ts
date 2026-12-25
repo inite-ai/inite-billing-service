@@ -18,7 +18,7 @@ export class StartTrialDto {
 
   @ApiPropertyOptional({
     description:
-      "As on a checkout: `company_id` names the calling service's own account the trial is for; it is kept on the subscription and sent with its credit events.",
+      "As on a checkout: `company_id` names the calling service's own account the trial is for; it is kept on the subscription and sent with its credit events. Taken from a service key only.",
     example: { company_id: 'c_123' },
   })
   @IsOptional()

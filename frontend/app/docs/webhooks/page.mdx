@@ -84,7 +84,7 @@ the period from `period_start` to `period_end` and expire with it, pack credits 
 `company_id` is the `company_id` string in the order's metadata (up to 128 characters), carried to the
 renewals of a subscription; it is null when the order names none or the subscription was paid for
 more than one. A trial takes the same `metadata.company_id` when it is started; the subscription keeps
-it, and its trial grant, renewals and plan changes name that company. `amount` is the whole grant: spending and expiry are your ledger's own. Admin
+it, and its trial grant, renewals and plan changes name that company. `metadata.company_id` is taken from a call made with your service key; from a person's token it is dropped. `amount` is the whole grant: spending and expiry are your ledger's own. Admin
 adjustments are not sent. `bucket` is `period` (expires with its period) or `purchased` (does not).
 
 **Reconcile.** An event can be lost or applied wrong on your side, so billing also lists them:

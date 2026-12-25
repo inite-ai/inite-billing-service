@@ -18,6 +18,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { PrismaService } from '../common/services/prisma.service';
 import { McpServersService } from './mcp-servers.service';
 import { RegisterMcpServerDto, UpdateMcpServerDto } from './dto/mcp-server.dto';
+import { Access, Operator } from '../common/access-policy';
 
 class AdminRegisterMcpServerDto extends RegisterMcpServerDto {
   /** The operator the server is filed under — the admin registers on their behalf. */
@@ -39,6 +40,7 @@ function windowDays(days?: string): number {
 @ApiTags('Admin')
 @Controller('v1/admin/mcp/servers')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class McpAdminController {
   constructor(
