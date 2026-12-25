@@ -52,6 +52,13 @@ curl -H "Authorization: Bearer <jwt>" http://localhost:3000/v1/orders/me
 curl -H "x-api-key: sk_..." http://localhost:3000/v1/credits/consume -d '...'
 ```
 
+A `Bearer` token is taken on a REST route only when it is a first-party session: its `aud` is one
+of the `JWT_AUDIENCE` client ids and it carries no `act`. A token issued for one of billing's own
+OAuth resources (`/mcp`, `/mcp/s/<slug>`, `/mcp/wallet`, `/v1/agent-wallet`) works on that resource
+alone, and so does a token an application or agent holds for a person. Anywhere else it is refused
+with 403 `access_policy_denied`; `reason` is `audience_not_first_party` or `acts_for_person`. A
+service key is not a token and is not affected.
+
 Admin endpoints additionally require a **platform operator**: a token whose
 `platform_role` claim is `"superadmin"` (INITE Auth sets it for the platform's
 own operators, from the user's record). `admin` in the token's `roles` is not
