@@ -202,7 +202,11 @@ Where to add things:
   `readOnly`, `serviceOnly`); tests in `test/mcp-tools.spec.ts`.
 - **Migration** — edit `prisma/schema.prisma`, then
   `npx prisma migrate dev --name <what>` against a dev DB (devcontainer or
-  compose); commit the new directory; red zone.
+  compose); commit the new directory; red zone. The previous release serves on
+  the new schema for about a minute at every deploy
+  (`docs/operations.md#deploy-a-container-swap-with-no-gap`): no drop, rename
+  or new `NOT NULL` without a default in the release that still reads the
+  old shape.
 - **UI page** — `frontend/app/<route>/page.tsx` (`'use client'`), strings in
   all four `frontend/messages/{en,ru,pt,es}.json`, primitives from
   `frontend/components/ui/`, API calls through the axios instance in

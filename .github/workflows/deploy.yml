@@ -58,6 +58,8 @@ jobs:
             - 'frontend/**'
           infra:
             - '.github/workflows/deploy.yml'
+            # The compose file and the swap script the host runs.
+            - 'deploy/**'
 
   # ── Build backend ──────────────────────────────────────────
   build-backend:
@@ -124,6 +126,12 @@ jobs:
       && needs.changes.outputs.infra != 'true'
       && github.event.inputs.force_all != 'true'
     runs-on: [self-hosted, sfo]
+    # The two fast-path jobs of one run never swap at the same moment: they
+    # share the host's .env, and a swap confirms itself in Traefik's access
+    # log by its start second.
+    concurrency:
+      group: deploy-production-host
+      cancel-in-progress: false
     steps:
     - name: Confirm this runner is the billing origin host
       run: |
@@ -139,6 +147,9 @@ jobs:
           echo "::error::Runner $(hostname) is not the billing origin: no 'postgres' container. Check that the 'sfo' label is on the billing origin runner only."
           exit 1
         fi
+    # For deploy/gapless-swap.sh (and, in the full deploy, the compose file).
+    # Nothing is built on this runner: it pulls the images and swaps containers.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -185,40 +196,33 @@ jobs:
         # there was no way to name the version to go back to.
         docker pull "$IMAGE:$NEW_TAG"
         set_env BILLING_API_TAG "$NEW_TAG"
-        docker-compose up -d --no-deps --force-recreate billing-service || echo "::warning::docker-compose up reported an error — the health gate below decides"
 
-        # Poll the app's own readiness (database + redis) instead of the container
-        # state: a
-        # crash-looping container still reads as "Up" while it is mid-boot,
-        # which is how a broken image shipped green on 2026-08-09.
-        for i in $(seq 1 30); do
-          if docker exec inite-billing-service wget --spider -q http://localhost:3000/health/ready 2>/dev/null; then
-            echo "Backend deployed successfully (healthy after ${i} attempt(s))"
-            exit 0
-          fi
-          sleep 5
-        done
+        # The container is replaced by deploy/gapless-swap.sh (the steps and
+        # their reasons: docs/operations.md). The migration runs once, in a
+        # one-off container of the new image, before anything changes; if it
+        # fails nothing is started. Then the new container starts beside the
+        # old one, Traefik moves to it once its healthcheck (/health/ready:
+        # database + redis) passes, and only then is the old one stopped. A
+        # new container that never becomes healthy is removed, the old one
+        # keeps serving, and this job fails.
+        export COMPOSE=docker-compose
+        if "$GITHUB_WORKSPACE/deploy/gapless-swap.sh" --service billing-service --name inite-billing-service \
+            --image "$IMAGE:$NEW_TAG" \
+            --pre 'sh scripts/migrate.sh' \
+            --health-timeout 180 --stop-grace 10 \
+            --traefik traefik-global \
+            --probe-url "https://${{ env.DOMAIN }}/health"; then
+          echo "Backend deployed successfully"
+          exit 0
+        fi
 
-        echo "Backend deployment failed — /health never came up"
-        docker-compose ps billing-service
-        docker-compose logs --tail 100 billing-service
-
-        # Put production back on the version that was serving. The job still
-        # fails: the deploy did not succeed, and saying otherwise is how a
-        # broken release goes unnoticed.
+        # The swap left the previous container serving. .env names what runs,
+        # so it goes back to that version. The job still fails: the deploy did
+        # not succeed, and saying otherwise is how a broken release goes
+        # unnoticed.
         if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$NEW_TAG" ]; then
-          echo "::warning::Rolling back billing-service to ${PREV_TAG}"
+          echo "::warning::billing-service stays on ${PREV_TAG}"
           set_env BILLING_API_TAG "$PREV_TAG"
-          docker-compose up -d --no-deps --force-recreate billing-service
-          for i in $(seq 1 24); do
-            if docker exec inite-billing-service wget --spider -q http://localhost:3000/health/ready 2>/dev/null; then
-              echo "Rolled back to ${PREV_TAG} and healthy"
-              break
-            fi
-            sleep 5
-          done
-        else
-          echo "::error::No previous tag recorded — production is left on the failed image"
         fi
         exit 1
 
@@ -231,6 +235,12 @@ jobs:
       && needs.changes.outputs.infra != 'true'
       && github.event.inputs.force_all != 'true'
     runs-on: [self-hosted, sfo]
+    # The two fast-path jobs of one run never swap at the same moment: they
+    # share the host's .env, and a swap confirms itself in Traefik's access
+    # log by its start second.
+    concurrency:
+      group: deploy-production-host
+      cancel-in-progress: false
     steps:
     - name: Confirm this runner is the billing origin host
       run: |
@@ -246,6 +256,9 @@ jobs:
           echo "::error::Runner $(hostname) is not the billing origin: no 'postgres' container. Check that the 'sfo' label is on the billing origin runner only."
           exit 1
         fi
+    # For deploy/gapless-swap.sh (and, in the full deploy, the compose file).
+    # Nothing is built on this runner: it pulls the images and swaps containers.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -274,34 +287,21 @@ jobs:
 
         docker pull "$IMAGE:$NEW_TAG"
         set_env BILLING_WEB_TAG "$NEW_TAG"
-        docker-compose up -d --no-deps --force-recreate billing-frontend || echo "::warning::docker-compose up reported an error — the health gate below decides"
 
-        # Same reasoning as the backend gate: serve a real request, not a state string.
-        for i in $(seq 1 24); do
-          if docker exec inite-billing-frontend wget --spider -q http://localhost:3001/ 2>/dev/null; then
-            echo "Frontend deployed successfully (healthy after ${i} attempt(s))"
-            exit 0
-          fi
-          sleep 5
-        done
-
-        echo "Frontend deployment failed — the app never served a request"
-        docker-compose ps billing-frontend
-        docker-compose logs --tail 100 billing-frontend
+        # Same swap as the backend, without a one-off step.
+        export COMPOSE=docker-compose
+        if "$GITHUB_WORKSPACE/deploy/gapless-swap.sh" --service billing-frontend --name inite-billing-frontend \
+            --image "$IMAGE:$NEW_TAG" \
+            --health-timeout 120 --stop-grace 30 \
+            --traefik traefik-global \
+            --probe-url "https://${{ env.DOMAIN }}/"; then
+          echo "Frontend deployed successfully"
+          exit 0
+        fi
 
         if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$NEW_TAG" ]; then
-          echo "::warning::Rolling back billing-frontend to ${PREV_TAG}"
+          echo "::warning::billing-frontend stays on ${PREV_TAG}"
           set_env BILLING_WEB_TAG "$PREV_TAG"
-          docker-compose up -d --no-deps --force-recreate billing-frontend
-          for i in $(seq 1 24); do
-            if docker exec inite-billing-frontend wget --spider -q http://localhost:3001/ 2>/dev/null; then
-              echo "Rolled back to ${PREV_TAG} and healthy"
-              break
-            fi
-            sleep 5
-          done
-        else
-          echo "::error::No previous tag recorded — production is left on the failed image"
         fi
         exit 1
 
@@ -328,6 +328,9 @@ jobs:
           echo "::error::Runner $(hostname) is not the billing origin: no 'postgres' container. Check that the 'sfo' label is on the billing origin runner only."
           exit 1
         fi
+    # For deploy/gapless-swap.sh (and, in the full deploy, the compose file).
+    # Nothing is built on this runner: it pulls the images and swaps containers.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -375,100 +378,10 @@ jobs:
         set_env BILLING_WEB_TAG "${{ github.sha }}"
         chmod 600 .env
 
-        # Recreate docker-compose.yml
-        cat > docker-compose.yml << COMPOSE_EOF
-        services:
-          billing-service:
-            image: ${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:\${BILLING_API_TAG}
-            container_name: inite-billing-service
-            restart: unless-stopped
-            labels:
-              - "traefik.enable=true"
-              - "traefik.docker.network=traefik-global"
-              - "traefik.http.services.billing-api-service.loadbalancer.server.port=3000"
-              # `/mcp` is the MCP endpoint and `/mcp/s/<slug>` the billing gateway.
-              # Without this prefix both fell through to the frontend and 404'd:
-              # the service answered them, nobody outside could reach it.
-              - "traefik.http.routers.billing-api.rule=Host(\`${{ env.DOMAIN }}\`) && (PathPrefix(\`/v1\`) || PathPrefix(\`/health\`) || PathPrefix(\`/webhooks\`) || PathPrefix(\`/mcp\`) || PathPrefix(\`/.well-known/oauth-protected-resource/mcp\`))"
-              - "traefik.http.routers.billing-api.entrypoints=websecure"
-              - "traefik.http.routers.billing-api.tls=true"
-              - "traefik.http.routers.billing-api.tls.certresolver=letsencrypt"
-              - "traefik.http.routers.billing-api.priority=100"
-              - "traefik.http.routers.billing-api.service=billing-api-service"
-            # Everything in .env reaches the app; the pinned values below still
-            # win. Without this, a flag an operator sets in .env is read by
-            # compose for substitution and then never passed to the container.
-            env_file:
-              - .env
-            environment:
-              - NODE_ENV=production
-              - PORT=3000
-              - FRONTEND_URL=https://${{ env.DOMAIN }}
-              - DATABASE_URL=\${DATABASE_URL}
-              - REDIS_URL=\${REDIS_URL}
-              - AUTH_SERVICE_URL=https://auth.inite.ai
-              # The `iss` inside the token, which is NOT the JWKS host: the
-              # identity provider signs with auth-api. Unset, this service
-              # accepts any token those keys can verify, whoever issued it.
-              - JWT_ISSUER=https://auth-api.inite.ai
-              # The `aud` values billing accepts: the first-party INITE Auth client
-              # ids whose signed-in users' tokens reach billing (the billing
-              # frontend, and every product that forwards its person's token
-              # through @inite/billing). Billing's own resources (/mcp,
-              # /mcp/wallet, /v1/agent-wallet) are added in code. Required:
-              # the service refuses to start without it. A token for any other
-              # audience (another service, a self-registered client's own
-              # dcr_ id) is refused. A new first-party product joins here.
-              - JWT_AUDIENCE=inite-billing,inite-ai,brain-landing,smart-chat,smart-chat-admin,break3-backend,floripa,content-generator,ideaudit-dashboard,inite-bloom,inite-cli,inite-club,inite-education,inite-education-billing,inite-estate,inite-events,inite-food,inite-fund,inite-health,inite-rent,inite-services,inite-shop,inite-solutions,inite-training,inite-travel,mikefluff,neuralcosmology,nobodyquits
-              # INITE ID shows the person's wallet from billing (/v1/wallet).
-              - CORS_ORIGINS=https://${{ env.DOMAIN }},https://auth.inite.ai
-              - ANTHROPIC_API_KEY=\${ANTHROPIC_API_KEY}
-            networks:
-              - traefik-global
-            healthcheck:
-              test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/health/ready"]
-              interval: 30s
-              timeout: 10s
-              retries: 5
-              start_period: 60s
-
-          billing-frontend:
-            image: ${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend:\${BILLING_WEB_TAG}
-            container_name: inite-billing-frontend
-            restart: unless-stopped
-            labels:
-              - "traefik.enable=true"
-              - "traefik.docker.network=traefik-global"
-              - "traefik.http.routers.billing-frontend.rule=Host(\`${{ env.DOMAIN }}\`)"
-              - "traefik.http.routers.billing-frontend.entrypoints=websecure"
-              - "traefik.http.routers.billing-frontend.tls=true"
-              - "traefik.http.routers.billing-frontend.tls.certresolver=letsencrypt"
-              - "traefik.http.routers.billing-frontend.priority=10"
-              - "traefik.http.services.billing-frontend.loadbalancer.server.port=3001"
-              - "traefik.http.routers.billing-frontend-http.rule=Host(\`${{ env.DOMAIN }}\`)"
-              - "traefik.http.routers.billing-frontend-http.entrypoints=web"
-              - "traefik.http.routers.billing-frontend-http.middlewares=redirect-to-https"
-              - "traefik.http.middlewares.redirect-to-https.redirectscheme.scheme=https"
-              - "traefik.http.middlewares.redirect-to-https.redirectscheme.permanent=true"
-            environment:
-              - NODE_ENV=production
-              - NEXT_PUBLIC_API_URL=https://${{ env.DOMAIN }}
-              - NEXT_PUBLIC_AUTH_SERVICE_URL=https://auth.inite.ai
-              - NEXT_PUBLIC_OAUTH_CLIENT_ID=inite-billing
-              - OAUTH_CLIENT_SECRET=\${OAUTH_CLIENT_SECRET}
-            networks:
-              - traefik-global
-            healthcheck:
-              test: ["CMD", "wget", "--spider", "-q", "http://localhost:3001/"]
-              interval: 30s
-              timeout: 10s
-              retries: 5
-              start_period: 40s
-
-        networks:
-          traefik-global:
-            external: true
-        COMPOSE_EOF
+        # The compose file comes from the repo (deploy/docker-compose.prod.yml):
+        # what the host runs is what was reviewed, and the swap reproduction
+        # (test/deploy-swap/run.sh) runs this same file.
+        cp "$GITHUB_WORKSPACE/deploy/docker-compose.prod.yml" docker-compose.yml
 
         # No migration surgery here any more. This step used to delete every
         # `_prisma_migrations` row with `finished_at IS NULL` — the record that
@@ -481,52 +394,41 @@ jobs:
         docker pull "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:${{ github.sha }}"
         docker pull "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend:${{ github.sha }}"
 
-        docker-compose down
-        docker-compose up -d || echo "::warning::docker-compose up reported an error — the health gate below decides"
-
-        # The old gate grepped `docker-compose ps` for "Up", which passed as
-        # long as *any* container was running — a dead backend behind a live
-        # frontend still reported a green deploy. Both services must now answer.
-        backend_ok=""
-        frontend_ok=""
-        for i in $(seq 1 30); do
-          if [ -z "$backend_ok" ] && docker exec inite-billing-service wget --spider -q http://localhost:3000/health/ready 2>/dev/null; then
-            backend_ok=1
+        # Both containers are replaced by deploy/gapless-swap.sh, the API first
+        # (see deploy-backend for the steps). This used to be `docker-compose
+        # down` and `up -d`: the site was down from the stop of the old
+        # containers until the new ones had booted.
+        export COMPOSE=docker-compose
+        SWAP="$GITHUB_WORKSPACE/deploy/gapless-swap.sh"
+        # A failed swap leaves the previous container serving; .env goes back
+        # to the version that runs.
+        keep_previous() {
+          if [ -n "$2" ] && [ "$2" != "${{ github.sha }}" ]; then
+            echo "::warning::$1 stays on $2"
+            set_env "$1" "$2"
           fi
-          if [ -z "$frontend_ok" ] && docker exec inite-billing-frontend wget --spider -q http://localhost:3001/ 2>/dev/null; then
-            frontend_ok=1
-          fi
-          if [ -n "$backend_ok" ] && [ -n "$frontend_ok" ]; then
-            echo "Full deploy successful (both services healthy after ${i} attempt(s))"
-            exit 0
-          fi
-          sleep 5
-        done
+        }
 
-        echo "Deployment failed — backend_ok='${backend_ok:-no}' frontend_ok='${frontend_ok:-no}'"
-        docker-compose ps
-        docker-compose logs --tail 100
-
-        # Return production to the versions that were serving before this run.
-        # The job still fails — the deploy did not succeed — but the site is not
-        # left down while someone reads the logs.
-        if [ -n "$PREV_API_TAG" ] || [ -n "$PREV_WEB_TAG" ]; then
-          echo "::warning::Rolling back to api=${PREV_API_TAG:-unchanged} web=${PREV_WEB_TAG:-unchanged}"
-          if [ -n "$PREV_API_TAG" ]; then set_env BILLING_API_TAG "$PREV_API_TAG"; fi
-          if [ -n "$PREV_WEB_TAG" ]; then set_env BILLING_WEB_TAG "$PREV_WEB_TAG"; fi
-          docker-compose up -d || true
-          for i in $(seq 1 24); do
-            if docker exec inite-billing-service wget --spider -q http://localhost:3000/health/ready 2>/dev/null \
-               && docker exec inite-billing-frontend wget --spider -q http://localhost:3001/ 2>/dev/null; then
-              echo "Rolled back and healthy"
-              break
-            fi
-            sleep 5
-          done
-        else
-          echo "::error::No previous tags recorded — production is left on the failed images"
+        if ! "$SWAP" --service billing-service --name inite-billing-service \
+            --image "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:${{ github.sha }}" \
+            --pre 'sh scripts/migrate.sh' \
+            --health-timeout 180 --stop-grace 10 \
+            --traefik traefik-global \
+            --probe-url "https://${{ env.DOMAIN }}/health"; then
+          keep_previous BILLING_API_TAG "$PREV_API_TAG"
+          keep_previous BILLING_WEB_TAG "$PREV_WEB_TAG"
+          exit 1
         fi
-        exit 1
+
+        if ! "$SWAP" --service billing-frontend --name inite-billing-frontend \
+            --image "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend:${{ github.sha }}" \
+            --health-timeout 120 --stop-grace 30 \
+            --traefik traefik-global \
+            --probe-url "https://${{ env.DOMAIN }}/"; then
+          keep_previous BILLING_WEB_TAG "$PREV_WEB_TAG"
+          exit 1
+        fi
+        echo "Full deploy successful"
 
     - name: Cleanup
       if: always()
