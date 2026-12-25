@@ -1,0 +1,114 @@
+# The two app containers of billing.inite.ai. deploy.yml copies this file to
+# the host as docker-compose.yml; Postgres and Redis are the host's shared
+# ones and are not defined here.
+#
+# Both services are replaced by deploy/gapless-swap.sh (docs/operations.md,
+# "Deploy: a container swap with no gap"). For the length of a swap two
+# containers of a service exist, which is why:
+#   - neither service has `container_name:` or host `ports:`. The swap gives
+#     the live container the name inite-billing-service /
+#     inite-billing-frontend, so `docker exec <name>` works as before.
+#   - every router and Traefik service name ends in the swap's id, and a
+#     router's priority is a band digit followed by it (2 the API paths, 1 the
+#     pages): each deploy's routers outrank the previous deploy's, and the API
+#     paths always outrank the pages. The default is ten zeros, not `0`, so a
+#     container started by hand without SWAP_ID keeps that order too.
+#   - a middleware whose settings change needs a new name: the old and the
+#     new container both define it.
+#   - the healthchecks have `start_interval`: Traefik routes to a container
+#     only once its first check passes, and the swap waits for exactly that.
+services:
+  billing-service:
+    image: ${DOCKERHUB_USERNAME}/inite-billing-service:${BILLING_API_TAG}
+    restart: unless-stopped
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik-global"
+      - "traefik.http.services.billing-api-service-${SWAP_ID:-0000000000}.loadbalancer.server.port=3000"
+      # `/mcp` is the MCP endpoint and `/mcp/s/<slug>` the billing gateway.
+      # Without this prefix both fell through to the frontend and 404'd:
+      # the service answered them, nobody outside could reach it.
+      - "traefik.http.routers.billing-api-${SWAP_ID:-0000000000}.rule=Host(`billing.inite.ai`) && (PathPrefix(`/v1`) || PathPrefix(`/health`) || PathPrefix(`/webhooks`) || PathPrefix(`/mcp`) || PathPrefix(`/.well-known/oauth-protected-resource/mcp`))"
+      - "traefik.http.routers.billing-api-${SWAP_ID:-0000000000}.entrypoints=websecure"
+      - "traefik.http.routers.billing-api-${SWAP_ID:-0000000000}.tls=true"
+      - "traefik.http.routers.billing-api-${SWAP_ID:-0000000000}.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.billing-api-${SWAP_ID:-0000000000}.priority=2${SWAP_ID:-0000000000}"
+      - "traefik.http.routers.billing-api-${SWAP_ID:-0000000000}.service=billing-api-service-${SWAP_ID:-0000000000}"
+    # Everything in .env reaches the app; the pinned values below still
+    # win. Without this, a flag an operator sets in .env is read by
+    # compose for substitution and then never passed to the container.
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - FRONTEND_URL=https://billing.inite.ai
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=${REDIS_URL}
+      - AUTH_SERVICE_URL=https://auth.inite.ai
+      # The `iss` inside the token, which is NOT the JWKS host: the
+      # identity provider signs with auth-api. Unset, this service
+      # accepts any token those keys can verify, whoever issued it.
+      - JWT_ISSUER=https://auth-api.inite.ai
+      # The `aud` values billing accepts: the first-party INITE Auth client
+      # ids whose signed-in users' tokens reach billing (the billing
+      # frontend, and every product that forwards its person's token
+      # through @inite/billing). Billing's own resources (/mcp,
+      # /mcp/wallet, /v1/agent-wallet) are added in code. Required:
+      # the service refuses to start without it. A token for any other
+      # audience (another service, a self-registered client's own
+      # dcr_ id) is refused. A new first-party product joins here.
+      - JWT_AUDIENCE=inite-billing,inite-ai,brain-landing,smart-chat,smart-chat-admin,break3-backend,floripa,content-generator,ideaudit-dashboard,inite-bloom,inite-cli,inite-club,inite-education,inite-education-billing,inite-estate,inite-events,inite-food,inite-fund,inite-health,inite-rent,inite-services,inite-shop,inite-solutions,inite-training,inite-travel,mikefluff,neuralcosmology,nobodyquits
+      # INITE ID shows the person's wallet from billing (/v1/wallet).
+      - CORS_ORIGINS=https://billing.inite.ai,https://auth.inite.ai
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+    networks:
+      - traefik-global
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+      # Checked every 2 s until the first pass, then every 30 s.
+      start_interval: 2s
+
+  billing-frontend:
+    image: ${DOCKERHUB_USERNAME}/inite-billing-frontend:${BILLING_WEB_TAG}
+    restart: unless-stopped
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik-global"
+      - "traefik.http.routers.billing-frontend-${SWAP_ID:-0000000000}.rule=Host(`billing.inite.ai`)"
+      - "traefik.http.routers.billing-frontend-${SWAP_ID:-0000000000}.entrypoints=websecure"
+      - "traefik.http.routers.billing-frontend-${SWAP_ID:-0000000000}.tls=true"
+      - "traefik.http.routers.billing-frontend-${SWAP_ID:-0000000000}.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.billing-frontend-${SWAP_ID:-0000000000}.priority=1${SWAP_ID:-0000000000}"
+      - "traefik.http.routers.billing-frontend-${SWAP_ID:-0000000000}.service=billing-frontend-${SWAP_ID:-0000000000}"
+      - "traefik.http.services.billing-frontend-${SWAP_ID:-0000000000}.loadbalancer.server.port=3001"
+      - "traefik.http.routers.billing-frontend-http-${SWAP_ID:-0000000000}.rule=Host(`billing.inite.ai`)"
+      - "traefik.http.routers.billing-frontend-http-${SWAP_ID:-0000000000}.entrypoints=web"
+      - "traefik.http.routers.billing-frontend-http-${SWAP_ID:-0000000000}.middlewares=redirect-to-https"
+      - "traefik.http.routers.billing-frontend-http-${SWAP_ID:-0000000000}.priority=1${SWAP_ID:-0000000000}"
+      - "traefik.http.routers.billing-frontend-http-${SWAP_ID:-0000000000}.service=billing-frontend-${SWAP_ID:-0000000000}"
+      - "traefik.http.middlewares.redirect-to-https.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.redirect-to-https.redirectscheme.permanent=true"
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_API_URL=https://billing.inite.ai
+      - NEXT_PUBLIC_AUTH_SERVICE_URL=https://auth.inite.ai
+      - NEXT_PUBLIC_OAUTH_CLIENT_ID=inite-billing
+      - OAUTH_CLIENT_SECRET=${OAUTH_CLIENT_SECRET}
+    networks:
+      - traefik-global
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3001/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+      start_interval: 2s
+
+networks:
+  traefik-global:
+    external: true
