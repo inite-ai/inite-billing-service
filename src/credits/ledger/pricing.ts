@@ -36,27 +36,44 @@ export function assertMeteringAvailable(metering: unknown): void {
   if (!metering) throw new BadRequestException(METERING_UNAVAILABLE);
 }
 
-/** A metered charge names at least one unit. */
+/**
+ * A metered charge names at least one unit, and whole ones: units are stored
+ * and counted against quotas as integers, and a fraction that got this far
+ * was cut down to a whole number on the way into the row.
+ */
 export function assertUnits(units: number | undefined): void {
-  if (!units || units < 1) {
+  if (!units || !Number.isInteger(units) || units < 1) {
     throw new BadRequestException(UNITS_REQUIRED);
   }
 }
 
 /**
- * The flat amount `consume` accepts: any number that is not negative.
- * amount === 0 stays a valid no-op for backwards compatibility.
+ * The flat amount a charge is made for: whole credits, none of them negative.
+ * `consume` and `creditsFor` check it the same way. They did not: `consume`
+ * took any number that was not negative, so 1.5 was charged as 1, 0.5 as a
+ * charge of nothing, and NaN went to the database to be refused there.
  */
-export function assertFlatAmount(amount: unknown): asserts amount is number {
-  if (typeof amount !== 'number' || amount < 0) {
-    throw new BadRequestException(AMOUNT_OR_FEATURE_REQUIRED);
-  }
-}
-
-/** What a flat charge costs by `creditsFor`: the amount itself, in whole credits. */
 export function flatCredits(amount: unknown): number {
   if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 0) {
     throw new BadRequestException(AMOUNT_OR_FEATURE_REQUIRED);
   }
   return amount;
+}
+
+/** The same check, for `consume`, which reads the amount where it stands. */
+export function assertFlatAmount(amount: unknown): asserts amount is number {
+  flatCredits(amount);
+}
+
+/**
+ * A charge of nothing that leaves nothing behind: a flat amount of zero that
+ * is not a hold. It used to write a row of zero and keep its key for good. A
+ * hold of zero keeps its row, since it is found again by its key, and so does
+ * a metered charge, whose row is what quotas count.
+ */
+export function chargesNothing(
+  data: { featureCode?: string; hold?: boolean },
+  credits: number,
+): boolean {
+  return credits === 0 && !data.hold && !isMetered(data);
 }

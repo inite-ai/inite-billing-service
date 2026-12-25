@@ -9,6 +9,7 @@ import {
   assertMeteringAvailable,
   assertUnits,
   ChargeTerms,
+  chargesNothing,
   flatCredits,
   isMetered as metered,
 } from './pricing';
@@ -179,6 +180,13 @@ export class CreditCharges {
     const balance = await tx.creditBalance.findFirst({
       where: { userId: data.userId, serviceId: data.serviceId ?? null },
     });
+
+    // Nothing to take: no row, no key kept, whatever the balance is. Asked
+    // after the key was looked up, so a key that did charge is still answered
+    // as that charge.
+    if (chargesNothing(data, chargeAmount)) {
+      return { success: true, remainingBalance: balance?.balance ?? 0 };
+    }
 
     if (!balance) {
       return {

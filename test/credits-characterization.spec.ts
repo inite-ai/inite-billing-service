@@ -32,6 +32,7 @@ describe('credits ledger, as it behaves', () => {
         if (v && typeof v === 'object' && 'gt' in v) return row[k] > v.gt;
         if (v && typeof v === 'object' && 'lt' in v) return row[k] < v.lt;
         if (v && typeof v === 'object' && 'not' in v) return row[k] !== v.not;
+        if (v && typeof v === 'object' && 'in' in v) return v.in.includes(row[k]);
         return row[k] === v;
       });
     const apply = (data: any) => {

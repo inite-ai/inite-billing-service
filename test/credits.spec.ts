@@ -34,6 +34,7 @@ describe('CreditsService', () => {
       creditUsage: {
         create: jest.fn(),
         findFirst: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
     };
 

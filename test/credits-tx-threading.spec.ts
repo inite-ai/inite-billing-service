@@ -26,7 +26,11 @@ describe('CreditsService transaction threading', () => {
       update: jest.fn().mockResolvedValue({ ...baseBalance, balance: 100 }),
     },
     $queryRaw: jest.fn().mockResolvedValue([]),
-    creditUsage: { create: jest.fn().mockResolvedValue({}), findFirst: jest.fn() },
+    creditUsage: {
+      create: jest.fn().mockResolvedValue({}),
+      findFirst: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
   });
 
   let mockPrisma: any;

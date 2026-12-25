@@ -11,6 +11,7 @@ import {
 } from '../credit-events';
 import { expiredOfGrant, periodLeft } from './arithmetic';
 import { lockBalance } from './balances';
+import { expiredGrants, EXPIRY_ROWS, holdsPeriodCredits, TURNOVER_ROW } from './expiry';
 
 export interface GrantInput {
   userId: string;
@@ -163,24 +164,38 @@ export class CreditGrants {
       // negative period bucket (a refunded grant that was already spent) is a
       // debt the new grant settles.
       const expired = periodLeft(balance.periodBalance);
-      if (expired > 0) {
-        const lastGrant = await db.creditUsage.findFirst({
-          where: {
-            creditBalanceId: balance.id,
-            type: 'grant',
-            metadata: { path: ['bucket'], equals: 'period' },
-          },
-          orderBy: { createdAt: 'desc' },
-        });
+      // One row per grant the expired credits belonged to, so that a refund
+      // of any of them finds what it has already lost. Stamped whole on the
+      // latest grant, as it used to be, a period with two grants in it (a
+      // trial and a renewal, a top-up of the period) had the earlier one
+      // refunded in full although part of it had expired.
+      for (const part of await expiredGrants(db, balance.id, expired)) {
         await db.creditUsage.create({
           data: {
             creditBalanceId: balance.id,
             userId: data.userId,
-            amount: -expired,
-            type: 'reset',
-            description: `Period reset: ${expired} credits expired`,
+            amount: -part.amount,
+            type: TURNOVER_ROW,
+            description: `Period reset: ${part.amount} credits expired`,
             orderId: data.orderId ?? null,
-            metadata: { expiredGrantId: lastGrant?.id ?? null },
+            metadata: { expiredGrantId: part.grantId },
+          },
+        });
+      }
+      // Nothing was left to expire, but a hold is keeping credits of the
+      // period that ends here. The hold tells that its period is over by a
+      // `reset` row newer than itself, so one is written for nothing: without
+      // it the hold's credits went back into the new period when it ended.
+      if (expired === 0 && (await holdsPeriodCredits(db, balance.id))) {
+        await db.creditUsage.create({
+          data: {
+            creditBalanceId: balance.id,
+            userId: data.userId,
+            amount: 0,
+            type: TURNOVER_ROW,
+            description: 'Period reset: nothing left to expire, credits still held',
+            orderId: data.orderId ?? null,
+            metadata: { expiredGrantId: null },
           },
         });
       }
@@ -250,15 +265,16 @@ export class CreditGrants {
         });
         if (revoked) return balance;
         // What already expired with its period is gone: taking it again would
-        // come out of a later period or a purchase.
-        const resets = await db.creditUsage.findMany({
+        // come out of a later period or a purchase. Both kinds of expiry
+        // count: at the turnover, and with a hold that ended after it.
+        const expiries = await db.creditUsage.findMany({
           where: {
             creditBalanceId: balance.id,
-            type: 'reset',
+            type: { in: EXPIRY_ROWS },
             metadata: { path: ['expiredGrantId'], equals: grant.id },
           },
         });
-        expired = expiredOfGrant(resets, data.amount);
+        expired = expiredOfGrant(expiries, data.amount);
       }
       const take = data.amount - expired;
 

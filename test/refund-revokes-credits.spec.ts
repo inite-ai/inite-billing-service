@@ -97,7 +97,7 @@ describe('CreditsService.resetForPeriod', () => {
       creditUsage: {
         create: jest.fn().mockResolvedValue({}),
         findFirst: jest.fn(),
-        findMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
     };
     const service = new CreditsService({ $transaction: (fn: any) => fn(db) } as any, undefined, {

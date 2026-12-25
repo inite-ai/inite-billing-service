@@ -1061,6 +1061,7 @@
       "typeGrant": "Otorgado",
       "typeConsume": "Consumido",
       "typeReset": "Reinicio",
+      "typeExpired": "Caducado",
       "typeRefund": "Reembolsado",
       "typeAdjust": "Ajustado",
       "adjust": "Ajustar créditos",

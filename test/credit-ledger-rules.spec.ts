@@ -3,6 +3,7 @@ import {
   actualUsage,
   adminDebitFromPeriod,
   expiredOfGrant,
+  expiryByGrant,
   givenBack,
   heldFromPeriod,
   periodLeft,
@@ -16,6 +17,7 @@ import {
   assertHoldHasKey,
   assertMeteringAvailable,
   assertUnits,
+  chargesNothing,
   flatCredits,
   HOLD_NEEDS_KEY,
   isMetered,
@@ -54,15 +56,24 @@ describe('what a charge request must say', () => {
       refuses(() => assertUnits(units), UNITS_REQUIRED);
     }
     expect(() => assertUnits(1)).not.toThrow();
-    // Whole units are the DTO's rule, not this one's.
-    expect(() => assertUnits(1.5)).not.toThrow();
+    // Units are stored and counted as integers: a fraction used to be cut
+    // down to a whole number on its way into the row.
+    refuses(() => assertUnits(1.5), UNITS_REQUIRED);
+    refuses(() => assertUnits(Infinity), UNITS_REQUIRED);
   });
 
-  it('consume takes any flat amount that is a number and not negative', () => {
-    for (const amount of [undefined, null, '3', -1, -0.1]) {
+  it('consume takes a flat amount in whole credits only, as creditsFor does', () => {
+    for (const amount of [undefined, null, '3', -1, -0.1, 0.5, 1.5, NaN, Infinity]) {
       refuses(() => assertFlatAmount(amount), AMOUNT_OR_FEATURE_REQUIRED);
     }
-    for (const amount of [0, 1, 1.5]) expect(() => assertFlatAmount(amount)).not.toThrow();
+    for (const amount of [0, 1, 7]) expect(() => assertFlatAmount(amount)).not.toThrow();
+  });
+
+  it('a flat charge of nothing leaves nothing behind, unless it is a hold or metered', () => {
+    expect(chargesNothing({}, 0)).toBe(true);
+    expect(chargesNothing({}, 1)).toBe(false);
+    expect(chargesNothing({ hold: true }, 0)).toBe(false);
+    expect(chargesNothing({ featureCode: 'chat' }, 0)).toBe(false);
   });
 
   it('creditsFor prices a flat charge only in whole credits', () => {
@@ -127,10 +138,50 @@ describe('how credits divide between the buckets', () => {
   });
 
   it('gives back everything, unless the period turned over: then its part is gone', () => {
-    expect(givenBack(6, 4, false)).toEqual({ give: 6, toPeriod: 4 });
-    expect(givenBack(6, 4, true)).toEqual({ give: 2, toPeriod: 0 });
-    expect(givenBack(6, 0, false)).toEqual({ give: 6, toPeriod: 0 });
-    expect(givenBack(4, 4, true)).toEqual({ give: 0, toPeriod: 0 });
+    expect(givenBack(6, 4, false)).toEqual({ give: 6, toPeriod: 4, expired: 0 });
+    expect(givenBack(6, 4, true)).toEqual({ give: 2, toPeriod: 0, expired: 4 });
+    expect(givenBack(6, 0, false)).toEqual({ give: 6, toPeriod: 0, expired: 0 });
+    expect(givenBack(6, 0, true)).toEqual({ give: 6, toPeriod: 0, expired: 0 });
+    expect(givenBack(4, 4, true)).toEqual({ give: 0, toPeriod: 0, expired: 4 });
+  });
+
+  it('what is given back and what expired are all of what returned, whatever happened', () => {
+    for (const [back, part] of [
+      [6, 4],
+      [6, 0],
+      [4, 4],
+      [0, 0],
+    ]) {
+      for (const turnedOver of [false, true]) {
+        const { give, toPeriod, expired } = givenBack(back, part, turnedOver);
+        expect(give + expired).toBe(back);
+        expect(toPeriod + expired).toBe(part);
+      }
+    }
+  });
+
+  it('shares expired credits among the grants, newest first, each up to its room', () => {
+    const [newer, older] = [
+      { id: 'b', room: 50 },
+      { id: 'a', room: 100 },
+    ];
+    expect(expiryByGrant(0, [newer, older])).toEqual([]);
+    // One grant with room for all of it: one part, as it always was.
+    expect(expiryByGrant(70, [older])).toEqual([{ grantId: 'a', amount: 70 }]);
+    expect(expiryByGrant(30, [newer, older])).toEqual([{ grantId: 'b', amount: 30 }]);
+    expect(expiryByGrant(120, [newer, older])).toEqual([
+      { grantId: 'b', amount: 50 },
+      { grantId: 'a', amount: 70 },
+    ]);
+    // A grant with no room left is passed over; what nobody can take is nobody's.
+    expect(expiryByGrant(160, [{ id: 'c', room: 0 }, { id: 'd', room: -5 }, newer, older])).toEqual(
+      [
+        { grantId: 'b', amount: 50 },
+        { grantId: 'a', amount: 100 },
+        { grantId: null, amount: 10 },
+      ],
+    );
+    expect(expiryByGrant(5, [])).toEqual([{ grantId: null, amount: 5 }]);
   });
 
   it('an admin debit takes purchased credits first', () => {
@@ -144,7 +195,7 @@ describe('how credits divide between the buckets', () => {
     expect(adminDebitFromPeriod(0, 0, 0)).toBe(0);
   });
 
-  it('a grant has expired by what its reset rows took, never more than is revoked', () => {
+  it('a grant has expired by what its expiry rows took, never more than is revoked', () => {
     expect(expiredOfGrant([], 5)).toBe(0);
     expect(expiredOfGrant([{ amount: -2 }], 5)).toBe(2);
     expect(expiredOfGrant([{ amount: -2 }, { amount: -1 }], 5)).toBe(3);
