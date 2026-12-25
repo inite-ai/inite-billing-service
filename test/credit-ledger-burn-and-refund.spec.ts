@@ -249,7 +249,7 @@ describe('credit ledger: a refund after a burn, and with a hold open (integratio
       expect(await rows('reset')).toEqual([
         expect.objectContaining({
           amount: -30,
-          metadata: { expiredGrantId: (await grantOf(first)).id },
+          metadata: expect.objectContaining({ expiredGrantId: (await grantOf(first)).id }),
         }),
       ]);
       expect(await refund(topUp)).toMatchObject({ period: 50, total: 50 });
@@ -366,12 +366,15 @@ describe('credit ledger: a refund after a burn, and with a hold open (integratio
         expect(await rows('reset')).toEqual([
           expect.objectContaining({
             amount: 0,
-            metadata: { expiredGrantId: null, periodDebt: 30 },
+            metadata: expect.objectContaining({ expiredGrantId: null, periodDebt: 30 }),
           }),
         ]);
         const released = await release(key);
         expect(await rows('reset')).toEqual([
-          expect.objectContaining({ amount: 0, metadata: { expiredGrantId: null, periodDebt: 0 } }),
+          expect.objectContaining({
+            amount: 0,
+            metadata: expect.objectContaining({ expiredGrantId: null, periodDebt: 0 }),
+          }),
         ]);
         return released;
       });

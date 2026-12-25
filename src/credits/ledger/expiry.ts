@@ -1,4 +1,4 @@
-import { expiryByGrant, heldFromPeriod } from './arithmetic';
+import { expiryByGrant, heldFromPeriod, heldInPeriod, periodRecorded } from './arithmetic';
 import { burnedByGrant } from './burns';
 import { EXPIRY_ROWS, TURNOVER_ROW } from './rows';
 
@@ -70,6 +70,61 @@ export async function holdsPeriodCredits(db: any, balanceId: string): Promise<bo
   return holds.some((h) => heldFromPeriod(h.metadata, Math.abs(h.amount)) > 0);
 }
 
+/**
+ * Whether the period a hold took its credits from has ended, behind the
+ * balance lock.
+ *
+ * By count: the hold recorded the balance's `periodSeq` when it was taken,
+ * every turnover adds one, and both happen behind the same row lock, so a
+ * higher number now means a turnover after the hold and an equal one means
+ * none, whatever the clock said. Told by time (`a reset row newer than me`),
+ * a hold and a turnover written in the same millisecond were read as "no
+ * turnover since" and the hold's credits went back into the new period; a
+ * turnover followed by a hold within one millisecond could be read the other
+ * way, because the hold's time comes back cut to the millisecond.
+ *
+ * A hold written before the counter existed recorded no number and is told
+ * by time, as it was.
+ *
+ * A turnover made by a release that does not count periods adds nothing to
+ * the number. Such a release serves beside this one for about a minute at the
+ * deploy that brings the counter in, and for as long as a rollback lasts. Its
+ * `reset` rows are known by what they lack, the period they end
+ * (`endsPeriod`), and one of those newer than the hold ends the hold's period
+ * as it used to, by time.
+ */
+export async function periodTurnedOver(
+  db: any,
+  hold: { creditBalanceId: string; createdAt: Date; metadata: unknown },
+): Promise<boolean> {
+  const takenIn = heldInPeriod(hold.metadata);
+  if (takenIn !== null) {
+    const balance = await db.creditBalance.findUnique({
+      where: { id: hold.creditBalanceId },
+      select: { periodSeq: true },
+    });
+    if ((balance?.periodSeq ?? 0) > takenIn) return true;
+    const later: Array<{ metadata: unknown }> = await db.creditUsage.findMany({
+      where: {
+        creditBalanceId: hold.creditBalanceId,
+        type: TURNOVER_ROW,
+        createdAt: { gt: hold.createdAt },
+      },
+      select: { metadata: true },
+    });
+    return later.some((row) => periodRecorded(row.metadata, 'endsPeriod') === null);
+  }
+  const reset = await db.creditUsage.findFirst({
+    where: {
+      creditBalanceId: hold.creditBalanceId,
+      type: TURNOVER_ROW,
+      createdAt: { gt: hold.createdAt },
+    },
+    select: { id: true },
+  });
+  return !!reset;
+}
+
 /** The debt a turnover's mark carried into the new period and no ended hold has claimed back. */
 function periodDebtOf(metadata: unknown): number {
   const debt = Number((metadata as any)?.periodDebt ?? 0);
@@ -94,6 +149,15 @@ function periodDebtOf(metadata: unknown): number {
  * turnover carried as a debt (`periodDebt` on its mark, see
  * `CreditGrants.resetForPeriod`) is still owed back, and each return is
  * taken off that debt so two holds do not claim it twice.
+ *
+ * Which turnovers came after the refund is told by count: the refund recorded
+ * the period it was made in (`revokedInPeriod`) and a turnover's rows the
+ * period they end (`endsPeriod`), both behind the balance lock, so a turnover
+ * that ends the refund's period or a later one came after it. Told by the
+ * rows' times, a refund and the turnover after it written in the same
+ * millisecond read as "no turnover since", and the hold gave back in full an
+ * advance that turnover had already settled. Rows written before they
+ * recorded a period are told by time, as they were.
  */
 export async function expiredOfHold(
   db: any,
@@ -106,10 +170,15 @@ export async function expiredOfHold(
     where: { creditBalanceId: balanceId, type: 'purchase_reversal' },
     select: { createdAt: true, metadata: true },
   });
-  const revokedAt = new Map<string, Date>();
+  const revokedAt = new Map<string, { at: Date; inPeriod: number | null }>();
   for (const row of reversals) {
     const id = (row.metadata as any)?.grantId;
-    if (typeof id === 'string') revokedAt.set(id, row.createdAt);
+    if (typeof id === 'string') {
+      revokedAt.set(id, {
+        at: row.createdAt,
+        inPeriod: periodRecorded(row.metadata, 'revokedInPeriod'),
+      });
+    }
   }
   let returned = 0;
   if (revokedAt.size > 0) {
@@ -140,15 +209,25 @@ export async function expiredOfHold(
     }
     const marks = turnovers
       .filter((row) => row.type === TURNOVER_ROW)
-      .map((row) => ({ id: row.id, createdAt: row.createdAt, debt: periodDebtOf(row.metadata) }));
+      .map((row) => ({
+        id: row.id,
+        createdAt: row.createdAt,
+        ends: periodRecorded(row.metadata, 'endsPeriod'),
+        metadata: (row.metadata ?? {}) as Record<string, any>,
+        debt: periodDebtOf(row.metadata),
+      }));
     const shares = expiryByGrant(
       expired,
       grants.map((g) => ({ id: g.id, room: g.amount - (gone.get(g.id) ?? 0) })),
     );
     for (const share of shares) {
-      const at = share.grantId ? revokedAt.get(share.grantId) : undefined;
-      if (!at) continue;
-      const since = marks.filter((m) => m.createdAt > at);
+      const refund = share.grantId ? revokedAt.get(share.grantId) : undefined;
+      if (!refund) continue;
+      const since = marks.filter((m) =>
+        m.ends !== null && refund.inPeriod !== null
+          ? m.ends >= refund.inPeriod
+          : m.createdAt > refund.at,
+      );
       const owed = Math.min(share.amount, ...since.map((m) => m.debt));
       if (owed <= 0) continue;
       returned += owed;
@@ -156,7 +235,7 @@ export async function expiredOfHold(
         mark.debt -= owed;
         await db.creditUsage.update({
           where: { id: mark.id },
-          data: { metadata: { expiredGrantId: null, periodDebt: mark.debt } },
+          data: { metadata: { ...mark.metadata, expiredGrantId: null, periodDebt: mark.debt } },
         });
       }
     }

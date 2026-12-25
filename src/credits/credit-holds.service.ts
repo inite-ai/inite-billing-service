@@ -42,6 +42,7 @@ export const HOLD_ERRORS = {
 /** Keys this module writes into a hold's metadata; a caller's metadata cannot set them. */
 const RESERVED_METADATA = [
   'heldFromPeriod',
+  'heldInPeriod',
   'holdExpiresAt',
   'held',
   'released',

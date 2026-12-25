@@ -324,6 +324,17 @@ refuse is a runtime setting, changed on `/admin/access` (or
   the tool loop caps at 5 iterations; admin tools require the `admin` role from the JWT.
 - **Provider credentials** live in `payment_providers.config` — rotate via
   the admin UI, not env.
+- **A crypto payment cut short**: recording a transfer is several writes
+  (the transfer with its invoice, the transfer on the payment, the event the
+  processor settles from). If the process stops between them, the next poll
+  of the crypto watcher finishes it: it looks for a final, matched transfer
+  whose payment is unsettled and has no `…_final` webhook event, and stores
+  that event (`CryptoWatcherScheduler.resume`; the poll's `resumed` count and
+  a `Resumed N crypto payment(s)` warning in the log). The order is still paid
+  only by the webhook processor. Not finished automatically: an invoice with a
+  `tx_hash` and no row in `crypto_transfers` for it (possible only for
+  payments recorded before the claim and the row became one transaction) —
+  that one needs a person: check the transaction on the explorer first.
 
 ## Adding a payment rail
 

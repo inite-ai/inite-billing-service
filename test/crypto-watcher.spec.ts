@@ -27,6 +27,8 @@ describe('CryptoWatcherScheduler', () => {
         findUnique: jest.fn().mockResolvedValue('provider' in opts ? opts.provider : provider()),
       },
       paymentIntent: { findFirst: jest.fn().mockResolvedValue({ id: 'pi-expired' }) },
+      // Nothing left half way by an earlier run: see crypto-watcher-resume.e2e-spec.ts.
+      $queryRaw: jest.fn().mockResolvedValue([]),
     };
     const adapter: any = {
       ledger: {
