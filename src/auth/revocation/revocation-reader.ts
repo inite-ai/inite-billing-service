@@ -169,7 +169,11 @@ export function createRevocationReader(options: RevocationReaderOptions): Revoca
   let inFlight: Promise<boolean> | null = null;
   let lastWarnedAt = 0;
 
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  // Named: the issuer sits behind a proxy that refuses some default agents.
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'User-Agent': 'inite-revocation-reader/1',
+  };
   if (options.credentials) {
     const { clientId, clientSecret } = options.credentials;
     const pair = `${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`;
