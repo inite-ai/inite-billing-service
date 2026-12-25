@@ -1566,6 +1566,17 @@
     "access": {
       "title": "Política de acesso",
       "subtitle": "O que acontece com um pedido que a política declarada da rota recusaria",
+      "legacyMembers": {
+        "title": "Campos antigos de erro",
+        "label": "PROBLEM_LEGACY_MEMBERS",
+        "on": "Ligado",
+        "off": "Desligado",
+        "helpOn": "O corpo do erro traz statusCode, message e error ao lado dos campos do documento de problema.",
+        "helpOff": "O corpo do erro não traz statusCode, message e error. Os clientes devem ler status, detail e code.",
+        "offConfirm": "Um serviço que ainda lê statusCode, message ou error de um erro deixará de recebê-los. Desligar?",
+        "save": "Salvar",
+        "saved": "Configuração salva"
+      },
       "modeLabel": "Modo (ACCESS_POLICY_MODE)",
       "mode": {
         "off": "Desligado",

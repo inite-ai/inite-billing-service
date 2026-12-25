@@ -4,7 +4,8 @@ import { ValidationFailedException } from './validation';
 
 /**
  * An error as an RFC 9457 problem document, with the members the response
- * always had left in place.
+ * always had left in place (unless PROBLEM_LEGACY_MEMBERS is off: see
+ * problem-settings.service.ts).
  *
  * `type`, `title`, `status`, `detail`, `instance` and `code` are the
  * problem's; `statusCode`, `message`, `error` and whatever else the refusal
@@ -75,11 +76,24 @@ function sentence(message: unknown): string | null {
   return null;
 }
 
+/**
+ * The members an error had before it was a problem document. With
+ * PROBLEM_LEGACY_MEMBERS off they are left out; what they said is in
+ * `status`, `detail`, `title` and `code`.
+ */
+const LEGACY_MEMBERS = ['statusCode', 'message', 'error'] as const;
+
+export interface ProblemOptions {
+  /** `false` leaves `statusCode`, `message` and `error` out. Default: kept. */
+  legacyMembers?: boolean;
+}
+
 /** The problem document for an exception. Pure. */
 export function problemDocument(
   exception: unknown,
   described: Described,
   instance?: string,
+  options: ProblemOptions = {},
 ): ProblemDocument {
   const { status, legacy } = described;
   const code = codeOf(exception, described);
@@ -96,14 +110,21 @@ export function problemDocument(
         ? `Validation failed for: ${validation.fields.join(', ') || 'the request'}`
         : (sentence(legacy.message) ?? entry.title);
 
+  // What a refusal carried besides (`reason`, `quota`, `required`...) stays
+  // in both modes: those are not Nest's members, callers branch on them.
+  const carried: Record<string, unknown> = { ...legacy };
+  if (options.legacyMembers === false) for (const member of LEGACY_MEMBERS) delete carried[member];
+
   return {
-    ...legacy,
+    ...carried,
     type: `${PROBLEM_BASE}${known}`,
     title: entry.title,
     status,
     detail,
     ...(instance ? { instance } : {}),
     code,
-    ...(validation ? { errors: validation.fields.map((field) => ({ field })) } : {}),
+    ...(validation
+      ? { errors: validation.details ?? validation.fields.map((field) => ({ field })) }
+      : {}),
   };
 }

@@ -57,6 +57,10 @@ export default function AdminAccessPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // PROBLEM_LEGACY_MEMBERS: whether errors still carry statusCode, message, error.
+  const [legacy, setLegacy] = useState<'on' | 'off'>('on')
+  const [legacyStored, setLegacyStored] = useState<'on' | 'off'>('on')
+  const [savingLegacy, setSavingLegacy] = useState(false)
 
   const apply = (s: AccessSettings) => {
     setSettings(s)
@@ -68,11 +72,14 @@ export default function AdminAccessPage() {
     setLoading(true)
     setLoadError(null)
     try {
-      const [s, c] = await Promise.all([
+      const [s, c, p] = await Promise.all([
         api.get('/v1/admin/access/settings'),
         api.get('/v1/admin/access/would-deny', { params: { days } }),
+        api.get('/v1/admin/problems/settings'),
       ])
       apply(s.data)
+      setLegacy(p.data.legacyMembers)
+      setLegacyStored(p.data.legacyMembers)
       setCounts(c.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
@@ -104,6 +111,22 @@ export default function AdminAccessPage() {
     }
   }
 
+  const saveLegacy = async () => {
+    // Off takes members out of every error body: ask once, naming what it does.
+    if (legacy === 'off' && !window.confirm(t('legacyMembers.offConfirm'))) return
+    setSavingLegacy(true)
+    try {
+      const res = await api.put('/v1/admin/problems/settings', { legacyMembers: legacy })
+      setLegacy(res.data.legacyMembers)
+      setLegacyStored(res.data.legacyMembers)
+      toast.success(t('legacyMembers.saved'))
+    } catch (e: unknown) {
+      toast.error(getErrorMessage(e, t('saveFailed')))
+    } finally {
+      setSavingLegacy(false)
+    }
+  }
+
   const modeOptions = (settings?.modes ?? ['off', 'observe', 'enforce']).map((m) => ({
     value: m,
     label: t(`mode.${m}`),
@@ -131,6 +154,28 @@ export default function AdminAccessPage() {
         <Card><ErrorState message={loadError} onRetry={load} /></Card>
       ) : !settings || !counts ? null : (
         <div className="space-y-6">
+          <Card>
+            <div className="p-5 space-y-4">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">{t('legacyMembers.title')}</h2>
+              <div className="max-w-sm">
+                <Select
+                  label={t('legacyMembers.label')}
+                  options={[
+                    { value: 'on', label: t('legacyMembers.on') },
+                    { value: 'off', label: t('legacyMembers.off') },
+                  ]}
+                  value={legacy}
+                  onChange={(e) => setLegacy(e.target.value as 'on' | 'off')}
+                />
+              </div>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                {t(legacy === 'on' ? 'legacyMembers.helpOn' : 'legacyMembers.helpOff')}
+              </p>
+              <Button onClick={saveLegacy} disabled={savingLegacy || legacy === legacyStored}>
+                {t('legacyMembers.save')}
+              </Button>
+            </div>
+          </Card>
           <Card>
             <div className="p-5 space-y-4">
               <div className="max-w-sm">

@@ -21,6 +21,7 @@ import { AccessStore } from './access-store';
     AccessObservationsService,
     { provide: APP_INTERCEPTOR, useClass: AccessPolicyInterceptor },
   ],
-  exports: [AccessSettingsService, AccessObservationsService],
+  // AccessStore: the problem filter's setting lives in the same store.
+  exports: [AccessSettingsService, AccessObservationsService, AccessStore],
 })
 export class AccessModule {}

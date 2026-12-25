@@ -1,9 +1,10 @@
-import { ArgumentsHost, Catch, HttpException, Logger } from '@nestjs/common';
+import { ArgumentsHost, Catch, HttpException, Logger, Optional } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { randomUUID } from 'crypto';
 import type { Request, Response } from 'express';
 import { PROBLEM_CONTENT_TYPE } from './problem-catalogue';
 import { describeException, problemDocument } from './problem';
+import { ProblemSettingsService } from './problem-settings.service';
 
 /**
  * Paths whose errors are another protocol's, answered as before. A request
@@ -44,7 +45,8 @@ function pathOf(req: Request): string {
 
 /**
  * Every error of the REST API as an RFC 9457 problem document
- * (`application/problem+json`), the old members beside the new ones: see
+ * (`application/problem+json`), the old members beside the new ones while
+ * PROBLEM_LEGACY_MEMBERS is on: see
  * problem.ts for the body and problem-catalogue.ts for the codes.
  *
  * A filter bound to a route (the MCP endpoints' challenge filters) runs
@@ -53,6 +55,21 @@ function pathOf(req: Request): string {
 @Catch()
 export class ProblemDetailsFilter extends BaseExceptionFilter {
   private readonly log = new Logger('HttpError');
+
+  // Optional: a test module that binds only the filter answers as the
+  // default does, with the old members.
+  constructor(@Optional() private readonly settings?: ProblemSettingsService) {
+    super();
+  }
+
+  /** PROBLEM_LEGACY_MEMBERS. Anything that goes wrong asking is `on`. */
+  private legacyMembers(): boolean {
+    try {
+      return this.settings?.legacyMembers() !== false;
+    } catch {
+      return true;
+    }
+  }
 
   catch(exception: unknown, host: ArgumentsHost): void {
     if (host.getType() !== 'http') return super.catch(exception, host);
@@ -73,7 +90,9 @@ export class ProblemDetailsFilter extends BaseExceptionFilter {
 
     if (described.status >= 500) this.record(exception, req, path, described.status, requestId);
 
-    const body = problemDocument(exception, described, `urn:uuid:${requestId}`);
+    const body = problemDocument(exception, described, `urn:uuid:${requestId}`, {
+      legacyMembers: this.legacyMembers(),
+    });
     if (!res.getHeader('X-Request-Id')) res.setHeader('X-Request-Id', requestId);
     res.status(described.status);
     // Set before json(): Express keeps a content type that is already there.

@@ -137,7 +137,7 @@ const SPECIFIC = {
   validation_failed: {
     status: 400,
     title: 'Validation failed',
-    what: 'One or more fields of the body or query are missing, unknown or malformed. errors lists the fields; message has a sentence for each.',
+    what: 'One or more fields of the body or query are missing, unknown or malformed. errors lists the fields, each with a sentence in its detail.',
   },
   // src/access: the declared access policy, `enforce` mode. The old member is `error`.
   access_policy_denied: {

@@ -1566,6 +1566,17 @@
     "access": {
       "title": "Access policy",
       "subtitle": "What happens to a request that a route's declared policy would refuse",
+      "legacyMembers": {
+        "title": "Old error members",
+        "label": "PROBLEM_LEGACY_MEMBERS",
+        "on": "On",
+        "off": "Off",
+        "helpOn": "Error bodies carry statusCode, message and error beside the problem document's members.",
+        "helpOff": "Error bodies leave out statusCode, message and error. Callers must read status, detail and code.",
+        "offConfirm": "A service that still reads statusCode, message or error from an error will lose them. Switch them off?",
+        "save": "Save",
+        "saved": "Setting saved"
+      },
       "modeLabel": "Mode (ACCESS_POLICY_MODE)",
       "mode": {
         "off": "Off",
