@@ -48,24 +48,6 @@ export function assertUnits(units: number | undefined): void {
 }
 
 /**
- * The flat amount a charge is made for: whole credits, none of them negative.
- * `consume` and `creditsFor` check it the same way. They did not: `consume`
- * took any number that was not negative, so 1.5 was charged as 1, 0.5 as a
- * charge of nothing, and NaN went to the database to be refused there.
- */
-export function flatCredits(amount: unknown): number {
-  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 0) {
-    throw new BadRequestException(AMOUNT_OR_FEATURE_REQUIRED);
-  }
-  return amount;
-}
-
-/** The same check, for `consume`, which reads the amount where it stands. */
-export function assertFlatAmount(amount: unknown): asserts amount is number {
-  flatCredits(amount);
-}
-
-/**
  * A charge of nothing that leaves nothing behind: a flat amount of zero that
  * is not a hold. It used to write a row of zero and keep its key for good. A
  * hold of zero keeps its row, since it is found again by its key, and so does
@@ -76,4 +58,22 @@ export function chargesNothing(
   credits: number,
 ): boolean {
   return credits === 0 && !data.hold && !isMetered(data);
+}
+
+/**
+ * The flat amount `consume` accepts: whole credits, none of them negative,
+ * which is the check of `creditsFor`. It used to take any number that was not
+ * negative: 1.5 was charged as 1, 0.5 as a charge of nothing, and NaN went to
+ * the database to be refused there.
+ */
+export function assertFlatAmount(amount: unknown): asserts amount is number {
+  flatCredits(amount);
+}
+
+/** What a flat charge costs by `creditsFor`: the amount itself, in whole credits. */
+export function flatCredits(amount: unknown): number {
+  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 0) {
+    throw new BadRequestException(AMOUNT_OR_FEATURE_REQUIRED);
+  }
+  return amount;
 }
