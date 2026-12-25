@@ -1,4 +1,4 @@
-import { createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
+import { createHash, createHmac, hkdfSync, randomBytes, scrypt } from 'node:crypto';
 import { isIP } from 'node:net';
 
 const INFO = 'inite-billing:security-events:identifier-hash:v1';
@@ -26,12 +26,20 @@ export function identifierHash(value: string): string {
 }
 
 /**
- * What an event says of a presented API key: the first 12 hex characters of
- * its keyed hash. The same wrong key repeats as the same reference; the key
- * cannot be read or tested from it.
+ * What an event says of a presented API key: 12 hex characters derived from
+ * it with scrypt, salted with the installation's key. The same wrong key
+ * repeats as the same reference; the key cannot be read from it, and it
+ * cannot be tested against it without the salt. Computed only for a key that
+ * was not accepted, at a low cost (about a millisecond), on at most 256
+ * characters of what was presented.
  */
-export function serviceKeyRef(apiKey: unknown): string {
-  return identifierHash(`service-key:${String(apiKey)}`).slice(0, 12);
+export function serviceKeyRef(apiKey: unknown): Promise<string> {
+  const presented = String(apiKey).slice(0, 256);
+  return new Promise((resolve, reject) => {
+    scrypt(presented, key, 6, { N: 1024, r: 8, p: 1 }, (error, derived) =>
+      error ? reject(error) : resolve(derived.toString('hex')),
+    );
+  });
 }
 
 const EMAIL = /[A-Z0-9._%+-]+@([A-Z0-9-]+(?:\.[A-Z0-9-]+)+)/gi;

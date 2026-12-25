@@ -113,11 +113,11 @@ describe('what a row may hold', () => {
     expect(scrubDetails({})).toBeNull();
   });
 
-  it('a presented key becomes a short keyed reference, the same for the same key', () => {
-    const ref = serviceKeyRef('sk_wrong');
+  it('a presented key becomes a short keyed reference, the same for the same key', async () => {
+    const ref = await serviceKeyRef('sk_wrong');
     expect(ref).toMatch(/^[0-9a-f]{12}$/);
-    expect(serviceKeyRef('sk_wrong')).toBe(ref);
-    expect(serviceKeyRef('sk_other')).not.toBe(ref);
+    expect(await serviceKeyRef('sk_wrong')).toBe(ref);
+    expect(await serviceKeyRef('sk_other')).not.toBe(ref);
   });
 
   it('an address is stored with its network; a user agent only as a hash', () => {

@@ -24,11 +24,13 @@ export async function findServiceByKey<T extends ServiceRow>(
 ): Promise<T | null> {
   const service = await prisma.service.findUnique({ where: { apiKey } });
   if (!service || !service.isActive) {
+    // Recording never fails the lookup: without a reference the event still says a key was rejected.
+    const keyRef = await serviceKeyRef(apiKey).catch(() => 'unavailable');
     emitSecurityEvent({
       event: 'service_key.rejected',
       reason: service ? 'inactive_service' : 'unknown_key',
       door,
-      keyRef: serviceKeyRef(apiKey),
+      keyRef,
       targetId: service?.id ?? null,
       clientId: service?.code ?? null,
     });

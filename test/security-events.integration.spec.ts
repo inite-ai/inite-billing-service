@@ -125,7 +125,7 @@ describe('security events (integration)', () => {
   it('lists by filter with a cursor, and prunes each class at its own cutoff', async () => {
     const route = `TEST /${randomUUID()}`;
     const base = {
-      outcome: 'refused',
+      outcome: 'refused' as const,
       reason: 'forbidden',
       actorKind: 'person' as const,
       actorUserId: 'did:inite:lister',
