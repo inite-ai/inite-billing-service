@@ -221,7 +221,7 @@ const SPECIFIC = {
   idempotency_key_reused: {
     status: 409,
     title: 'Idempotency key reused',
-    what: 'This idempotency key already moved the commitment elsewhere. Use a new key.',
+    what: 'This idempotency key was already used for a different request: another transition of the commitment, or a charge or hold on other terms. Use a new key.',
   },
   invalid_tier: {
     status: 400,

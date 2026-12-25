@@ -367,6 +367,9 @@ export class SubscriptionsService {
             serviceId: product.serviceId || undefined,
             amount: creditsPerPeriod,
             description: `Trial credits for ${product.code}`,
+            // No order pays for a trial: the subscription is what the grant
+            // is for, and it is made once for it.
+            reference: `trial:${subscription.id}`,
             resetsAt: trialEnd,
             bucket: 'period',
             source: {

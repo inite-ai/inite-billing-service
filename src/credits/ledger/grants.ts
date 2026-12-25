@@ -12,24 +12,50 @@ import {
 import { expiredOfGrant, periodLeft } from './arithmetic';
 import { lockBalance } from './balances';
 
-export interface GrantInput {
+/**
+ * What makes a grant happen once: the order that paid for it, or, where no
+ * order did (a trial), a reference its caller derives from what the grant is
+ * for. A grant names at least one; one that names neither is refused, because
+ * nothing could tell its retry from a second grant.
+ */
+export interface GrantedFor {
+  orderId?: string;
+  /** Up to 200 characters, the same for every retry of the same grant. */
+  reference?: string;
+}
+
+export const GRANT_NEEDS_REFERENCE = 'A grant needs an orderId or a reference';
+export const GRANT_KEY_PREFIX = 'grant:';
+
+/** The key a referenced grant's row is stored under: one per balance and reference. */
+export function grantKey(balanceId: string, reference: string): string {
+  return `${GRANT_KEY_PREFIX}${balanceId}:${reference}`;
+}
+
+function assertGrantedFor(data: GrantedFor): void {
+  const reference = data.reference;
+  if (!data.orderId && !reference) throw new Error(GRANT_NEEDS_REFERENCE);
+  if (reference !== undefined && (reference.length < 1 || reference.length > 200)) {
+    throw new Error('A grant reference is 1 to 200 characters');
+  }
+}
+
+export interface GrantInput extends GrantedFor {
   userId: string;
   serviceId?: string;
   amount: number;
   description?: string;
-  orderId?: string;
   resetsAt?: Date;
   /** `period` credits expire with the next period; the default never do. */
   bucket?: 'period' | 'purchased';
   source?: CreditGrantSource;
 }
 
-export interface PeriodResetInput {
+export interface PeriodResetInput extends GrantedFor {
   userId: string;
   serviceId?: string;
   newBalance: number;
   resetsAt: Date;
-  orderId?: string;
   source?: CreditGrantSource;
 }
 
@@ -39,7 +65,10 @@ export interface RevokeGrantInput {
   amount: number;
   orderId: string;
   reason?: string;
-  /** The ledger row being revoked; a grant is revoked once. */
+  /**
+   * The ledger row being revoked; a grant is revoked once. Without it the
+   * revocation is made once per order on the balance.
+   */
   grant?: { id: string; metadata?: unknown };
 }
 
@@ -55,14 +84,31 @@ export class CreditGrants {
     private readonly logger: Logger,
   ) {}
 
-  /** Behind the balance lock: whether this order has granted its credits already. */
-  private async alreadyGranted(db: any, balanceId: string, orderId?: string): Promise<boolean> {
-    if (!orderId) return false;
-    const row = await db.creditUsage.findFirst({
-      where: { creditBalanceId: balanceId, orderId, type: 'grant' },
-    });
-    if (row) this.logger.warn(`Credits for order ${orderId} were already granted — skipping`);
-    return !!row;
+  /**
+   * Behind the balance lock: whether this order, or this reference, has
+   * granted its credits already.
+   */
+  private async alreadyGranted(db: any, balanceId: string, data: GrantedFor): Promise<boolean> {
+    const { orderId, reference } = data;
+    if (orderId) {
+      const row = await db.creditUsage.findFirst({
+        where: { creditBalanceId: balanceId, orderId, type: 'grant' },
+      });
+      if (row) {
+        this.logger.warn(`Credits for order ${orderId} were already granted — skipping`);
+        return true;
+      }
+    }
+    if (reference) {
+      const row = await db.creditUsage.findFirst({
+        where: { creditBalanceId: balanceId, idempotencyKey: grantKey(balanceId, reference) },
+      });
+      if (row) {
+        this.logger.warn(`Credits for ${reference} were already granted — skipping`);
+        return true;
+      }
+    }
+    return false;
   }
 
   /** The ledger row of a grant, and its event in the same transaction. */
@@ -74,6 +120,7 @@ export class CreditGrants {
       bucket: 'period' | 'purchased';
       description: string;
       orderId?: string;
+      reference?: string;
       source?: CreditGrantSource;
     },
   ): Promise<void> {
@@ -89,6 +136,9 @@ export class CreditGrants {
         type: 'grant',
         description: grant.description,
         orderId: grant.orderId ?? null,
+        // The unique index on (user, key) is the backstop for a referenced
+        // grant that reaches here twice.
+        idempotencyKey: grant.reference ? grantKey(balance.id, grant.reference) : null,
         metadata: {
           bucket: grant.bucket,
           ...(source ? { source: source.source, periodStart, periodEnd, companyId } : {}),
@@ -110,9 +160,10 @@ export class CreditGrants {
    * invisible to the paid order. Called standalone, it opens its own tx.
    */
   async grant(data: GrantInput, tx?: Prisma.TransactionClient): Promise<CreditBalance> {
+    assertGrantedFor(data);
     const run = async (db: Prisma.TransactionClient) => {
       const balance = await lockBalance(db, data.userId, data.serviceId);
-      if (await this.alreadyGranted(db, balance.id, data.orderId)) return balance;
+      if (await this.alreadyGranted(db, balance.id, data)) return balance;
 
       // `balance` is the total of both buckets; what is not period is purchased.
       const updated = await db.creditBalance.update({
@@ -130,6 +181,7 @@ export class CreditGrants {
         bucket: data.bucket ?? 'purchased',
         description: data.description ?? 'Credits granted',
         orderId: data.orderId,
+        reference: data.reference,
         source: data.source,
       });
 
@@ -155,9 +207,10 @@ export class CreditGrants {
     data: PeriodResetInput,
     tx?: Prisma.TransactionClient,
   ): Promise<CreditBalance> {
+    assertGrantedFor(data);
     const run = async (db: Prisma.TransactionClient) => {
       const balance = await lockBalance(db, data.userId, data.serviceId);
-      if (await this.alreadyGranted(db, balance.id, data.orderId)) return balance;
+      if (await this.alreadyGranted(db, balance.id, data)) return balance;
 
       // Only what is left of the period expires. Purchased credits stay, and a
       // negative period bucket (a refunded grant that was already spent) is a
@@ -202,6 +255,7 @@ export class CreditGrants {
         bucket: 'period',
         description: `Period reset: ${data.newBalance} credits granted`,
         orderId: data.orderId,
+        reference: data.reference,
         source: data.source,
       });
 
@@ -259,6 +313,16 @@ export class CreditGrants {
           },
         });
         expired = expiredOfGrant(resets, data.amount);
+      } else {
+        // No grant row to mark as revoked: the order is the key. An order
+        // revoked this way once is not revoked again by a replay.
+        const reversals = await db.creditUsage.findMany({
+          where: { creditBalanceId: balance.id, type: 'purchase_reversal', orderId: data.orderId },
+        });
+        if (reversals.some((r: { metadata: unknown }) => !(r.metadata as any)?.grantId)) {
+          this.logger.warn(`Credits for order ${data.orderId} were already revoked — skipping`);
+          return balance;
+        }
       }
       const take = data.amount - expired;
 

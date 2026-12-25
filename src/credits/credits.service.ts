@@ -111,8 +111,9 @@ export class CreditsService {
   async chargeByKey(
     userId: string,
     idempotencyKey: string,
+    scope?: { serviceId: string | undefined },
   ): Promise<{ metadata: Record<string, any>; createdAt: Date; amount: number } | null> {
-    return this.charges.chargeByKey(userId, idempotencyKey);
+    return this.charges.chargeByKey(userId, idempotencyKey, scope);
   }
 
   /** The work a hold was taken for was not done: put its credits back, once. */
