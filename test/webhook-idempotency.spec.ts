@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../src/common/services/prisma.service';
+import { WebhookQueue } from '../src/webhooks/webhook-queue';
 import { WebhooksService } from '../src/webhooks/webhooks.service';
 import { getQueueToken } from '@nestjs/bullmq';
 
@@ -11,11 +12,13 @@ describe('Webhook Idempotency', () => {
   beforeEach(async () => {
     mockQueue = {
       add: jest.fn().mockResolvedValue({}),
+      getJob: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         WebhooksService,
+        WebhookQueue,
         {
           provide: PrismaService,
           useValue: {

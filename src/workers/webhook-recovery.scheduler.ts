@@ -1,9 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
 import { PrismaService } from '../common/services/prisma.service';
 import { DistributedLockService } from '../common/locks/distributed-lock.service';
+import { WebhookQueue } from '../webhooks/webhook-queue';
 
 /** How long a webhook may sit unqueued before this sweep assumes it was lost. */
 const STRANDED_AFTER_MS = 2 * 60 * 1000;
@@ -24,8 +23,8 @@ const BATCH = 200;
  * order's webhook sits at `received` forever.
  *
  * This is the backstop for exactly that: rows nobody is working on, re-queued
- * under the same deterministic job id, so a sweep that overlaps a live job
- * collapses onto it rather than duplicating work.
+ * through `WebhookQueue` under the same deterministic job id, so a sweep that
+ * overlaps a live job collapses onto it rather than duplicating work.
  */
 @Injectable()
 export class WebhookRecoveryScheduler {
@@ -34,7 +33,7 @@ export class WebhookRecoveryScheduler {
   constructor(
     private readonly prisma: PrismaService,
     private readonly lock: DistributedLockService,
-    @InjectQueue('webhooks') private readonly webhooksQueue: Queue,
+    private readonly queue: WebhookQueue,
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -68,15 +67,7 @@ export class WebhookRecoveryScheduler {
     if (stranded.length === 0) return;
 
     for (const event of stranded) {
-      await this.webhooksQueue.add(
-        'process-webhook',
-        { rail: event.rail, webhookId: event.webhookId },
-        {
-          jobId: `webhook:${event.rail}:${event.webhookId}`,
-          removeOnComplete: true,
-          removeOnFail: 1000,
-        },
-      );
+      await this.queue.enqueue(event.rail, event.webhookId);
     }
 
     this.logger.warn(

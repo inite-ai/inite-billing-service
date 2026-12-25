@@ -10,6 +10,7 @@ import { isSubscriptionEvent } from '../payment-orchestrator/payment-orchestrato
 import { UNMATCHED_TRANSFER_EVENT } from '../adapters/crypto/crypto.adapter';
 import { LAVA_UNMATCHED_EVENT } from '../adapters/lava/lava.adapter';
 import { HODLE_UNMATCHED_EVENT } from '../adapters/hodle/hodle.adapter';
+import { WEBHOOKS_QUEUE, WebhookJobData } from '../webhooks/webhook-queue';
 
 /**
  * Events a rail records for an admin rather than settles: money or a refund
@@ -30,12 +31,7 @@ const RECORD_ONLY_EVENTS = new Set([
  */
 const PROCESSING_LEASE_MS = 5 * 60 * 1000;
 
-interface WebhookJobData {
-  rail: string;
-  webhookId: string;
-}
-
-@Processor('webhooks', {
+@Processor(WEBHOOKS_QUEUE, {
   concurrency: 5,
 })
 export class WebhookProcessor extends WorkerHost {
@@ -261,15 +257,19 @@ export class WebhookProcessor extends WorkerHost {
           attempts: webhookEvent.attempts + 1,
         },
       });
-      await this.surface(webhookEvent, error.message);
+      // The queue runs the job again (WEBHOOK_JOB_OPTIONS), and the claim
+      // above takes a `failed` row, so a person is told only when the queue
+      // has no attempt left.
+      if (isLastAttempt(job)) await this.surface(webhookEvent, error.message);
 
       throw error;
     }
   }
 
   /**
-   * A webhook that failed is not retried by the queue: unless the provider
-   * sends it again, it stays failed. A person is told, once per event.
+   * A webhook the queue has given up on, or one that matched no payment: it
+   * stays failed unless the provider sends it again. A person is told, once
+   * per event.
    */
   private async surface(
     event: { rail: string; webhookId: string; eventType: string; entityId: string },
@@ -289,4 +289,9 @@ export class WebhookProcessor extends WorkerHost {
       this.logger.error(`Could not record failed webhook ${event.webhookId}: ${e?.message}`),
     );
   }
+}
+
+/** Whether the queue will not run this job again if it fails now. */
+function isLastAttempt(job: Job): boolean {
+  return (job.attemptsMade ?? 0) + 1 >= (job.opts?.attempts ?? 1);
 }

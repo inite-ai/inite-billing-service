@@ -11,6 +11,7 @@ import { BacklogMonitorScheduler } from './backlog-monitor.scheduler';
 import { CryptoWatcherScheduler } from './crypto-watcher.scheduler';
 import { ProviderStatusScheduler } from './provider-status.scheduler';
 import { WebhooksModule } from '../webhooks/webhooks.module';
+import { WebhookQueueModule } from '../webhooks/webhook-queue.module';
 import { PaymentOrchestratorModule } from '../payment-orchestrator/payment-orchestrator.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -27,16 +28,8 @@ import { HealthModule } from '../health/health.module';
     RiskModule,
     HealthModule,
     WebhooksModule,
-    BullModule.registerQueue({
-      name: 'webhooks',
-      defaultJobOptions: {
-        attempts: 3,
-        backoff: {
-          type: 'exponential',
-          delay: 2000,
-        },
-      },
-    }),
+    // The queue itself is registered once, in WebhookQueueModule.
+    WebhookQueueModule,
     BullModule.registerQueue({
       name: 'outbox',
       defaultJobOptions: {
