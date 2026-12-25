@@ -22,6 +22,7 @@ import { ErrorState } from '@/components/ui/ErrorState'
 import { CopyableId } from '@/components/ui/CopyableId'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { useTableState } from '@/hooks/useTableState'
+import { getErrorMessage } from '@/lib/api-error'
 
 export default function AdminEntitlementsPage() {
   const t = useTranslations('admin')
@@ -62,7 +63,7 @@ export default function AdminEntitlementsPage() {
       setData(res.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      const message = err.response?.data?.message || 'Failed to load entitlements'
+      const message = getErrorMessage(err, 'Failed to load entitlements')
       setLoadError(message)
       toast.error(message)
     } finally {
@@ -96,7 +97,7 @@ export default function AdminEntitlementsPage() {
           load()
         } catch (e: unknown) {
           const err = e as { response?: { data?: { message?: string } } }
-          toast.error(err.response?.data?.message || 'Failed to revoke entitlement')
+          toast.error(getErrorMessage(err, 'Failed to revoke entitlement'))
           throw e
         }
       },

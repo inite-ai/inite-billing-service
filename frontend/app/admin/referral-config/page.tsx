@@ -107,7 +107,7 @@ export default function AdminReferralConfigPage() {
           load()
         } catch (e: unknown) {
           const err = e as { response?: { data?: { message?: string } } }
-          toast.error(err.response?.data?.message || t('referralConfig.templateApplyError'))
+          toast.error(getErrorMessage(err, t('referralConfig.templateApplyError')))
           throw e
         }
       },
@@ -134,7 +134,7 @@ export default function AdminReferralConfigPage() {
           load()
         } catch (e: unknown) {
           const err = e as { response?: { data?: { message?: string } } }
-          toast.error(err.response?.data?.message || t('referralConfig.levelDeleteError'))
+          toast.error(getErrorMessage(err, t('referralConfig.levelDeleteError')))
           throw e
         }
       },

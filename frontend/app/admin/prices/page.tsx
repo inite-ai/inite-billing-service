@@ -14,6 +14,7 @@ import toast from 'react-hot-toast'
 import type { Price, Product } from '@/lib/types'
 import { ActiveBadge } from '@/components/ui/StatusBadge'
 import { IconButton } from '@/components/ui/IconButton'
+import { getErrorMessage } from '@/lib/api-error'
 
 export default function AdminPricesPage() {
   const t = useTranslations('admin')
@@ -42,7 +43,7 @@ export default function AdminPricesPage() {
       setProducts(prodRes.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      toast.error(err.response?.data?.message || 'Failed to load prices')
+      toast.error(getErrorMessage(err, 'Failed to load prices'))
     } finally {
       setLoading(false)
     }
@@ -70,7 +71,7 @@ export default function AdminPricesPage() {
           load()
         } catch (e: unknown) {
           const err = e as { response?: { data?: { message?: string } } }
-          toast.error(err.response?.data?.message || 'Failed to delete price')
+          toast.error(getErrorMessage(err, 'Failed to delete price'))
           throw e
         }
       },

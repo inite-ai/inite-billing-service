@@ -25,11 +25,9 @@ import api from '@/lib/api'
 import toast from 'react-hot-toast'
 import type { Payout, PaginatedResponse } from '@/lib/types'
 import { Wallet } from 'lucide-react'
+import { getErrorMessage } from '@/lib/api-error'
 
 type PayoutRow = Payout & { affiliate?: { referralCode: string; userId: string } }
-
-const errorMessage = (e: unknown, fallback: string) =>
-  (e as { response?: { data?: { message?: string } } }).response?.data?.message || fallback
 
 export default function AdminPayoutsPage() {
   const t = useTranslations('admin')
@@ -62,7 +60,7 @@ export default function AdminPayoutsPage() {
       const res = await api.get('/v1/admin/payouts', { params: JSON.parse(params) })
       setData(res.data)
     } catch (e: unknown) {
-      const message = errorMessage(e, 'Failed to load payouts')
+      const message = getErrorMessage(e, 'Failed to load payouts')
       setLoadError(message)
       toast.error(message)
     } finally {
@@ -100,7 +98,7 @@ export default function AdminPayoutsPage() {
       selection.clear()
       await load()
     } catch (e: unknown) {
-      toast.error(errorMessage(e, 'Bulk action failed'))
+      toast.error(getErrorMessage(e, 'Bulk action failed'))
     } finally {
       setBusy(false)
     }
@@ -128,7 +126,7 @@ export default function AdminPayoutsPage() {
           toast.success(t('payouts.processed'))
           await load()
         } catch (e: unknown) {
-          toast.error(errorMessage(e, 'Failed to process payout'))
+          toast.error(getErrorMessage(e, 'Failed to process payout'))
           throw e
         }
       },
@@ -147,7 +145,7 @@ export default function AdminPayoutsPage() {
         toast.success(t('payouts.markedFailed'))
         await load()
       } catch (e: unknown) {
-        toast.error(errorMessage(e, 'Failed to mark payout as failed'))
+        toast.error(getErrorMessage(e, 'Failed to mark payout as failed'))
       } finally {
         setBusy(false)
       }

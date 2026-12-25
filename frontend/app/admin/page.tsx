@@ -18,6 +18,7 @@ import { Table, Thead, Tbody, Tr, Th, Td } from '@/components/ui/Table'
 import api from '@/lib/api'
 import { useFormat } from '@/lib/useFormat'
 import type { AdminStats, Order } from '@/lib/types'
+import { getErrorMessage } from '@/lib/api-error'
 
 interface Triage {
   pendingPayouts: number
@@ -55,7 +56,7 @@ export default function AdminDashboardPage() {
       setRecentOrders(ordersRes.data.items || [])
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      setLoadError(err.response?.data?.message || t('dashboard.failedToLoadStats'))
+      setLoadError(getErrorMessage(err, t('dashboard.failedToLoadStats')))
     } finally {
       setLoading(false)
     }
