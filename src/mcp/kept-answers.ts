@@ -59,16 +59,16 @@ export class KeptAnswers {
       };
       await this.prisma.mcpKeptAnswer.upsert({
         where: {
-          mcpServerId_userId_idempotencyKey: {
+          mcpServerId_userId_operationKey: {
             mcpServerId: call.serverId,
             userId: call.userId,
-            idempotencyKey: call.key,
+            operationKey: call.key,
           },
         },
         create: {
           mcpServerId: call.serverId,
           userId: call.userId,
-          idempotencyKey: call.key,
+          operationKey: call.key,
           ...row,
         },
         // A key is charged once, so a second answer under it is the same call
@@ -82,28 +82,33 @@ export class KeptAnswers {
     }
   }
 
-  /** The kept answer of this very call, for the request that asks now; null if there is none. */
+  /** A completed point read can be empty. An unreadable row gives no such evidence. */
   async find(
     call: KeptCall,
     id: unknown,
-  ): Promise<{ status: number; contentType: string; body: string } | null> {
+  ): Promise<{
+    answer: { status: number; contentType: string; body: string } | null;
+    exhausted: boolean;
+  }> {
     try {
       const row = await this.prisma.mcpKeptAnswer.findUnique({
         where: {
-          mcpServerId_userId_idempotencyKey: {
+          mcpServerId_userId_operationKey: {
             mcpServerId: call.serverId,
             userId: call.userId,
-            idempotencyKey: call.key,
+            operationKey: call.key,
           },
         },
       });
-      if (!row || row.callDigest !== call.digest) return null;
-      if (new Date(row.expiresAt).getTime() <= Date.now()) return null;
+      if (!row || new Date(row.expiresAt).getTime() <= Date.now())
+        return { answer: null, exhausted: true };
+      if (row.callDigest !== call.digest) return { answer: null, exhausted: false };
       const body = paid.replay(openText(row.sealed, PURPOSE, this.context(call)), id);
-      return body ? { status: 200, contentType: row.contentType, body } : null;
+      if (!body) return { answer: null, exhausted: false };
+      return { answer: { status: 200, contentType: row.contentType, body }, exhausted: true };
     } catch (error: any) {
       this.logger.warn(`Could not read a kept answer: ${error?.message}`);
-      return null;
+      return { answer: null, exhausted: false };
     }
   }
 

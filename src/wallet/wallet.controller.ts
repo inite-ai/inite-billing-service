@@ -16,10 +16,12 @@ import { Throttle } from '@nestjs/throttler';
 import { IsArray, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { NoDemoGuard } from '../auth/guards/no-demo.guard';
 import { RequestUser, User } from '../auth/decorators/user.decorator';
 import { WalletService } from './wallet.service';
 import { WalletAgentsService } from './wallet-agents.service';
 import { WalletMerchantsService } from './wallet-merchants.service';
+import { Access, Session } from '../common/access-policy';
 
 class PasskeyAttestationDto {
   @IsString() @MaxLength(256) challenge!: string;
@@ -42,6 +44,11 @@ class WithdrawDto {
   @IsString() @MaxLength(64) to!: string;
   /** USDC, up to six decimals. */
   @IsString() @MaxLength(24) amount!: string;
+}
+
+class AgentBudgetDto {
+  @IsString() @MaxLength(19) daily!: string;
+  @IsString() @MaxLength(19) monthly!: string;
 }
 
 class ApproveAgentDto {
@@ -73,10 +80,12 @@ class ConfirmWithdrawalDto {
  * Only the person: a token an agent holds for them (one with `act`) is
  * refused here. Agents pay through their own grant, within the limits the
  * person set, never by opening, topping up or emptying the wallet.
+ * A demo session has no wallet: the persona is shared by every visitor.
  */
 @ApiTags('Wallet')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, NoDemoGuard)
+@Access(Session(), { enforced: false })
 @Controller('v1/wallet')
 export class WalletController {
   constructor(
@@ -130,6 +139,24 @@ export class WalletController {
     @Body() body: ConfirmWithdrawalDto,
   ) {
     return this.wallets.confirmWithdrawal(person(user), id, body.stamp);
+  }
+
+  @Get('agent-budget')
+  @ApiOperation({ summary: 'Shared daily and monthly USDC limits for delegated agents' })
+  agentBudget(@User() user: RequestUser) {
+    return this.agents.budget(person(user));
+  }
+
+  @Put('agent-budget')
+  @ApiOperation({ summary: 'Set shared limits for all agents in your wallet' })
+  setAgentBudget(@User() user: RequestUser, @Body() body: AgentBudgetDto) {
+    return this.agents.setBudget(person(user), body);
+  }
+
+  @Delete('agent-budget')
+  @ApiOperation({ summary: 'Remove the shared limits, preserving individual grants' })
+  resetAgentBudget(@User() user: RequestUser) {
+    return this.agents.setBudget(person(user), null);
   }
 
   @Get('agents')

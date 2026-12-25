@@ -21,6 +21,7 @@ import { IconButton } from '@/components/ui/IconButton'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { TableSkeleton } from '@/components/ui/Skeleton'
 import { useTableState } from '@/hooks/useTableState'
+import { getErrorMessage } from '@/lib/api-error'
 
 interface CustomerItem {
   userId: string
@@ -112,7 +113,7 @@ export default function AdminCustomersPage() {
       // An unreachable API used to render as an empty customer list, which
       // reads as "this account has no customers".
       const err = e as { response?: { data?: { message?: string } } }
-      const message = err.response?.data?.message || tc('errors.loadFailed')
+      const message = getErrorMessage(err, tc('errors.loadFailed'))
       setLoadError(message)
       toast.error(message)
     } finally {

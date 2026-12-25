@@ -28,7 +28,16 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { keptAnswerRows } from './support/kept-answers';
 import { McpProxyService } from '../src/mcp/mcp-proxy.service';
 import { McpX402Calls, callFingerprint, canonical, usdcUnit } from '../src/mcp/mcp-x402-calls';
-import { CREDIT_UNIT, PAID_CALLS, boundNonce, resultHash } from '../src/mcp/paid-calls';
+import {
+  CLIENT_CAPABILITIES,
+  PROTOCOL_VERSION,
+  MCP_VERSION,
+  CREDIT_UNIT,
+  PAID_CALLS,
+  boundNonce,
+  resultHash,
+  hashable,
+} from '../src/mcp/paid-calls';
 import { didDocument, read, signerOf } from '../src/mcp/signed-terms';
 import { derivedSeed } from '../src/common/key-seal';
 import { Relayer } from '../src/adapters/crypto/x402/relayer';
@@ -71,7 +80,12 @@ describe('MCP gateway: a tool call paid by x402', () => {
     refuses: null as string | null,
     /** What was simulated, as calldata. */
     simulated: [] as Hex[],
+    /** Authorizations somebody else put on chain: "payer:nonce" to what the transaction did. */
+    landed: new Map<string, { hash: Hex; to: string; value: bigint; status?: string }>(),
+    /** An authorization that lands while the tool runs, once the send is refused. */
+    lands: null as null | (() => void),
   };
+  const topic = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
   let receipt: 'success' | 'reverted' = 'success';
   const client = {
     verifyTypedData: (args: any) => verifyTypedData(args),
@@ -90,6 +104,29 @@ describe('MCP gateway: a tool call paid by x402', () => {
       if (chain.refuses)
         throw Object.assign(new Error(chain.refuses), { shortMessage: chain.refuses });
       return { data: '0x' };
+    },
+    getBlockNumber: async () => 9_000n,
+    request: async ({ params }: any) => {
+      const [, from, nonce] = params[0].topics;
+      const hit = chain.landed.get(`0x${from.slice(26)}:${nonce}`);
+      return hit ? [{ transactionHash: hit.hash }] : [];
+    },
+    getTransactionReceipt: async ({ hash }: any) => {
+      const [key, hit] = [...chain.landed].find(([, v]) => v.hash === hash)!;
+      return {
+        status: hit.status ?? 'success',
+        logs: [
+          {
+            address: usdcAddress(),
+            topics: [
+              '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
+              topic(key.split(':')[0]),
+              topic(hit.to),
+            ],
+            data: `0x${hit.value.toString(16).padStart(64, '0')}`,
+          },
+        ],
+      };
     },
     estimateGas: async () => 80_000n,
     estimateFeesPerGas: async () => ({ maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1n }),
@@ -161,6 +198,12 @@ describe('MCP gateway: a tool call paid by x402', () => {
           rows.find((r) => r.id === where.id),
           data,
         ),
+      upsert: async ({ where, update, create }: any) => {
+        const row = rows.find((r) => r.id === where.id);
+        if (row) return Object.assign(row, update);
+        rows.push({ createdAt: new Date(), ...create });
+        return rows.at(-1);
+      },
       delete: async ({ where }: any) =>
         rows.splice(
           rows.findIndex((r) => r.id === where.id),
@@ -289,7 +332,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
         ...declares,
         [PAID_CALLS]: {
           max: { amount: opts.max ?? '20000', unit: usdcUnit() },
-          idempotencyKey: opts.key ?? KEY,
+          operationKey: opts.key ?? KEY,
           method: opts.method ?? 'x402',
         },
         ...(opts.payment ? { 'x402/payment': opts.payment } : {}),
@@ -319,6 +362,8 @@ describe('MCP gateway: a tool call paid by x402', () => {
     chain.permitNonce = 0n;
     chain.refuses = null;
     chain.simulated.length = 0;
+    chain.landed.clear();
+    chain.lands = null;
     receipt = 'success';
   });
 
@@ -360,6 +405,112 @@ describe('MCP gateway: a tool call paid by x402', () => {
     expect(forward).toHaveBeenCalledTimes(1);
   });
 
+  describe('an agent that can pay only by x402', () => {
+    const meta = {
+      [PROTOCOL_VERSION]: MCP_VERSION,
+      [CLIENT_CAPABILITIES]: { extensions: { [PAID_CALLS]: { methods: ['x402'] } } },
+    };
+    const request = (method: string, params = {}) => ({
+      jsonrpc: '2.0',
+      id: 3,
+      method,
+      params: { _meta: meta, ...params },
+    });
+    const read = async (service: McpProxyService, method: string, result: object) => {
+      forward.mockResolvedValueOnce({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, result }),
+      });
+      return parse(await service.handle('weather', caller, request(method), '{}')).result;
+    };
+
+    it('quotes the same atomic USDC price in the catalogue, challenge and offer', async () => {
+      const { service, credits } = build({ row: server({ toolPrices: { forecast: 3, ping: 0 } }) });
+      const discovery = await read(service, 'server/discover', { capabilities: {} });
+      expect(discovery.capabilities.extensions[PAID_CALLS]).toMatchObject({
+        units: [usdcUnit()],
+        methods: ['x402'],
+        bindings: ['nonce'],
+      });
+      const list = await read(service, 'tools/list', {
+        tools: [{ name: 'forecast' }, { name: 'other' }, { name: 'ping' }],
+      });
+      const prices = list.tools.map((t: any) => t._meta[PAID_CALLS].price);
+      expect(prices).toEqual(
+        ['30000', '20000', '0'].map((amount) => ({ amount, unit: usdcUnit() })),
+      );
+      const bare = request('tools/call', { name: 'forecast' });
+      const { result } = parse(await service.handle('weather', caller, bare, '{}'));
+      expect(result.isError).toBe(true);
+      const challenge = result._meta[PAID_CALLS];
+      expect(challenge.price).toEqual(prices[0]);
+      expect(challenge.accepts).toEqual([
+        { method: 'x402', ...result.structuredContent.accepts[0] },
+      ]);
+      expect(challenge.terms).toMatchObject([
+        {
+          method: 'x402',
+          terms: {
+            amount: '30000',
+            currency: usdcUnit(),
+            payee: CALLS,
+          },
+        },
+      ]);
+      expect(result.structuredContent.accepts[0].amount).toBe('30000');
+      expect(JSON.stringify([discovery, list, result])).not.toMatch(/prepaid|ai\.inite\/credit/);
+      expect(credits.getBalance).not.toHaveBeenCalled();
+      expect(forward).toHaveBeenCalledTimes(2);
+    });
+
+    it('quotes a usage ceiling with integer precision beyond Number.MAX_SAFE_INTEGER', async () => {
+      const { service } = build({
+        upto: true,
+        row: server({ usagePriced: true, x402CreditPrice: '9007199254740993' }),
+      });
+      const list = await read(service, 'tools/list', { tools: [{ name: 'forecast' }] });
+      expect(list.tools[0]._meta[PAID_CALLS]).toMatchObject({
+        basis: 'max',
+        price: { amount: '18014398509481986', unit: usdcUnit() },
+      });
+    });
+
+    it('reports an unavailable method without offering a balance or running the tool', async () => {
+      const { service, credits } = build({ on: false });
+      const discovery = await read(service, 'server/discover', { capabilities: {} });
+      expect(discovery.capabilities.extensions[PAID_CALLS]).toMatchObject({
+        methods: [],
+        units: [],
+      });
+      const list = await read(service, 'tools/list', { tools: [{ name: 'forecast' }] });
+      expect(list.tools[0]._meta[PAID_CALLS]).toEqual({ reason: 'unsupported_method' });
+      const { result } = parse(
+        await service.handle('weather', caller, request('tools/call', { name: 'forecast' }), '{}'),
+      );
+      expect(result.isError).toBe(true);
+      expect(result._meta[PAID_CALLS]).toEqual({ reason: 'unsupported_method', accepts: [] });
+      expect(credits.consume).not.toHaveBeenCalled();
+      expect(forward).toHaveBeenCalledTimes(2);
+    });
+
+    it('never treats a missing method as authority to spend prepaid funds', async () => {
+      const { service, credits } = build();
+      const body = request('tools/call', {
+        name: 'forecast',
+        _meta: {
+          ...meta,
+          [PAID_CALLS]: { max: { amount: '2', unit: CREDIT_UNIT }, operationKey: KEY },
+        },
+      });
+      const { result } = parse(await service.handle('weather', caller, body, '{}'));
+      expect(result._meta[PAID_CALLS].reason).toBe('unsupported_method');
+      expect(JSON.stringify(result)).not.toMatch(/prepaid|ai\.inite\/credit/);
+      expect(credits.chargeByKey).not.toHaveBeenCalled();
+      expect(forward).not.toHaveBeenCalled();
+    });
+  });
+
   it('answers an unpaid call in x402 form, without calling the server', async () => {
     const { service } = build();
     const result = parse(await service.handle('weather', caller, call(), '{}')).result;
@@ -369,6 +520,24 @@ describe('MCP gateway: a tool call paid by x402', () => {
     expect(result.structuredContent.extensions['payment-identifier'].info.required).toBe(true);
     expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
     expect(forward).not.toHaveBeenCalled();
+  });
+
+  it('releases an authorization without settling an intermediate result', async () => {
+    const { service } = build();
+    const body = call({ payment: await sign() });
+    Object.assign(body.params._meta, { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' });
+    const pending = {
+      ...ok(),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 7,
+        result: { resultType: 'input_required', inputRequests: {} },
+      }),
+    };
+    forward.mockResolvedValueOnce(pending);
+    const reply = await service.handle('weather', caller, body, JSON.stringify(body));
+    expect(reply.body).toEqual(pending.body);
+    expect(chain.sent).toHaveLength(0);
   });
 
   it('runs the call, then settles the payment to the address for calls', async () => {
@@ -569,7 +738,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
       const hash = 'ab'.repeat(32);
       expect(boundNonce(hash, KEY)).toBe(
         `0x${createHash('sha256')
-          .update(`{"idempotencyKey":${JSON.stringify(KEY)},"termsHash":"${hash}"}`)
+          .update(`{"operationKey":${JSON.stringify(KEY)},"termsHash":"${hash}"}`)
           .digest('hex')}`,
       );
       expect(boundNonce(hash, KEY)).not.toBe(boundNonce(hash, `${KEY}-2`));
@@ -707,6 +876,94 @@ describe('MCP gateway: a tool call paid by x402', () => {
       expect(other).not.toBe(one);
     });
 
+    it('does not forward or charge an unsupported outcome lookup', async () => {
+      const { service, credits } = build({ keep: false });
+      const reply = parse(
+        await service.handle(
+          'weather',
+          caller,
+          { id: 3, method: 'io.github.kingyewchoo/get-outcome' },
+          '{}',
+        ),
+      );
+      expect(reply.error.code).toBe(-32601);
+      expect(forward).not.toHaveBeenCalled();
+      expect(credits.consume).not.toHaveBeenCalled();
+      expect(chain.sent).toHaveLength(0);
+    });
+
+    it('reads one confirmed result for the original buyer without forwarding or paying again', async () => {
+      const { service, credits, prisma } = build({ keep: true });
+      const payment = await sign();
+      const first = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+      const request = {
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'io.github.kingyewchoo/get-outcome',
+        params: {
+          operationKey: KEY,
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {
+              extensions: { 'io.github.kingyewchoo/call-outcome': {} },
+            },
+          },
+        },
+      };
+      const query = async (who = caller, message: unknown = request) =>
+        parse(await service.handle('weather', who, message, JSON.stringify(message)));
+      const restored = await query();
+      expect(restored.id).toBe(8);
+      expect(restored.result).toMatchObject({
+        outcome: 'occurred',
+        answer: 'available',
+        receipt: first._meta[PAID_CALLS].receipt.signature,
+      });
+      expect(resultHash(restored.result.savedResult)).toBe(resultHash(first));
+      const observation = {
+        source: 'retained-paid-calls',
+        window: { kind: 'current-record', operationKey: KEY },
+        checkedAt: expect.any(String),
+        exhausted: true,
+      };
+      expect(restored.result.observation).toEqual(observation);
+      expect(new Date(restored.result.observation.checkedAt).toISOString()).toBe(
+        restored.result.observation.checkedAt,
+      );
+      expect(restored.result.savedResult).not.toHaveProperty('observation');
+      const unknown = { resultType: 'complete', outcome: 'unknown', observation };
+      expect((await query({ ...caller, userId: 'different' })).result).toEqual(unknown);
+      expect(prisma.mcpKeptAnswer.findUnique).toHaveBeenCalledTimes(1);
+
+      const incomplete = { ...unknown, observation: { ...observation, exhausted: false } };
+      jest.spyOn(prisma.x402Payment, 'findUnique').mockRejectedValueOnce(new Error('offline'));
+      expect((await query()).result).toEqual(incomplete);
+      expect(prisma.mcpKeptAnswer.findUnique).toHaveBeenCalledTimes(1);
+      prisma.mcpKeptAnswer.findUnique.mockRejectedValueOnce(new Error('offline'));
+      expect((await query()).result).toEqual(incomplete);
+      expect((await query()).result.receipt).toBe(restored.result.receipt);
+      prisma.mcpKeptAnswer.rows[0].expiresAt = new Date(0);
+      expect((await query()).result).toEqual(unknown);
+      expect(
+        (await query(caller, { ...request, params: { ...request.params, idempotencyKey: KEY } }))
+          .error.code,
+      ).toBe(-32602);
+      expect(
+        (
+          await query(caller, {
+            ...request,
+            params: {
+              ...request.params,
+              _meta: { ...request.params._meta, 'x402/payment': payment },
+            },
+          })
+        ).error.code,
+      ).toBe(-32602);
+      expect(forward).toHaveBeenCalledTimes(1);
+      expect(chain.sent).toHaveLength(1);
+      expect(credits.consume).not.toHaveBeenCalled();
+    });
+
     it('signs the receipt: the payment’s nonce, the terms, the key and the answer given', async () => {
       const { service } = build();
       const extensions = await unpaid(service);
@@ -720,18 +977,18 @@ describe('MCP gateway: a tool call paid by x402', () => {
       const receipt = read(statement.receipt.signature, jwk)!.payload;
 
       expect(receipt).toMatchObject({
-        version: 1,
+        version: 2,
         network: 'eip155:8453',
         payer: payer.address,
         transaction: statement.settlement.transaction,
         termsHash,
-        idempotencyKey: KEY,
+        operationKey: KEY,
         nonce,
         bound: true,
         amount: '20000',
       });
       // Anyone holding the receipt can do the payer's sum again.
-      expect(boundNonce(receipt.termsHash, receipt.idempotencyKey)).toBe(receipt.nonce);
+      expect(boundNonce(receipt.termsHash, receipt.operationKey)).toBe(receipt.nonce);
       // The answer, without what the gateway put on it.
       expect(receipt.resultHash).toBe(resultHash(result));
       const { _meta: _left, ...answer } = result;
@@ -769,6 +1026,49 @@ describe('MCP gateway: a tool call paid by x402', () => {
       ).toBe(bare);
       // A member of the tool's own stays in the hash.
       expect(resultHash({ ...answer, _meta: { 'example.com/trace': 'abc' } })).not.toBe(bare);
+    });
+
+    it('tells text every parser reads alike from text that changes on the way in', () => {
+      expect(
+        hashable('{"a":[1,2.5,-0,1e21,1.2345678901234568e+20,true,null,"x\\"y"],"b":{},"c":[ ]}'),
+      ).toBe(true);
+      expect(hashable('[9007199254740991,-9007199254740991]')).toBe(true);
+      expect(hashable('["\\ud83d\\ude00"]')).toBe(true);
+      // Two answers that JSON.parse reads as one.
+      expect(JSON.parse('{"n":12345678901234567890}')).toEqual(
+        JSON.parse('{"n":12345678901234567891}'),
+      );
+      expect(hashable('{"n":12345678901234567890}')).toBe(false);
+      expect(hashable('[9007199254740992]')).toBe(false);
+      expect(hashable('{"a":1,"a":2}')).toBe(false);
+      expect(hashable('[{"x":{"a":1,"\\u0061":2}}]')).toBe(false);
+      expect(hashable('["\\ud800"]')).toBe(false);
+      expect(hashable('{"a":1} x')).toBe(false);
+      expect(hashable('{"a":')).toBe(false);
+    });
+
+    it('charges and delivers an answer no hash can name, and signs that it is unattested', async () => {
+      const { service } = build();
+      forward.mockResolvedValueOnce({
+        status: 200,
+        body: '{"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"big"}],"structuredContent":{"n":12345678901234567890}}}',
+        contentType: 'application/json',
+      });
+
+      const result = parse(
+        await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+      ).result;
+
+      // The tool ran and the buyer has its answer: the call is paid for.
+      expect(result.content[0].text).toBe('big');
+      expect(chain.sent).toHaveLength(1);
+      const receipt = read(
+        result._meta[PAID_CALLS].receipt.signature,
+        published().publicKeyJwk,
+      )!.payload;
+      expect(receipt.resultHash).toBeUndefined();
+      expect(receipt.unattested).toBe('result_not_hashable');
+      expect(receipt).toMatchObject({ version: 2, operationKey: KEY, amount: '20000' });
     });
 
     it('does not verify under another server’s key, or after a byte of it changed', async () => {
@@ -943,6 +1243,179 @@ describe('MCP gateway: a tool call paid by x402', () => {
     expect(outcomes(prisma).at(-1).outcome).toBe('unpaid');
   });
 
+  /**
+   * An `exact` authorization is settled by whoever broadcasts it, and it is
+   * public once any transaction carried it (FSIG issue 22, case 10d). The
+   * money then reached the payee without this gateway sending anything.
+   */
+  describe('a payment somebody else put on chain', () => {
+    const OTHER = `0x${'ab'.repeat(32)}` as Hex;
+    const termsOf = async (service: any) =>
+      parse(await service.handle('weather', caller, call(), '{}')).result.structuredContent
+        .extensions[PAID_CALLS].info.termsHash as string;
+    /** Somebody else lands the payment: the nonce is spent and the transfer is on chain. */
+    const land = (payment: any, did: { to?: string; value?: bigint; status?: string } = {}) => {
+      const a = payment.payload.authorization;
+      chain.used.add(`${a.from.toLowerCase()}:${a.nonce}`);
+      chain.landed.set(`${a.from.toLowerCase()}:${a.nonce}`, {
+        hash: OTHER,
+        to: did.to ?? CALLS,
+        value: did.value ?? 20_000n,
+        ...(did.status ? { status: did.status } : {}),
+      });
+    };
+
+    it('runs the call it paid for and names that transaction, sending nothing', async () => {
+      const { service, rows } = build();
+      const payment = await sign({ nonce: boundNonce(await termsOf(service), KEY) });
+      land(payment);
+
+      const result = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+
+      expect(result.content[0].text).toBe('sunny');
+      expect(chain.sent).toHaveLength(0);
+      expect(result._meta['x402/payment-response']).toMatchObject({
+        success: true,
+        transaction: OTHER,
+      });
+      expect(result._meta[PAID_CALLS].settlement.transaction).toBe(OTHER);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: 'mined', txHash: OTHER, settledRaw: '20000' });
+      expect(forward).toHaveBeenCalledTimes(1);
+
+      // And only once: the key is spent, and a repeat does not run the tool again.
+      await service.handle('weather', caller, call({ payment }), '{}');
+      expect(forward).toHaveBeenCalledTimes(1);
+      expect(rows).toHaveLength(1);
+    });
+
+    it('honours it after its window has closed and with fees too high to send', async () => {
+      const { service } = build();
+      const now = BigInt(Math.floor(Date.now() / 1000));
+      const payment = await sign({
+        nonce: boundNonce(await termsOf(service), KEY),
+        validBefore: now - 5n,
+      });
+      land(payment);
+      (client as any).estimateFeesPerGas = async () => ({
+        maxFeePerGas: 10n ** 18n,
+        maxPriorityFeePerGas: 1n,
+      });
+      try {
+        const result = parse(
+          await service.handle('weather', caller, call({ payment }), '{}'),
+        ).result;
+        expect(result.content[0].text).toBe('sunny');
+        expect(chain.sent).toHaveLength(0);
+      } finally {
+        (client as any).estimateFeesPerGas = async () => ({
+          maxFeePerGas: 10_000_000n,
+          maxPriorityFeePerGas: 1n,
+        });
+      }
+    });
+
+    it('keeps the call owed when the server fails: the same payment pays for the next try', async () => {
+      const { service, rows } = build();
+      const payment = await sign({ nonce: boundNonce(await termsOf(service), KEY) });
+      land(payment);
+      forward.mockResolvedValueOnce({
+        status: 200,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 7, error: { code: -32000, message: 'boom' } }),
+        contentType: 'application/json',
+      });
+
+      const failed = parse(await service.handle('weather', caller, call({ payment }), '{}'));
+      expect(failed.error.message).toBe('boom');
+      expect(rows).toHaveLength(0);
+
+      const result = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+      expect(result.content[0].text).toBe('sunny');
+      expect(chain.sent).toHaveLength(0);
+    });
+
+    it('does not take a payment read off the chain: one not bound to this call is refused', async () => {
+      const { service } = build();
+      // A random nonce: whoever saw the transaction knows everything this payment holds.
+      const payment = await sign();
+      land(payment);
+
+      const refused = parse(
+        await service.handle('weather', caller, call({ payment }), '{}'),
+      ).result;
+
+      expect(refused.isError).toBe(true);
+      expect(refused.structuredContent.error).toMatch(/already used/);
+      expect(forward).not.toHaveBeenCalled();
+    });
+
+    it('does not take another caller’s key for it: the nonce holds the key', async () => {
+      const { service } = build();
+      const payment = await sign({ nonce: boundNonce(await termsOf(service), KEY) });
+      land(payment);
+      const key = 'another-key-0001';
+      payment.extensions['payment-identifier'].info.id = key;
+
+      const refused = parse(
+        await service.handle('weather', caller, call({ payment, key }), '{}'),
+      ).result;
+
+      expect(refused.isError).toBe(true);
+      expect(forward).not.toHaveBeenCalled();
+    });
+
+    it('refuses a nonce that is spent with no transfer behind it: cancelled, or reverted', async () => {
+      const { service } = build();
+      const termsHash = await termsOf(service);
+      const cancelled = await sign({ nonce: boundNonce(termsHash, KEY) });
+      const a = cancelled.payload.authorization;
+      chain.used.add(`${a.from.toLowerCase()}:${a.nonce}`);
+      const first = parse(
+        await service.handle('weather', caller, call({ payment: cancelled }), '{}'),
+      ).result;
+      expect(first.isError).toBe(true);
+      expect(first.structuredContent.error).toMatch(/already used/);
+
+      // A transaction that names the nonce and failed moved nothing.
+      land(cancelled, { status: 'reverted' });
+      const second = parse(
+        await service.handle('weather', caller, call({ payment: cancelled }), '{}'),
+      ).result;
+      expect(second.isError).toBe(true);
+      expect(forward).not.toHaveBeenCalled();
+    });
+
+    it('gives the answer when it landed while the tool ran and our own send reverted', async () => {
+      const { service, rows } = build();
+      const payment = await sign();
+      forward.mockImplementationOnce(async () => {
+        land(payment);
+        return ok();
+      });
+      receipt = 'reverted';
+
+      const result = parse(await service.handle('weather', caller, call({ payment }), '{}')).result;
+
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toBe('sunny');
+      expect(result._meta['x402/payment-response']).toMatchObject({
+        success: true,
+        transaction: OTHER,
+      });
+      expect(rows[0]).toMatchObject({ status: 'mined', txHash: OTHER });
+    });
+
+    it('still withholds the answer when our send reverted and nobody paid', async () => {
+      const { service } = build();
+      receipt = 'reverted';
+      const result = parse(
+        await service.handle('weather', caller, call({ payment: await sign() }), '{}'),
+      ).result;
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain('sunny');
+    });
+  });
+
   it('is not offered while switched off, without an address, or without a price', async () => {
     for (const opts of [
       { on: false },
@@ -983,7 +1456,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
       payTo: CALLS,
       asset: usdcUnit(),
       max: '20000',
-      idempotencyKey: KEY,
+      operationKey: KEY,
     };
     const one = callFingerprint({ ...base, arguments: { a: 1, b: 2 } });
     expect(callFingerprint({ ...base, arguments: { b: 2, a: 1 } })).toBe(one);

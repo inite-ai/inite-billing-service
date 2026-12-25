@@ -149,7 +149,7 @@ export function offer(
 /**
  * The receipt: x402's members, and what ties the payment to the call. `nonce`
  * is the one the payer signed and the chain records as spent; with
- * `termsHash` and `idempotencyKey` anyone can recompute it (`boundNonce`) and
+ * `termsHash` and `operationKey` anyone can recompute it (`boundNonce`) and
  * see that the payer signed for these terms. `resultHash` is what was given.
  */
 export function receipt(
@@ -162,13 +162,23 @@ export function receipt(
     transaction: string;
     termsId: string;
     termsHash: string;
-    idempotencyKey: string;
+    operationKey: string;
     nonce: string;
     bound: boolean;
     amount: string;
     asset: string;
-    resultHash: string;
+    /**
+     * Null when the answer is text no hash can name. The call ran and is
+     * paid for, so the receipt is still signed: it says `unattested` and
+     * names no answer. A missing hash alone would read as a format error.
+     */
+    resultHash: string | null;
   },
 ): Signed {
-  return signer.sign({ version: 1, ...r });
+  const { resultHash, ...rest } = r;
+  return signer.sign({
+    version: 2,
+    ...rest,
+    ...(resultHash ? { resultHash } : { unattested: 'result_not_hashable' }),
+  });
 }

@@ -170,7 +170,13 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     const payments: any[] = [];
     const table = {
       findFirst: async ({ where }: any) =>
-        payments.find((p) => p.agentId === where.agentId && p.nonce === where.nonce) ?? null,
+        payments.find((p) =>
+          where.OR.some(
+            (match: any) =>
+              match.nonce === p.nonce ||
+              (match.operationHash && match.operationHash === p.operationHash),
+          ),
+        ) ?? null,
       findMany: async () => [],
       create: async ({ data }: any) => {
         const made = { id: `pay-${payments.length + 1}`, status: 'signing', txHash: null, ...data };
@@ -185,6 +191,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     };
     const prisma: any = {
       walletAgentPayment: table,
+      wallet: { findUniqueOrThrow: async () => ({ agentDailyRaw: null, agentMonthlyRaw: null }) },
       walletAgent: { update: jest.fn() },
       $executeRaw: jest.fn(),
     };
@@ -198,6 +205,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
         wallet: { id: 'w-1', address: owner.address, subOrganizationId: 'sub-1' },
         agent: {
           id: 'agent-1',
+          walletId: 'w-1',
           agentDid: 'did:web:auth.test:agents:a',
           status: 'active',
           limits: { perPayment: '2', daily: '3', monthly: '50', ...limits },
@@ -257,7 +265,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     arguments: { city: 'Lisbon' },
     paymentRequired: terms,
     maxAmount: '0.05',
-    idempotencyKey: KEY,
+    operationKey: KEY,
     ...over,
   });
 
@@ -281,13 +289,45 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
               amount: '50000',
               unit: 'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
             },
-            idempotencyKey: KEY,
+            operationKey: KEY,
             method: 'x402',
           },
         }),
         '{}',
       ),
     ).result.structuredContent;
+
+  it('2026-07-28: signs the first unpaid tool result and charges only on delivery', async () => {
+    const service = gateway();
+    const modern = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' };
+    const send = async (meta: Record<string, unknown>) => {
+      const body = request({ ...modern, ...meta });
+      return parse(await service.handle('weather', caller, body, JSON.stringify(body)));
+    };
+    const first = await send({});
+    expect(first.error).toBeUndefined();
+    expect(first.result).toMatchObject({
+      resultType: 'complete',
+      isError: true,
+      structuredContent: { x402Version: 2 },
+    });
+    const terms = first.result.structuredContent;
+    expect(JSON.parse(first.result.content[0].text)).toEqual(terms);
+    const statement = first.result._meta[PAID_CALLS];
+    expect(statement.reason).toBe('payment_required');
+    const row = statement.terms.find((t: any) => t.method === 'x402');
+    expect(terms.extensions[PAID_CALLS].info.termsHash).toBe(row.termsHash);
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(0);
+    const { service: payer } = wallet();
+    const signed = await payer.signToolPayment(context, ask(terms));
+    expect(signed.meta[PAID_CALLS]).toMatchObject({ binding: 'nonce', termsHash: row.termsHash });
+    const answer = await send(signed.meta);
+    expect(answer.result.resultType).toBe('complete');
+    expect(answer.result._meta[PAID_CALLS].charged.amount).toBe('20000');
+    expect(chain.sent).toHaveLength(1);
+    expect(forward).toHaveBeenCalledTimes(1);
+  });
 
   it('signs what the gateway asked for, and the gateway takes it as it is', async () => {
     const service = gateway();
@@ -354,7 +394,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     const payment = signed.meta['x402/payment'] as any;
     expect(said).toMatchObject({ termsHash: stated.termsHash, binding: 'nonce' });
     expect(payment.payload.authorization.nonce).toBe(
-      boundNonce(stated.termsHash, said.idempotencyKey),
+      boundNonce(stated.termsHash, said.operationKey),
     );
 
     const result = parse(
@@ -440,9 +480,18 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     // (From a server that states no terms of its own: stated for Lisbon, they
     // would rightly not be signed for Porto.)
     const { [PAID_CALLS]: _stated, ...plain } = terms.extensions;
+    await expect(
+      payer.signToolPayment(
+        context,
+        ask({ ...terms, extensions: plain }, { arguments: { city: 'Porto' } }),
+      ),
+    ).rejects.toMatchObject({ reason: 'operation_conflict' });
     const other = await payer.signToolPayment(
       context,
-      ask({ ...terms, extensions: plain }, { arguments: { city: 'Porto' } }),
+      ask(
+        { ...terms, extensions: plain },
+        { arguments: { city: 'Porto' }, operationKey: KEY + '-porto' },
+      ),
     );
     expect(nonce(other)).not.toBe(nonce(first));
     expect(payments).toHaveLength(2);
@@ -467,11 +516,11 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     expect(await refused(wallet({ merchants: ['https://other.example'] }).service, {})).toBe(
       'merchant_not_allowed',
     );
-    expect(await refused(wallet().service, { idempotencyKey: 'short' })).toBe(
-      'invalid_idempotency_key',
+    expect(await refused(wallet().service, { operationKey: 'short' })).toBe(
+      'invalid_operation_key',
     );
-    expect(await refused(wallet().service, { idempotencyKey: 'has spaces in the key!' })).toBe(
-      'invalid_idempotency_key',
+    expect(await refused(wallet().service, { operationKey: 'has spaces in the key!' })).toBe(
+      'invalid_operation_key',
     );
     expect(await refused(wallet().service, { paymentRequired: { nothing: true } })).toBe(
       'unsupported_terms',
@@ -480,7 +529,7 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
     // The day's limit counts what was signed before.
     const day = wallet({ daily: '0.03' });
     expect(await refused(day.service, {})).toBe('signed');
-    expect(await refused(day.service, { idempotencyKey: 'call_another_0123456789' })).toBe(
+    expect(await refused(day.service, { operationKey: 'call_another_0123456789' })).toBe(
       'over_daily_limit',
     );
   });

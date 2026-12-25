@@ -52,10 +52,12 @@ import { ReferralLevelsService } from '../affiliates/referral-levels.service';
 import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { FunnelService } from '../funnel/funnel.service';
 import { CreditsService } from '../credits/credits.service';
+import { Access, Operator } from '../common/access-policy';
 
 @ApiTags('Admin')
 @Controller('v1/admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class AdminController {
   constructor(

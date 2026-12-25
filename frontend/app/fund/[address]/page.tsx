@@ -12,6 +12,7 @@ import { PayFromWallet } from '@/components/checkout/PayFromWallet'
 import { LedgerShell } from '@/components/ledger/LedgerShell'
 import { CopyField } from '@/components/checkout/CryptoInvoice'
 import { PixInvoice, type PixPayment } from '@/components/checkout/PixInvoice'
+import { problemMessage } from '@/lib/api-error'
 
 interface Wallet {
   address: string
@@ -116,7 +117,7 @@ export default function FundPage() {
         body: JSON.stringify({ amount }),
       })
       const body = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(body?.message ?? t('pixFailed'))
+      if (!res.ok) throw new Error(problemMessage(body, t('pixFailed')))
       setTopup(body)
     } catch (e) {
       setError(e instanceof Error ? e.message : t('pixFailed'))
@@ -136,7 +137,7 @@ export default function FundPage() {
         body: JSON.stringify({ amount: cardAmount, locale }),
       })
       const body = await res.json().catch(() => ({}))
-      if (!res.ok || !body?.checkoutUrl) throw new Error(body?.message ?? t('cardFailed'))
+      if (!res.ok || !body?.checkoutUrl) throw new Error(problemMessage(body, t('cardFailed')))
       window.location.href = body.checkoutUrl
     } catch (e) {
       setError(e instanceof Error ? e.message : t('cardFailed'))

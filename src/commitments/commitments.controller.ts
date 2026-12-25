@@ -30,6 +30,7 @@ import {
   ReasonDto,
   ReleaseDto,
 } from './commitments.dto';
+import { Access, Machine } from '../common/access-policy';
 
 /** Every move takes a key: a retried call must never move money twice. */
 function requireKey(key: string | undefined): string {
@@ -45,6 +46,7 @@ function requireKey(key: string | undefined): string {
 @ApiTags('Commitments')
 @ApiBearerAuth()
 @UseGuards(ServiceTokenGuard)
+@Access(Machine({ scope: SCOPE_COMMITMENTS }))
 @ServiceScope(SCOPE_COMMITMENTS)
 @Controller('v1/commitments')
 export class CommitmentsController {

@@ -1,6 +1,6 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
-/** What a caller may send as an idempotency key: 16 to 128 visible ASCII characters (x402 `payment-identifier`). */
+/** What a caller may send as an operation key: 16 to 128 visible ASCII characters (x402 `payment-identifier`). */
 const KEY = /^[\x21-\x7e]{16,128}$/;
 
 export const validKey = (key: unknown): key is string => typeof key === 'string' && KEY.test(key);
@@ -29,7 +29,7 @@ export interface BoundPayment {
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 /**
- * The EIP-3009 nonce of a payment made under an idempotency key: a digest of
+ * The EIP-3009 nonce of a payment made under an operation key: a digest of
  * the request and the terms it is paid on.
  *
  * A random nonce makes every signature a new spendable authorization, so a
@@ -56,5 +56,3 @@ export function boundNonce(input: BoundPayment): `0x${string}` {
   ];
   return `0x${sha256(JSON.stringify(fields))}`;
 }
-
-export const randomNonce = (): `0x${string}` => `0x${randomBytes(32).toString('hex')}`;

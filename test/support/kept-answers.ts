@@ -2,11 +2,11 @@
 export function keptAnswerRows() {
   const rows: any[] = [];
   const same = (row: any, where: any) => {
-    const k = where.mcpServerId_userId_idempotencyKey;
+    const k = where.mcpServerId_userId_operationKey;
     return (
       row.mcpServerId === k.mcpServerId &&
       row.userId === k.userId &&
-      row.idempotencyKey === k.idempotencyKey
+      row.operationKey === k.operationKey
     );
   };
   return {

@@ -22,6 +22,7 @@ import { useTableState } from '@/hooks/useTableState'
 import { ChevronDown, ChevronUp, ShieldAlert } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '@/lib/api'
+import { getErrorMessage } from '@/lib/api-error'
 
 interface RiskRow {
   id: string
@@ -63,9 +64,6 @@ const STATUS_VARIANTS: Record<string, 'success' | 'warning' | 'error' | 'default
 
 const STATUS_OPTIONS = ['flagged', 'blocked', 'reviewed_ok', 'reviewed_fraud', 'none']
 
-const errorMessage = (e: unknown, fallback: string) =>
-  (e as { response?: { data?: { message?: string } } }).response?.data?.message || fallback
-
 export default function AdminRiskPage() {
   const t = useTranslations('admin.risk')
   const tc = useTranslations('common')
@@ -106,7 +104,7 @@ export default function AdminRiskPage() {
       // Without this the fraud queue answered "nothing flagged" whenever the
       // API was down — a false all-clear on the one screen that must not give
       // one.
-      setLoadError(errorMessage(e, tc('loadFailed')))
+      setLoadError(getErrorMessage(e, tc('loadFailed')))
     } finally {
       setLoading(false)
     }
@@ -125,7 +123,7 @@ export default function AdminRiskPage() {
       toast.success(t('reviewed'))
       await load()
     } catch (e: unknown) {
-      toast.error(errorMessage(e, tc('loadFailed')))
+      toast.error(getErrorMessage(e, tc('loadFailed')))
     } finally {
       setReviewing(null)
     }
@@ -157,7 +155,7 @@ export default function AdminRiskPage() {
       selection.clear()
       await load()
     } catch (e: unknown) {
-      toast.error(errorMessage(e, tc('loadFailed')))
+      toast.error(getErrorMessage(e, tc('loadFailed')))
     } finally {
       setBusy(false)
     }

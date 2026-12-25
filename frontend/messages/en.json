@@ -1566,6 +1566,56 @@
         "uptoPolicyTitle": "Turnkey policy: x402 upto",
         "uptoPolicyHint": "Needed only for MCP servers priced by use and paid with x402’s upto scheme (MCP_X402_UPTO_ENABLED). It lets the API user call settle on x402’s upto proxy on Base, with a fee cap. The payer’s signature fixes the recipient and the maximum; this wallet chooses the amount up to it."
       }
+    },
+    "access": {
+      "title": "Access policy",
+      "subtitle": "What happens to a request that a route's declared policy would refuse",
+      "legacyMembers": {
+        "title": "Old error members",
+        "label": "PROBLEM_LEGACY_MEMBERS",
+        "on": "On",
+        "off": "Off",
+        "helpOn": "Error bodies carry statusCode, message and error beside the problem document's members.",
+        "helpOff": "Error bodies leave out statusCode, message and error. Callers must read status, detail and code.",
+        "offConfirm": "A service that still reads statusCode, message or error from an error will lose them. Switch them off?",
+        "save": "Save",
+        "saved": "Setting saved"
+      },
+      "modeLabel": "Mode (ACCESS_POLICY_MODE)",
+      "mode": {
+        "off": "Off",
+        "observe": "Observe",
+        "enforce": "Enforce"
+      },
+      "modeHelp": {
+        "off": "The declared policies are not looked at.",
+        "observe": "Every request goes through as before. The ones a policy would refuse are counted below.",
+        "enforce": "A request the policy would refuse is answered 403 access_policy_denied."
+      },
+      "notShared": "No Redis is configured: this setting and the counts live in one process and are lost when it restarts.",
+      "group": "Route group",
+      "routes": "Routes with a policy",
+      "targets": "Not yet held by the guards",
+      "wouldDeny": "Would refuse, {days} d",
+      "groupMode": "Mode for the group",
+      "groupModeFor": "Mode for {group}",
+      "inherit": "Same as the mode above",
+      "enforceConfirm": "Enforcing refuses requests that are accepted today. Check the counts below first. Enforce?",
+      "saved": "Access policy mode saved",
+      "saveFailed": "Could not save",
+      "updatedAt": "Last changed {at}",
+      "countsTitle": "Requests the policies would refuse",
+      "countsHelp": "{total} in the period, by route, kind of caller and client. No person is named.",
+      "period": "Period",
+      "lastDays": "Last {days} d",
+      "empty": "Nothing would be refused",
+      "emptyHelp": "No request in the period fell outside its route's policy.",
+      "route": "Route",
+      "principal": "Caller",
+      "client": "Client",
+      "reason": "Reason",
+      "count": "Requests",
+      "lastSeen": "Last seen"
     }
   },
   "forms": {

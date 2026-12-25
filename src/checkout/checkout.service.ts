@@ -48,6 +48,7 @@ import {
 import { OpenSalePolicy } from './open-sale.policy';
 import { quoteInput, railDecision } from './rail-decision';
 import { isOrgSubscriber } from '../common/validators/is-user-id';
+import { isWalletTopupProduct, ownTopupAddress } from '../wallet/topup-product';
 
 /** An attempt that, paid, starts a subscription its provider goes on charging. */
 function startsProviderSubscription(
@@ -298,6 +299,18 @@ export class CheckoutService {
     if (mode === 'PAYMENT' && product.type === 'subscription' && !price.interval) {
       throw new BadRequestException(
         `Product ${product.code} is a subscription product, use SUBSCRIPTION mode`,
+      );
+    }
+
+    // A wallet top-up is paid out in USDC to the address the order names, so
+    // the order names the buyer's own INITE wallet or is not opened: whoever
+    // asks, and whatever their metadata says.
+    if (
+      isWalletTopupProduct(product) &&
+      !(await ownTopupAddress(this.prisma, userId, dto.metadata))
+    ) {
+      throw new BadRequestException(
+        'A wallet top-up is opened from the fund page of an INITE wallet, for that wallet',
       );
     }
 

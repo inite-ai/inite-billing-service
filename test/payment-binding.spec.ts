@@ -1,4 +1,4 @@
-import { boundNonce, randomNonce, validKey } from '../src/wallet/payment-binding';
+import { boundNonce, validKey } from '../src/wallet/payment-binding';
 import { agentPolicy, checkLimits, limitsFromGrant } from '../src/wallet/agent-limits';
 
 const base = {
@@ -66,8 +66,8 @@ describe('a payment bound to its request', () => {
     expect(validKey(42)).toBe(false);
   });
 
-  it('still makes a fresh nonce without a key', () => {
-    expect(randomNonce()).not.toBe(randomNonce());
+  it('requires an explicit operation key before authorizing a payment', () => {
+    expect(validKey(undefined)).toBe(false);
   });
 });
 

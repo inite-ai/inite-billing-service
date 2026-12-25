@@ -24,6 +24,7 @@ import {
 import { SERVICE_BUYER_PATTERN, assertOwnGuestId } from '../service-api/buyer';
 import { ChangePlanDto } from './dto/change-plan.dto';
 import { PlanChangeService } from './plan-change.service';
+import { Access, Machine } from '../common/access-policy';
 
 class ServiceTrialDto {
   @IsString()
@@ -47,6 +48,7 @@ class ServiceTrialDto {
 @ApiTags('Subscriptions')
 @ApiBearerAuth()
 @UseGuards(ServiceTokenGuard)
+@Access(Machine({ scope: SCOPE_CHECKOUT }))
 @ServiceScope(SCOPE_CHECKOUT)
 @Controller('v1/service-subscriptions')
 export class ServiceSubscriptionsController {
