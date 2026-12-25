@@ -43,6 +43,7 @@ import { CommitmentsModule } from './commitments/commitments.module';
 import { ServiceApiModule } from './service-api/service-api.module';
 import { AccessModule } from './access/access.module';
 import { ProblemModule } from './common/problem/problem.module';
+import { SecurityEventsModule } from './security-events/security-events.module';
 
 @Module({
   imports: [
@@ -92,6 +93,7 @@ import { ProblemModule } from './common/problem/problem.module';
     CommitmentsModule,
     AccessModule,
     ProblemModule,
+    SecurityEventsModule,
   ],
   providers: [
     {

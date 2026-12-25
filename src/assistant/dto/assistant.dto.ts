@@ -41,13 +41,20 @@ export class GenerateFeaturesDto {
 }
 
 /**
+ * The longest chat message, in characters. One number for the DTO and the
+ * service: the DTO used to allow 32 000 while the service refused anything
+ * over 5000, after the stream had begun.
+ */
+export const ASSISTANT_MESSAGE_MAX_LENGTH = 5000;
+
+/**
  * Body for POST /v1/assistant/chat. The message is bounded before it becomes
  * model input — an unbounded body is billable tokens.
  */
 export class ChatDto {
   @IsString()
   @IsNotEmpty()
-  @MaxLength(32_000)
+  @MaxLength(ASSISTANT_MESSAGE_MAX_LENGTH)
   message!: string;
 
   @IsOptional()
