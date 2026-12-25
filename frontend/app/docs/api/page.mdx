@@ -144,6 +144,14 @@ providers, promo codes, funnel analytics
 
 `POST /webhooks/{one,lava,stripe,apple,google,crypto}`
 
+## Errors
+
+Every error of the REST API is an RFC 9457 problem document (`application/problem+json`): `type`,
+`title`, `status`, `detail`, `instance` and a `code` from a closed list, beside the members the
+response always had (`statusCode`, `message`, `error`). The codes, and the paths that answer in
+another protocol's shape (MCP, provider webhooks, x402, OAuth metadata), are in
+[Errors: problem details](/docs/problems).
+
 ## Outbox events (billing → your service)
 
 Every active `Service` with a `webhookUrl` receives all `billing.*` events as

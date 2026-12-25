@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getErrorMessage } from '@/lib/api-error'
+import { getErrorBodyStatus, getErrorMessage } from '@/lib/api-error'
 
 /**
  * Error text reaches the operator's screen, so it may only ever be what the API
@@ -25,5 +25,26 @@ describe('getErrorMessage', () => {
   it('handles values that are not objects', () => {
     expect(getErrorMessage('boom')).toBe('An error occurred')
     expect(getErrorMessage(null)).toBe('An error occurred')
+  })
+})
+
+/**
+ * Errors are RFC 9457 problem documents: `status` in the body is the HTTP
+ * status, a number. The assistant's action card used to read the action's
+ * state from it and would have shown "409" as a state.
+ */
+describe('getErrorBodyStatus', () => {
+  it('reads the action’s state from actionStatus', () => {
+    const err = { response: { status: 409, data: { status: 409, actionStatus: 'executed' } } }
+    expect(getErrorBodyStatus(err)).toBe('executed')
+  })
+
+  it('still reads a string status, as the API sent before', () => {
+    expect(getErrorBodyStatus({ response: { data: { status: 'expired' } } })).toBe('expired')
+  })
+
+  it('never takes the HTTP status for a state', () => {
+    expect(getErrorBodyStatus({ response: { data: { status: 409 } } })).toBeUndefined()
+    expect(getErrorBodyStatus(null)).toBeUndefined()
   })
 })
