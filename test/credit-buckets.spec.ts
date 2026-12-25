@@ -76,8 +76,16 @@ describe('credit buckets (integration)', () => {
     expect(sum._sum.amount ?? 0).toBe(b.balance);
     return { period: b.periodBalance, purchased: b.balance - b.periodBalance, total: b.balance };
   };
+  // In the order they were emitted: without an order the database answers in
+  // whatever order the rows lie in, which is not the order they were written
+  // once other suites have deleted rows of the same table.
   const events = async (type: string) =>
-    (await prisma.outboxEvent.findMany({ where: { eventType: type, serviceId } }))
+    (
+      await prisma.outboxEvent.findMany({
+        where: { eventType: type, serviceId },
+        orderBy: { createdAt: 'asc' },
+      })
+    )
       .map((e) => e.payload as any)
       .filter((p) => p.user_id === userId);
   const period = (n: number, orderId?: string) =>

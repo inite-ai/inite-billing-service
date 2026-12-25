@@ -421,13 +421,17 @@ describe('credit ledger invariants (integration)', () => {
       expect(await prisma.creditBalance.findFirst({ where: { userId, serviceId } })).toBeNull();
     });
 
-    it('under a key that was charged is still the replay of that charge', async () => {
+    it('under a key that was charged is answered by the key: another charge, so refused', async () => {
       await pack(10);
       const key = `k-${randomUUID()}`;
       await credits.consume({ userId, serviceId, amount: 4, idempotencyKey: key });
+      // Not the success of a charge of nothing: the key stands for the charge
+      // of 4, and nothing is not what it was used for.
       expect(
         await credits.consume({ userId, serviceId, amount: 0, idempotencyKey: key }),
-      ).toMatchObject({ success: true, replayed: true, remainingBalance: 6 });
+      ).toMatchObject({ success: false, conflict: true, remainingBalance: 6 });
+      expect(await rows('consume')).toHaveLength(1);
+      await state();
     });
 
     it('a hold of nothing keeps its row: it is found by its key', async () => {
