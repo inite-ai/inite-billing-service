@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
-import { PrismaService } from '../services/prisma.service';
 import { ConnectorRegistry } from './connector-registry.service';
 
 /**
@@ -10,7 +9,7 @@ import { ConnectorRegistry } from './connector-registry.service';
  */
 @Module({
   imports: [DiscoveryModule],
-  providers: [PrismaService, ConnectorRegistry],
+  providers: [ConnectorRegistry],
   exports: [ConnectorRegistry],
 })
 export class ConnectorsModule {}

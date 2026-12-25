@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { WebhooksController } from './webhooks.controller';
 import { WebhooksService } from './webhooks.service';
-import { PrismaService } from '../common/services/prisma.service';
 
 @Module({
   imports: [
@@ -11,7 +10,7 @@ import { PrismaService } from '../common/services/prisma.service';
     }),
   ],
   controllers: [WebhooksController],
-  providers: [WebhooksService, PrismaService],
+  providers: [WebhooksService],
   exports: [WebhooksService],
 })
 // The controller resolves each rail's connector via the global

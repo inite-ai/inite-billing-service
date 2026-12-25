@@ -4,7 +4,6 @@ import { AssistantService } from './assistant.service';
 import { ActionRegistryService } from './actions/action-registry';
 import { AssistantActionsService } from './actions/assistant-actions.service';
 import { AssistantActionsController } from './actions/assistant-actions.controller';
-import { PrismaService } from '../common/services/prisma.service';
 import { ConversationsModule } from '../conversations/conversations.module';
 import { FunnelModule } from '../funnel/funnel.module';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
@@ -40,7 +39,6 @@ import { AssistantBudgetAdminController } from './assistant-budget-admin.control
     AssistantActionsService,
     AssistantBudgetService,
     AssistantBudgetSettingsService,
-    PrismaService,
   ],
   exports: [AssistantService],
 })

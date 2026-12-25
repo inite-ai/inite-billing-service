@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { PrismaService } from '../common/services/prisma.service';
 import { AdaptersModule } from '../adapters/adapters.module';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { WalletController } from './wallet.controller';
@@ -45,7 +44,6 @@ import { KeySealBackfill } from './key-seal-backfill';
     AgentPaymentsService,
     WalletMerchantsService,
     ServiceAuthGuard,
-    PrismaService,
     JwtAuthGuard,
     AgentTokenGuard,
     SelfAgentWalletService,

@@ -135,10 +135,14 @@ Notes:
   Postgres will not copy a database in use, and the run then builds its copy
   from the migrations instead (slower by one `migrate deploy`).
 - `npx jest` runs two workers (`maxWorkers` in `package.json`); CI and
-  `npm test` stay `--runInBand`. More workers run out of Postgres connections
-  before they run out of cores: every module that provides `PrismaService`
-  gets its own client, so one test application holds about 33 connections of
-  the server's 100.
+  `npm test` stay `--runInBand`.
+- One database client per application: `PrismaService` is provided by the
+  global `DatabaseModule` (`src/common/database/`) and by nothing else, so a
+  module injects it without listing it in `providers` — a second listing is a
+  second connection pool, and `test/single-database-client.spec.ts` fails on
+  it. The pool's size and wait are in `src/common/database/pool.ts`; a
+  `DATABASE_URL` that sets `connection_limit` keeps its own (the test runs
+  use 5).
 - Without a database, 84 of 95 unit suites still pass; the DB-backed ones
   (treasury, wallet*, x402, key-seal, settlement, referral-levels,
   item-entitlements…) and every e2e suite need Postgres. CI runs them all.
@@ -157,7 +161,7 @@ request → main.ts (helmet, ValidationPipe) + global ThrottlerGuard (app.module
         → controller (src/<module>/*.controller.ts, routes under /v1/…)
         → guard: JwtAuthGuard (user JWT) | ServiceAuthGuard (x-api-key) | JwtOrServiceGuard | RolesGuard + @Roles('admin') (platform operator: `platform_role: "superadmin"`, see src/auth/platform-operator.ts)
         → AccessPolicyInterceptor (src/access/): compares the caller with the route's `@Access(...)`; mode is the runtime setting ACCESS_POLICY_MODE (observe by default: record only), see docs/operations.md#access-policy-mode
-        → service → PrismaService ($transaction for multi-step writes)
+        → service → PrismaService (the one client, from DatabaseModule; $transaction for multi-step writes)
         → PaymentOrchestratorService.applyStateTransition → order/subscription/entitlement/credit side effects
         → OutboxService (billing.* events) → workers/outbox.processor → POST to each Service.webhookUrl
 ```

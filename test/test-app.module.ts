@@ -3,6 +3,7 @@ import { APP_FILTER } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
 import { ScheduleModule } from '@nestjs/schedule';
+import { DatabaseModule } from '../src/common/database/database.module';
 import { LockModule } from '../src/common/locks/lock.module';
 import { AnthropicModule } from '../src/common/anthropic/anthropic.module';
 import { AuthModule } from '../src/auth/auth.module';
@@ -41,6 +42,8 @@ import { OneAdapter } from '../src/adapters/one/one.adapter';
       isGlobal: true,
       envFilePath: '.env.test',
     }),
+    // First of the modules that hold a client: closed last (database.module.ts).
+    DatabaseModule,
     ScheduleModule.forRoot(),
     LockModule,
     BullModule.forRootAsync({

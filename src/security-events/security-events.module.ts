@@ -2,7 +2,6 @@ import { Global, Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { AccessModule } from '../access/access.module';
 import { AuthModule } from '../auth/auth.module';
-import { PrismaService } from '../common/services/prisma.service';
 import { AdminActionInterceptor } from './admin-action.interceptor';
 import { SecurityEventsAdminController } from './security-events-admin.controller';
 import { SecurityEventsRetention } from './security-events.retention';
@@ -21,7 +20,6 @@ import { SecurityEventsStore } from './security-events.store';
   imports: [AuthModule, AccessModule],
   controllers: [SecurityEventsAdminController],
   providers: [
-    PrismaService,
     SecurityEventsStore,
     SecurityEventsService,
     SecurityEventsSettingsService,

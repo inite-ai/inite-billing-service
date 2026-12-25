@@ -9,7 +9,6 @@ import { CreditHoldsSweeper } from './credit-holds.sweeper';
 import { ServiceCallerGuard } from './service-caller.guard';
 import { ServiceAuthGuard } from '../auth/guards/service-auth.guard';
 import { ServiceCreditGrantsService } from './service-credit-grants.service';
-import { PrismaService } from '../common/services/prisma.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OutboxModule } from '../outbox/outbox.module';
 // Provided here, not imported with ServiceApiModule: that module reaches the
@@ -30,7 +29,6 @@ import { ServiceTokenGuard } from '../service-api/service-token.guard';
     ServiceCallerGuard,
     CreditHoldsService,
     CreditHoldsSweeper,
-    PrismaService,
   ],
   exports: [CreditsService, MeteringService, CreditHoldsService],
 })

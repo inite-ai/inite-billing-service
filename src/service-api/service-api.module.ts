@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { PrismaService } from '../common/services/prisma.service';
 import { CheckoutModule } from '../checkout/checkout.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { ServiceTokenGuard } from './service-token.guard';
@@ -10,7 +9,7 @@ import { ServiceCheckoutController } from './service-checkout.controller';
 @Module({
   imports: [CheckoutModule, WalletModule],
   controllers: [ServiceCheckoutController],
-  providers: [PrismaService, ServiceTokenGuard, SessionLinksService],
+  providers: [ServiceTokenGuard, SessionLinksService],
   exports: [ServiceTokenGuard, SessionLinksService],
 })
 export class ServiceApiModule {}

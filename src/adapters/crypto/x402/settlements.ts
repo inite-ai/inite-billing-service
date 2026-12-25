@@ -1,4 +1,4 @@
-import type { X402Payment } from '@prisma/client';
+import type { Prisma, X402Payment } from '@prisma/client';
 import { PrismaService } from '../../../common/services/prisma.service';
 import { loadCryptoSettings } from '../crypto-config';
 import { DecodedPayment, X402Error, X402_CHAIN } from './protocol';
@@ -149,7 +149,12 @@ export class Settlements {
       return await this.prisma.$transaction(
         async (tx) => {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(${RELAYER_LOCK})`;
-          const spent = await this.spentSince(new Date(Date.now() - DAY_MS));
+          // Read on the transaction's own connection. Through the pool, the
+          // holder of the lock asked for a second connection while every
+          // waiter on the lock held one: with the pool full of waiters nobody
+          // moved until a timeout. The rows read are committed either way,
+          // since a submit commits before the next one takes the lock.
+          const spent = await this.spentSince(new Date(Date.now() - DAY_MS), tx);
           const sent = await send(spent);
           await tx.x402Payment.update({
             where: { id: claimId },
@@ -233,7 +238,7 @@ export class Settlements {
 
   /** Throws an {@link X402Error} when no settlement can go out now: fees, or the day's budget. */
   async assertCanSettle(relayer: Relayer): Promise<void> {
-    await relayer.assertCanSend(await this.spentSince(new Date(Date.now() - DAY_MS)));
+    await relayer.assertCanSend(await this.spentSince(new Date(Date.now() - DAY_MS), this.prisma));
   }
 
   /**
@@ -299,8 +304,8 @@ export class Settlements {
     return changed;
   }
 
-  private async spentSince(since: Date): Promise<bigint> {
-    const rows = await this.prisma.x402Payment.findMany({
+  private async spentSince(since: Date, db: Prisma.TransactionClient): Promise<bigint> {
+    const rows = await db.x402Payment.findMany({
       where: { createdAt: { gte: since }, feeWei: { not: null } },
       select: { feeWei: true },
     });
