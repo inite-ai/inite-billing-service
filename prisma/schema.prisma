@@ -818,6 +818,13 @@ model CreditBalance {
   /// rest is purchased and does not.
   periodBalance Int @default(0) @map("period_balance")
 
+  /// How many periods this balance has started: one more at every turnover,
+  /// behind the row lock. A hold records the number it was taken in, and
+  /// reads a higher one here as "my period has ended". A counter, because
+  /// two rows' `created_at` can be the same millisecond and cannot say which
+  /// came first.
+  periodSeq Int @default(0) @map("period_seq")
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 

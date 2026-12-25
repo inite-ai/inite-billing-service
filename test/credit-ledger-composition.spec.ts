@@ -136,7 +136,7 @@ describe('credit ledger: idempotency, operator debits and expiry together (integ
         expect.objectContaining({
           amount: -70,
           orderId: next,
-          metadata: { expiredGrantId: (await grantOf(first)).id },
+          metadata: expect.objectContaining({ expiredGrantId: (await grantOf(first)).id }),
         }),
       ]);
       expect(await rows('grant')).toHaveLength(2);
@@ -204,7 +204,10 @@ describe('credit ledger: idempotency, operator debits and expiry together (integ
       expect(await state()).toEqual({ period: 50, purchased: 0, total: 50, granted: 70, used: 20 });
       const [trialRow] = await rows('grant');
       expect(await rows('reset')).toEqual([
-        expect.objectContaining({ amount: -80, metadata: { expiredGrantId: trialRow.id } }),
+        expect.objectContaining({
+          amount: -80,
+          metadata: expect.objectContaining({ expiredGrantId: trialRow.id }),
+        }),
       ]);
       expect(await rows('grant')).toHaveLength(2);
     });
@@ -402,7 +405,7 @@ describe('credit ledger: idempotency, operator debits and expiry together (integ
       expect(await rows('reset')).toEqual([
         expect.objectContaining({
           amount: -70,
-          metadata: { expiredGrantId: (await grantOf(first)).id },
+          metadata: expect.objectContaining({ expiredGrantId: (await grantOf(first)).id }),
         }),
       ]);
     });

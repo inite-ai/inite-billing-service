@@ -218,6 +218,10 @@ export class CreditGrants {
       // negative period bucket (a refunded grant that was already spent) is a
       // debt the new grant settles.
       const expired = periodLeft(balance.periodBalance);
+      // Every row of a turnover names the period it ends (`endsPeriod`, the
+      // count before this turnover adds one), so that what is asked later of
+      // a refund, "did this turnover come after it", is answered by count
+      // and not by two rows' times (see `expiredOfHold`).
       // One row per grant the expired credits belonged to, so that a refund
       // of any of them finds what it has already lost. Stamped whole on the
       // latest grant, as it used to be, a period with two grants in it (a
@@ -232,7 +236,7 @@ export class CreditGrants {
             type: TURNOVER_ROW,
             description: `Period reset: ${part.amount} credits expired`,
             orderId: data.orderId ?? null,
-            metadata: { expiredGrantId: part.grantId },
+            metadata: { expiredGrantId: part.grantId, endsPeriod: balance.periodSeq },
           },
         });
       }
@@ -254,6 +258,7 @@ export class CreditGrants {
             // it ends (see `expiredOfHold`). The new grant settles it for now.
             metadata: {
               expiredGrantId: null,
+              endsPeriod: balance.periodSeq,
               ...(balance.periodBalance < 0 ? { periodDebt: -balance.periodBalance } : {}),
             },
           },
@@ -268,6 +273,9 @@ export class CreditGrants {
           periodBalance: { increment: change },
           // Expired credits leave `totalGranted`, so balance = granted - used.
           totalGranted: { increment: change },
+          // The turnover, counted: an open hold compares this with the
+          // number it was taken in.
+          periodSeq: { increment: 1 },
           resetsAt: data.resetsAt,
         },
       });
@@ -372,7 +380,12 @@ export class CreditGrants {
           type: 'purchase_reversal',
           description: data.reason ?? `Revoked: order ${data.orderId} refunded`,
           orderId: data.orderId,
-          metadata: grant ? { grantId: grant.id } : {},
+          // The period the refund was made in, behind the lock: a turnover
+          // that ends this period or a later one came after the refund.
+          metadata: {
+            ...(grant ? { grantId: grant.id } : {}),
+            revokedInPeriod: balance.periodSeq,
+          },
         },
       });
 

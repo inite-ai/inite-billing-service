@@ -280,7 +280,10 @@ describe('credit ledger invariants (integration)', () => {
       expect(await state()).toEqual({ period: 50, purchased: 0, total: 50, granted: 50, used: 0 });
       // The marker is a reset of nothing; it names no grant.
       expect(await rows('reset')).toEqual([
-        expect.objectContaining({ amount: 0, metadata: { expiredGrantId: null } }),
+        expect.objectContaining({
+          amount: 0,
+          metadata: expect.objectContaining({ expiredGrantId: null }),
+        }),
       ]);
     });
 
@@ -388,7 +391,7 @@ describe('credit ledger invariants (integration)', () => {
           type: 'reset',
           description: 'Period reset: 70 credits expired',
           orderId: next,
-          metadata: { expiredGrantId: grant.id },
+          metadata: expect.objectContaining({ expiredGrantId: grant.id }),
         }),
       ]);
       await state();
