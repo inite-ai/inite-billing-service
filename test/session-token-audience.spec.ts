@@ -286,6 +286,12 @@ describe('REST session routes and tokens issued for another resource', () => {
         if (refused(res) || res.status === 401) {
           // The MCP endpoint asks for its own audience, as it always did.
           if (route.key === 'ALL /mcp' && res.status === 401) continue;
+          // A session, but this route is for a service key or an operator.
+          if (
+            route.guards.includes('ServiceOrOperatorGuard') &&
+            res.body?.reason === 'not_operator'
+          )
+            continue;
           turnedAway.push(`${kind}: ${route.key} → ${res.status}`);
         }
       }

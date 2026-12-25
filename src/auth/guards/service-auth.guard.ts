@@ -1,5 +1,6 @@
 import { Injectable, CanActivate, ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../../common/services/prisma.service';
+import { findServiceByKey } from '../service-key';
 
 @Injectable()
 export class ServiceAuthGuard implements CanActivate {
@@ -13,9 +14,7 @@ export class ServiceAuthGuard implements CanActivate {
       throw new UnauthorizedException('Missing x-api-key header');
     }
 
-    const service = await this.prisma.service.findUnique({
-      where: { apiKey },
-    });
+    const service = await findServiceByKey(this.prisma, apiKey, 'service');
 
     if (!service) {
       throw new UnauthorizedException('Invalid API key');

@@ -58,6 +58,8 @@ const GUARD_ADMITS: Record<string, DoorKind[]> = {
   AgentTokenGuard: ['token'],
   SelfAgentGuard: ['token'],
   RolesGuard: [],
+  // Narrows too, and is what makes a session behind it an operator's.
+  ServiceOrOperatorGuard: ['operator'],
   NoDemoGuard: [],
   McpResourceGuard: [],
   McpGatewayResourceGuard: [],
@@ -71,7 +73,8 @@ function admitted(route: RouteRecord): Set<DoorKind> {
 /**
  * Guards that let in any token the identity provider signed for any accepted
  * audience. A policy beside one of them names fewer callers than it admits,
- * unless the route is an operator's (RolesGuard narrows it to the claim).
+ * unless the route is an operator's (RolesGuard narrows it to the claim) or a
+ * service key's or an operator's (ServiceOrOperatorGuard does).
  */
 const ADMITS_ANY_TOKEN = [
   'JwtAuthGuard',
@@ -82,6 +85,10 @@ const ADMITS_ANY_TOKEN = [
 
 const operatorOnly = (route: RouteRecord) =>
   route.guards.includes('RolesGuard') && route.roles.includes('admin');
+
+/** A service key or an operator: JwtOrServiceGuard narrowed by ServiceOrOperatorGuard. */
+const keyOrOperator = (route: RouteRecord) =>
+  route.guards.join() === 'JwtOrServiceGuard,ServiceOrOperatorGuard';
 
 /** Why this declaration cannot be true of this route as it is guarded, or nothing. */
 function contradictions(route: RouteRecord): string[] {
@@ -94,7 +101,17 @@ function contradictions(route: RouteRecord): string[] {
     }
   }
   const kinds = policy.map((d) => d.door);
-  if (
+  if (route.guards.includes('ServiceOrOperatorGuard')) {
+    const keyAndOperator =
+      kinds.length === 2 &&
+      kinds.includes('operator') &&
+      policy.some((d) => d.door === 'machine' && d.credential === 'key');
+    if (!keyOrOperator(route) || !keyAndOperator) {
+      problems.push(
+        'a key-or-operator route is JwtOrServiceGuard + ServiceOrOperatorGuard, and declares those two doors',
+      );
+    }
+  } else if (
     operatorOnly(route) !== kinds.includes('operator') ||
     (operatorOnly(route) && kinds.length > 1)
   ) {
@@ -214,7 +231,7 @@ describe('access policy', () => {
 
   it('marks as a target every policy beside a guard that admits any token', () => {
     const unmarked = routes
-      .filter((r) => r.policy && r.enforced !== false && !operatorOnly(r))
+      .filter((r) => r.policy && r.enforced !== false && !operatorOnly(r) && !keyOrOperator(r))
       .filter((r) => r.guards.some((g) => ADMITS_ANY_TOKEN.includes(g)))
       .map((r) => `${r.key}: [${r.guards.join(', ')}] admits more than the policy names`);
     expect(unmarked).toEqual([]);

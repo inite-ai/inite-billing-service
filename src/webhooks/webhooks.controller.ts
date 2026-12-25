@@ -1,3 +1,4 @@
+import { emitSecurityEvent } from '../security-events/emit';
 import {
   Controller,
   Post,
@@ -103,6 +104,7 @@ export class WebhooksController {
     const verified = await connector.verifyWebhook({ rawBody, headers, config, payload });
     if (!verified) {
       this.logger.warn(`${rail} webhook verification failed`);
+      emitSecurityEvent({ event: 'webhook.signature_failed', rail, request: req as any });
       throw new ForbiddenException('Invalid webhook');
     }
 

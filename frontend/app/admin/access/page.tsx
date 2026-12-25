@@ -8,6 +8,7 @@ import api from '@/lib/api'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
+import { Input } from '@/components/ui/Input'
 import { Table, Thead, Tbody, Tr, Th, Td } from '@/components/ui/Table'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { ErrorState } from '@/components/ui/ErrorState'
@@ -42,6 +43,28 @@ interface WouldDeny {
   }[]
 }
 
+const USER_LIMITS = ['requestsPerHour', 'requestsPerDay', 'tokensPerDay'] as const
+const DEMO_LIMITS = [
+  'demoRequestsPerHour',
+  'demoRequestsPerDay',
+  'demoTokensPerDay',
+  'demoAddressRequestsPerHour',
+] as const
+type BudgetField = (typeof USER_LIMITS)[number] | (typeof DEMO_LIMITS)[number]
+type BudgetLimits = Record<BudgetField, number>
+
+/** The assistant chat budget: GET /v1/admin/assistant/budget. */
+interface AssistantBudget {
+  limits: BudgetLimits
+  defaults: BudgetLimits
+  max: BudgetLimits
+  updatedAt: string | null
+  shared: boolean
+}
+
+const asText = (limits: BudgetLimits) =>
+  Object.fromEntries(Object.entries(limits).map(([field, n]) => [field, String(n)])) as Record<BudgetField, string>
+
 /** '' in a group's select: no override, the group follows the general mode. */
 const INHERIT = ''
 
@@ -61,6 +84,15 @@ export default function AdminAccessPage() {
   const [legacy, setLegacy] = useState<'on' | 'off'>('on')
   const [legacyStored, setLegacyStored] = useState<'on' | 'off'>('on')
   const [savingLegacy, setSavingLegacy] = useState(false)
+  // The assistant chat budget. Absent when the API does not have it (yet).
+  const [budget, setBudget] = useState<AssistantBudget | null>(null)
+  const [budgetText, setBudgetText] = useState<Record<BudgetField, string> | null>(null)
+  const [savingBudget, setSavingBudget] = useState(false)
+
+  const applyBudget = (b: AssistantBudget) => {
+    setBudget(b)
+    setBudgetText(asText(b.limits))
+  }
 
   const apply = (s: AccessSettings) => {
     setSettings(s)
@@ -81,6 +113,13 @@ export default function AdminAccessPage() {
       setLegacy(p.data.legacyMembers)
       setLegacyStored(p.data.legacyMembers)
       setCounts(c.data)
+      // On its own: the rest of the page does not depend on it.
+      try {
+        applyBudget((await api.get('/v1/admin/assistant/budget')).data)
+      } catch {
+        setBudget(null)
+        setBudgetText(null)
+      }
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
       setLoadError(getErrorMessage(err, tc('loadFailed')))
@@ -126,6 +165,47 @@ export default function AdminAccessPage() {
       setSavingLegacy(false)
     }
   }
+
+  const budgetValue = (field: BudgetField): number | null => {
+    const raw = budgetText?.[field]?.trim() ?? ''
+    if (!/^\d+$/.test(raw)) return null
+    const n = Number(raw)
+    return budget && n <= budget.max[field] ? n : null
+  }
+  const budgetFields = [...USER_LIMITS, ...DEMO_LIMITS]
+  const budgetValid = budgetFields.every((field) => budgetValue(field) !== null)
+  const budgetDirty = !!budget && budgetFields.some((field) => budgetValue(field) !== budget.limits[field])
+
+  const saveBudget = async () => {
+    if (!budget || !budgetValid) return
+    setSavingBudget(true)
+    try {
+      const limits = Object.fromEntries(budgetFields.map((field) => [field, budgetValue(field)]))
+      applyBudget((await api.put('/v1/admin/assistant/budget', limits)).data)
+      toast.success(t('assistantBudget.saved'))
+    } catch (e: unknown) {
+      toast.error(getErrorMessage(e, t('saveFailed')))
+    } finally {
+      setSavingBudget(false)
+    }
+  }
+
+  const budgetInput = (field: BudgetField) => (
+    <div key={field}>
+      <Input
+        label={t(`assistantBudget.fields.${field}`)}
+        inputMode="numeric"
+        value={budgetText?.[field] ?? ''}
+        onChange={(e) => setBudgetText((current) => (current ? { ...current, [field]: e.target.value } : current))}
+        error={budget && budgetValue(field) === null ? t('assistantBudget.invalid', { max: budget.max[field] }) : undefined}
+      />
+      {budget && (
+        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          {t('assistantBudget.default', { value: budget.defaults[field] })}
+        </p>
+      )}
+    </div>
+  )
 
   const modeOptions = (settings?.modes ?? ['off', 'observe', 'enforce']).map((m) => ({
     value: m,
@@ -176,6 +256,32 @@ export default function AdminAccessPage() {
               </Button>
             </div>
           </Card>
+          {budget && budgetText && (
+            <Card>
+              <div className="p-5 space-y-4">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">{t('assistantBudget.title')}</h2>
+                <p className="text-sm text-slate-500 dark:text-slate-400">{t('assistantBudget.help')}</p>
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">{t('assistantBudget.users')}</h3>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{USER_LIMITS.map(budgetInput)}</div>
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">{t('assistantBudget.demo')}</h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400">{t('assistantBudget.demoHelp')}</p>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{DEMO_LIMITS.map(budgetInput)}</div>
+                {!budget.shared && (
+                  <p className="text-sm text-amber-600 dark:text-amber-400">{t('assistantBudget.notShared')}</p>
+                )}
+                <div className="flex items-center gap-4">
+                  <Button onClick={saveBudget} loading={savingBudget} disabled={!budgetDirty || !budgetValid}>
+                    {t('assistantBudget.save')}
+                  </Button>
+                  {budget.updatedAt && (
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {t('updatedAt', { at: new Date(budget.updatedAt).toLocaleString() })}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </Card>
+          )}
           <Card>
             <div className="p-5 space-y-4">
               <div className="max-w-sm">

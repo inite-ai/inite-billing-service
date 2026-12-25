@@ -25,6 +25,7 @@ import { AdminModule } from '../src/admin/admin.module';
 import { SubscriptionLifecycleModule } from '../src/subscription-lifecycle/subscription-lifecycle.module';
 import { CommitmentsModule } from '../src/commitments/commitments.module';
 import { AccessModule } from '../src/access/access.module';
+import { SecurityEventsModule } from '../src/security-events/security-events.module';
 import { ProblemDetailsFilter } from '../src/common/problem/problem.filter';
 import { MockOneAdapter } from './mocks/one-adapter.mock';
 import { PaymentOrchestratorService } from '../src/payment-orchestrator/payment-orchestrator.service';
@@ -74,6 +75,8 @@ import { OneAdapter } from '../src/adapters/one/one.adapter';
     CommitmentsModule,
     // Observe by default: every e2e suite also runs with the policy comparison on.
     AccessModule,
+    // Global, as in AppModule: the admin services record their changes through it.
+    SecurityEventsModule,
   ],
   providers: [
     // As in AppModule: every e2e suite also runs with errors as problem documents.

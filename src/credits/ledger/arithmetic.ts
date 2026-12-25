@@ -1,0 +1,92 @@
+/**
+ * The arithmetic of the two buckets a balance is made of: the period's
+ * credits, which expire, and the purchased ones, which do not. `balance` is
+ * the total of both. Whole credits in, whole credits out, nothing read or
+ * written here.
+ */
+
+/** What is left of the period to expire or to spend: a bucket in debt holds nothing. */
+export function periodLeft(periodBalance: number | null | undefined): number {
+  return Math.max(periodBalance ?? 0, 0);
+}
+
+/** The part of a charge that comes out of the period: the credits that expire are spent first. */
+export function periodShare(charge: number, periodBalance: number | null | undefined): number {
+  return Math.min(charge, periodLeft(periodBalance));
+}
+
+/** The units and tier a settle reports, for the charge row; nothing when it reports none. */
+export function actualUsage(data: { units?: number; modelTier?: string }) {
+  return {
+    ...(Number.isInteger(data.units) && data.units! > 0 ? { units: data.units } : {}),
+    ...(data.modelTier ? { modelTier: data.modelTier } : {}),
+  };
+}
+
+/**
+ * What a hold took from the period, as its row recorded it, never more than
+ * the hold itself. A row that recorded nothing readable took from purchased
+ * credits.
+ */
+export function heldFromPeriod(metadata: unknown, held: number): number {
+  const recorded = Number((metadata as any)?.heldFromPeriod ?? 0);
+  return Number.isInteger(recorded) ? Math.min(Math.max(recorded, 0), held) : 0;
+}
+
+/**
+ * What a hold is settled for: `actual` clamped to what was held, so a settle
+ * can never charge more than the hold; an amount that is not whole settles
+ * for all of it.
+ */
+export function settledCharge(actual: number, held: number): number {
+  return Number.isInteger(actual) ? Math.min(Math.max(actual, 0), held) : held;
+}
+
+/**
+ * Of the period's credits a hold took, what a charge of `charge` leaves to go
+ * back: the charge is counted against the period's credits first.
+ */
+export function periodLeftAfterCharge(fromPeriod: number, charge: number): number {
+  return fromPeriod - Math.min(charge, fromPeriod);
+}
+
+/**
+ * What goes back to the balance, and how much of it to the period, when
+ * `back` credits return of which `periodPart` came from the period. If the
+ * period turned over since, that part expired with it and is not put back.
+ */
+export function givenBack(
+  back: number,
+  periodPart: number,
+  turnedOver: boolean,
+): { give: number; toPeriod: number } {
+  return {
+    give: turnedOver ? back - periodPart : back,
+    toPeriod: turnedOver ? 0 : periodPart,
+  };
+}
+
+/**
+ * What an admin debit takes from the period: purchased credits first, only
+ * the rest comes out of the period.
+ */
+export function adminDebitFromPeriod(
+  balance: number,
+  periodBalance: number | null | undefined,
+  debit: number,
+): number {
+  const period = periodBalance ?? 0;
+  const purchased = Math.max(balance - period, 0);
+  return Math.max(debit - purchased, 0);
+}
+
+/**
+ * How much of a grant already expired with its period, by the reset rows that
+ * name it (their amounts are negative), never more than the amount revoked.
+ */
+export function expiredOfGrant(resets: Array<{ amount: number }>, amount: number): number {
+  return Math.min(
+    resets.reduce((sum, r) => sum - r.amount, 0),
+    amount,
+  );
+}

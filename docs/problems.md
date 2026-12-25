@@ -112,6 +112,17 @@ The status in the table is the usual one; `status` in the response is always the
 | `access_policy_unavailable` | 503 | Access could not be checked | Access to this route could not be checked; try again. |
 | `demo_read_only` | 403 | Demo session is read-only | A demo session can look but not change anything. Sign in with an account of your own. |
 
+### Assistant chat (`/v1/assistant/chat`)
+
+A refusal comes before the stream begins, with a `Retry-After` header; `retry_after` in the body
+is the same number of seconds. `limit` is one of `requests_per_hour`, `requests_per_day`,
+`tokens_per_day`, `address_requests_per_hour` (the last for demo sessions only).
+
+| `code` | Usual status | Title | What it means, what to do |
+|---|---|---|---|
+| `assistant_budget_exceeded` | 429 | Assistant limit reached | The requests or model tokens this account may use on the assistant chat in the hour or the day are used up. limit says which; wait the seconds in Retry-After (also in retry_after) before asking again. |
+| `assistant_budget_unavailable` | 503 | Assistant not available | The use of a demo session could not be counted, so the assistant did not answer. Try again after the seconds in Retry-After. |
+
 ### Credit holds (`/v1/credits/holds`)
 
 | `code` | Usual status | Title | What it means, what to do |
