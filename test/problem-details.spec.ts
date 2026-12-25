@@ -22,7 +22,7 @@ import { Test } from '@nestjs/testing';
 import { ThrottlerException } from '@nestjs/throttler';
 import { IsEmail, IsInt, IsString, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
-import { readFileSync, readdirSync, statSync } from 'fs';
+import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import * as request from 'supertest';
 import {
@@ -619,10 +619,10 @@ describe('errors as problem documents', () => {
     it('has every code a commitment refuses with', () => {
       const sources: string[] = [];
       const walk = (dir: string) => {
-        for (const name of readdirSync(dir)) {
-          const full = join(dir, name);
-          if (statSync(full).isDirectory()) walk(full);
-          else if (name.endsWith('.ts')) sources.push(readFileSync(full, 'utf8'));
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else if (entry.name.endsWith('.ts')) sources.push(readFileSync(full, 'utf8'));
         }
       };
       walk(join(__dirname, '../src'));
