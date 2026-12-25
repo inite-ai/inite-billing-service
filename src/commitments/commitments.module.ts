@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { AuthModule } from '../auth/auth.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { CreditsModule } from '../credits/credits.module';
 import { CheckoutModule } from '../checkout/checkout.module';
@@ -18,11 +18,17 @@ import {
 
 /** Money held against a promise (docs/commitments.md). */
 @Module({
-  imports: [OutboxModule, CreditsModule, CheckoutModule, WalletModule, ServiceApiModule],
+  imports: [
+    AuthModule,
+    OutboxModule,
+    CreditsModule,
+    CheckoutModule,
+    WalletModule,
+    ServiceApiModule,
+  ],
   // The public routes first: `charities` and `mine` must not be read as `:id`.
   controllers: [CommitmentsPublicController, CommitmentsAdminController, CommitmentsController],
   providers: [
-    JwtAuthGuard,
     CommitmentsService,
     CommitmentScheduler,
     CharitiesService,

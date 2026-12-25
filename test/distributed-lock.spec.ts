@@ -7,10 +7,7 @@ import { DistributedLockService } from '../src/common/locks/distributed-lock.ser
  */
 describe('DistributedLockService', () => {
   const withRedis = (redis: any) => {
-    const svc = new DistributedLockService({ get: () => 'redis://localhost:6379' } as any);
-    (svc as any).redis = redis;
-    (svc as any).resolved = true;
-    return svc;
+    return new DistributedLockService({ client: redis } as any);
   };
 
   it('runs the body and releases when it wins the lock', async () => {
@@ -67,7 +64,7 @@ describe('DistributedLockService', () => {
   });
 
   it('runs without a lock when REDIS_URL is unset (single-instance mode)', async () => {
-    const svc = new DistributedLockService({ get: () => undefined } as any);
+    const svc = new DistributedLockService({ client: null } as any);
     const fn = jest.fn().mockResolvedValue(undefined);
 
     const ran = await svc.runWithLock('job', 60_000, fn);

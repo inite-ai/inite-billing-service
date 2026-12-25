@@ -25,6 +25,7 @@ describe('checkout: a period paid once', () => {
       {} as any,
       { track: jest.fn() } as any,
       { get: () => undefined } as any,
+      { client: null } as any,
     );
     return { service, prisma };
   };

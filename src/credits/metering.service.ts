@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
+import type Redis from 'ioredis';
+import { RedisService } from '../common/redis/redis.service';
 import { Prisma, MeteredFeature, FeatureQuota } from '@prisma/client';
 import { PrismaService } from '../common/services/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -30,27 +30,15 @@ export interface QuotaEvaluation {
 export class MeteringService {
   private readonly logger = new Logger(MeteringService.name);
   private readonly featureCache = new Map<string, { feature: MeteredFeature | null; at: number }>();
-  private redis: Redis | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
+    private readonly redis: RedisService,
     private readonly notificationsService: NotificationsService,
   ) {}
 
   private getRedis(): Redis | null {
-    if (this.redis) return this.redis;
-    const url = this.config.get<string>('REDIS_URL');
-    if (!url) return null;
-    try {
-      this.redis = new Redis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
-      this.redis.on('error', (err) =>
-        this.logger.warn(`Redis error (soft-cap dedupe): ${err.message}`),
-      );
-      return this.redis;
-    } catch {
-      return null;
-    }
+    return this.redis.client;
   }
 
   // ─── Feature resolution & pricing ───────────────────────────

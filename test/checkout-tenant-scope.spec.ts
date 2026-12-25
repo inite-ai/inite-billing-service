@@ -32,6 +32,7 @@ describe('checkout tenant scope', () => {
       {} as any,
       {} as any,
       {} as any,
+      { client: null } as any,
     );
   };
 

@@ -33,6 +33,7 @@ describe('the renewal pay page and its letters', () => {
     {} as any,
     {} as any,
     config,
+    { client: null } as any,
   );
   const db = new Proxy(prisma, {
     get: (target, key) =>

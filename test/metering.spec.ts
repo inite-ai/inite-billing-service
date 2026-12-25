@@ -36,7 +36,7 @@ describe('MeteringService', () => {
       },
       creditUsage: { groupBy: jest.fn() },
     };
-    mockConfig = { get: jest.fn().mockReturnValue(undefined) };
+    mockConfig = { client: null };
     mockNotifications = { notify: jest.fn().mockResolvedValue([]) };
     service = new MeteringService(mockPrisma, mockConfig, mockNotifications);
   });

@@ -10,12 +10,13 @@ import { AffiliatesModule } from '../affiliates/affiliates.module';
 import { PromoCodesModule } from '../promo-codes/promo-codes.module';
 import { FunnelModule } from '../funnel/funnel.module';
 import { RiskModule } from '../risk/risk.module';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { JwtOrServiceGuard } from '../auth/guards/jwt-or-service.guard';
+import { AuthModule } from '../auth/auth.module';
 import { CheckoutLinkOrJwtGuard, CheckoutLinkOrJwtOrServiceGuard } from './checkout-link.guard';
 
 @Module({
   imports: [
+    // The checkout link guards hand everything without a link to its guards.
+    AuthModule,
     CatalogModule,
     PaymentOrchestratorModule,
     AffiliatesModule,
@@ -28,9 +29,6 @@ import { CheckoutLinkOrJwtGuard, CheckoutLinkOrJwtOrServiceGuard } from './check
     CheckoutService,
     X402Service,
     OpenSalePolicy,
-    // The checkout link guards hand everything without a link to these.
-    JwtAuthGuard,
-    JwtOrServiceGuard,
     CheckoutLinkOrJwtGuard,
     CheckoutLinkOrJwtOrServiceGuard,
   ],

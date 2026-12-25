@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
 import { ScheduleModule } from '@nestjs/schedule';
 import { DatabaseModule } from '../src/common/database/database.module';
+import { RedisModule } from '../src/common/redis/redis.module';
 import { LockModule } from '../src/common/locks/lock.module';
 import { AnthropicModule } from '../src/common/anthropic/anthropic.module';
 import { AuthModule } from '../src/auth/auth.module';
@@ -44,6 +45,7 @@ import { OneAdapter } from '../src/adapters/one/one.adapter';
     }),
     // First of the modules that hold a client: closed last (database.module.ts).
     DatabaseModule,
+    RedisModule,
     ScheduleModule.forRoot(),
     LockModule,
     BullModule.forRootAsync({

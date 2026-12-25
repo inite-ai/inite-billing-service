@@ -126,6 +126,7 @@ describe('CheckoutService', () => {
       mockPromoCodes,
       mockFunnel,
       mockConfig,
+      { client: null } as any,
     );
   });
 

@@ -57,7 +57,7 @@ const DAY = 86_400_000;
 /** The start of a day, so an hour and a day begin together. */
 const T0 = 20_000 * DAY;
 
-const noRedis = { get: () => undefined } as any;
+const noRedis = { client: null } as any;
 
 class DownStore {
   shared = true;

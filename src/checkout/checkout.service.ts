@@ -11,7 +11,8 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
+import type Redis from 'ioredis';
+import { RedisService } from '../common/redis/redis.service';
 import { RiskService } from '../risk/risk.service';
 import { PrismaService } from '../common/services/prisma.service';
 import { CatalogService } from '../catalog/catalog.service';
@@ -77,7 +78,6 @@ export class CheckoutService {
   private static readonly IDEM_IN_FLIGHT = '__in_flight__';
   /** How long a claim survives if the request dies without releasing it. */
   private static readonly IDEM_IN_FLIGHT_SECONDS = 60;
-  private redis: Redis | null = null;
   private static readonly IDEM_TTL_SECONDS = 3600;
 
   constructor(
@@ -88,6 +88,7 @@ export class CheckoutService {
     private readonly promoCodesService: PromoCodesService,
     private readonly funnelService: FunnelService,
     private readonly configService: ConfigService,
+    private readonly redis: RedisService,
     @Optional() private readonly riskService?: RiskService,
     @Optional() private readonly openPolicy?: OpenSalePolicy,
   ) {}
@@ -98,18 +99,7 @@ export class CheckoutService {
    * in-process Map. Errors are logged, never thrown (idempotency is best-effort).
    */
   private getRedis(): Redis | null {
-    if (this.redis) return this.redis;
-    const url = this.configService.get<string>('REDIS_URL');
-    if (!url) return null;
-    try {
-      this.redis = new Redis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
-      this.redis.on('error', (err) =>
-        this.logger.warn(`Redis error (checkout idempotency): ${err.message}`),
-      );
-      return this.redis;
-    } catch {
-      return null;
-    }
+    return this.redis.client;
   }
 
   /**

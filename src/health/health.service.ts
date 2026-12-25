@@ -1,6 +1,5 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
+import { Injectable, Logger } from '@nestjs/common';
+import { RedisService } from '../common/redis/redis.service';
 import { PrismaService } from '../common/services/prisma.service';
 
 export interface DependencyCheck {
@@ -26,14 +25,12 @@ export interface ReadinessReport {
  * dependencies can actually fail.
  */
 @Injectable()
-export class HealthService implements OnModuleDestroy {
+export class HealthService {
   private readonly logger = new Logger(HealthService.name);
-  private redis: Redis | null = null;
-  private redisResolved = false;
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
+    private readonly redis: RedisService,
   ) {}
 
   async check(): Promise<ReadinessReport> {
@@ -57,7 +54,9 @@ export class HealthService implements OnModuleDestroy {
   }
 
   private async checkRedis(): Promise<DependencyCheck> {
-    const client = this.getRedis();
+    // The application's client: its 2 s connect and command timeouts are what
+    // keep a probe from hanging the endpoint it is reporting on.
+    const client = this.redis.client;
     // No REDIS_URL is a deliberate single-instance/dev configuration, not a
     // failure — queues and cron locks degrade in a documented way.
     if (!client) return { status: 'skipped' };
@@ -69,27 +68,5 @@ export class HealthService implements OnModuleDestroy {
       this.logger.warn(`readiness: redis down — ${error.message}`);
       return { status: 'down', error: error.message };
     }
-  }
-
-  private getRedis(): Redis | null {
-    if (this.redisResolved) return this.redis;
-    this.redisResolved = true;
-
-    const url = this.config.get<string>('REDIS_URL');
-    if (!url) return (this.redis = null);
-
-    this.redis = new Redis(url, {
-      maxRetriesPerRequest: 1,
-      lazyConnect: true,
-      // A probe must never hang the endpoint it is reporting on.
-      connectTimeout: 2000,
-      commandTimeout: 2000,
-    });
-    this.redis.on('error', (err) => this.logger.debug(`readiness redis error: ${err.message}`));
-    return this.redis;
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.redis?.quit().catch(() => undefined);
   }
 }

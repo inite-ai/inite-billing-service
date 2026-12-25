@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
 import { randomBytes } from 'crypto';
+import { RedisService } from '../redis/redis.service';
 
 /**
  * Redis-backed advisory lock so a `@Cron` job runs on ONE instance at a time.
@@ -19,27 +18,22 @@ import { randomBytes } from 'crypto';
 @Injectable()
 export class DistributedLockService {
   private readonly logger = new Logger(DistributedLockService.name);
-  private redis: Redis | null = null;
-  private resolved = false;
+  private warned = false;
 
   // Atomic check-and-delete so we only release a lock we still own (our token),
   // never one a later holder acquired after ours expired.
   private static readonly RELEASE_LUA =
     "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly redis: RedisService) {}
 
-  private getRedis(): Redis | null {
-    if (this.resolved) return this.redis;
-    this.resolved = true;
-    const url = this.config.get<string>('REDIS_URL');
-    if (!url) {
+  private getRedis() {
+    const client = this.redis.client;
+    if (!client && !this.warned) {
+      this.warned = true;
       this.logger.warn('REDIS_URL not set — cron locks disabled (single-instance mode)');
-      return (this.redis = null);
     }
-    this.redis = new Redis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
-    this.redis.on('error', (err) => this.logger.warn(`lock redis error: ${err.message}`));
-    return this.redis;
+    return client;
   }
 
   /**

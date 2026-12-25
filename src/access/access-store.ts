@@ -1,40 +1,26 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
+import { Injectable } from '@nestjs/common';
+import type Redis from 'ioredis';
+import { RedisService } from '../common/redis/redis.service';
 
 /**
  * Where the access-policy mode and the would-deny counters live: Redis, which
  * every instance shares. Without REDIS_URL (a single instance, or a test)
  * they live in this process.
  *
- * Nothing here may slow or fail a request: every command has a short timeout,
- * and the callers treat an error as "no answer".
+ * Nothing here may slow or fail a request: every command has a short timeout
+ * (REDIS_CLIENT_OPTIONS), and the callers treat an error as "no answer".
  */
 @Injectable()
-export class AccessStore implements OnModuleDestroy {
-  private readonly logger = new Logger(AccessStore.name);
-  private redis: Redis | null = null;
-  private resolved = false;
+export class AccessStore {
   private readonly values = new Map<string, string>();
   private readonly hashes = new Map<string, Map<string, number>>();
   /** When a hash kept in this process ends, for the ones written with `incrementBy`. */
   private readonly expiries = new Map<string, number>();
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly redis: RedisService) {}
 
   private client(): Redis | null {
-    if (this.resolved) return this.redis;
-    this.resolved = true;
-    const url = this.config.get<string>('REDIS_URL');
-    if (!url) return (this.redis = null);
-    this.redis = new Redis(url, {
-      maxRetriesPerRequest: 1,
-      lazyConnect: true,
-      connectTimeout: 2000,
-      commandTimeout: 2000,
-    });
-    this.redis.on('error', (err) => this.logger.debug(`access store redis error: ${err.message}`));
-    return this.redis;
+    return this.redis.client;
   }
 
   /** Whether the values are shared between instances. */
@@ -117,9 +103,5 @@ export class AccessStore implements OnModuleDestroy {
     if (!redis) return Object.fromEntries(this.live(key) ?? []);
     const raw = await redis.hgetall(key);
     return Object.fromEntries(Object.entries(raw).map(([field, n]) => [field, Number(n) || 0]));
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.redis?.quit().catch(() => undefined);
   }
 }

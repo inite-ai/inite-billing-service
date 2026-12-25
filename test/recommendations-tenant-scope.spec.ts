@@ -23,7 +23,10 @@ describe('recommendation tenant scoping', () => {
     };
     const config = { get: () => undefined } as any;
     const anthropicConfig = {} as any;
-    return { prisma, service: new RecommendationsService(prisma, config, anthropicConfig) };
+    return {
+      prisma,
+      service: new RecommendationsService(prisma, config, { client: null } as any, anthropicConfig),
+    };
   };
 
   const whereOf = (mock: jest.Mock) => mock.mock.calls[0][0].where;

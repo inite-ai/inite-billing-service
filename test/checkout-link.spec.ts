@@ -92,6 +92,7 @@ describe('checkout: paying through the link', () => {
       promo as any,
       funnel as any,
       config as any,
+      { client: null } as any,
     );
     return { service, prisma, promo };
   };

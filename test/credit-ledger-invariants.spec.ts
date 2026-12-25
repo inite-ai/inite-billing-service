@@ -467,7 +467,7 @@ describe('credit ledger invariants (integration)', () => {
       });
       const metering = new MeteringService(
         prisma as any,
-        { get: () => undefined } as any,
+        { client: null } as any,
         undefined as any,
       );
       const metered = new CreditsService(prisma as any, metering, outbox);

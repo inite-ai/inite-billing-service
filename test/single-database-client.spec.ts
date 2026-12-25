@@ -8,67 +8,15 @@
  * provided by `DatabaseModule` (global) and by nothing else, and these tests
  * are what keeps it so. They need no database.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { MODULE_METADATA } from '@nestjs/common/constants';
 import { AppModule } from '../src/app.module';
 import { DatabaseModule } from '../src/common/database/database.module';
 import { DATABASE_POOL, pooledDatabaseUrl } from '../src/common/database/pool';
 import { PrismaService } from '../src/common/services/prisma.service';
+import { modulesFrom, providersOf, sourceFiles } from './helpers/module-graph';
 import { TestAppModule } from './test-app.module';
-
-type ModuleClass = new (...args: never[]) => unknown;
-
-/** A member of `imports`: a class, a `forwardRef`, a dynamic module, or a promise of one. */
-function resolveImport(entry: any): { module: ModuleClass; providers: unknown[] } | undefined {
-  if (!entry) return undefined;
-  if (typeof entry.forwardRef === 'function') return resolveImport(entry.forwardRef());
-  if (typeof entry === 'function') return { module: entry, providers: [] };
-  if (typeof entry.module === 'function') {
-    return { module: entry.module, providers: entry.providers ?? [] };
-  }
-  return undefined;
-}
-
-const provides = (provider: any, token: unknown) =>
-  provider === token || (provider && typeof provider === 'object' && provider.provide === token);
-
-/** Every module reachable from `root`, with the providers it declares. */
-function modulesFrom(root: ModuleClass): Map<ModuleClass, unknown[]> {
-  const seen = new Map<ModuleClass, unknown[]>();
-  const visit = (module: ModuleClass, dynamicProviders: unknown[]) => {
-    const known = seen.get(module);
-    if (known) {
-      known.push(...dynamicProviders);
-      return;
-    }
-    seen.set(module, [
-      ...(Reflect.getMetadata(MODULE_METADATA.PROVIDERS, module) ?? []),
-      ...dynamicProviders,
-    ]);
-    for (const entry of Reflect.getMetadata(MODULE_METADATA.IMPORTS, module) ?? []) {
-      const resolved = resolveImport(entry);
-      if (resolved) visit(resolved.module, resolved.providers);
-    }
-  };
-  visit(root, []);
-  return seen;
-}
-
-function providersOf(root: ModuleClass, token: unknown): string[] {
-  return [...modulesFrom(root)]
-    .filter(([, providers]) => providers.some((provider) => provides(provider, token)))
-    .map(([module]) => module.name);
-}
-
-function sourceFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) sourceFiles(path, out);
-    else if (entry.name.endsWith('.ts')) out.push(path);
-  }
-  return out;
-}
 
 describe('one database client', () => {
   it('the walk over the module graph sees the modules of the application', () => {

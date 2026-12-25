@@ -40,6 +40,7 @@ describe('IDOR — Checkout Session Access', () => {
       { validatePromoCode: jest.fn() } as any,
       { track: jest.fn() } as any,
       { get: jest.fn().mockReturnValue('https://test.com') } as any,
+      { client: null } as any,
     );
   });
 

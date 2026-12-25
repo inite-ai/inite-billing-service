@@ -147,6 +147,7 @@ describe('the attempt that paid', () => {
         {} as any,
         { track: jest.fn() } as any,
         { get: () => undefined } as any,
+        { client: null } as any,
       );
       return { checkout, released };
     }
