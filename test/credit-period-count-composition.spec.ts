@@ -499,6 +499,82 @@ describe('credit ledger: the count of periods with refunds, debits and keys (int
     });
   });
 
+  describe('a turnover made by a release that does not count periods', () => {
+    /**
+     * As the previous release starts a period, beside this one during a
+     * deploy or after a rollback: the same rows without the period they end,
+     * and nothing added to the count.
+     */
+    const uncountedPeriod = async (n: number) => {
+      const before = (await rows('reset')).map((r) => r.id);
+      await period(n);
+      for (const row of await rows('reset')) {
+        if (before.includes(row.id)) continue;
+        const { endsPeriod: _ends, ...metadata } = row.metadata as Record<string, any>;
+        await prisma.creditUsage.update({ where: { id: row.id }, data: { metadata } });
+      }
+      await prisma.creditBalance.updateMany({
+        where: { userId, serviceId },
+        data: { periodSeq: { decrement: 1 } },
+      });
+    };
+
+    it('ends the period of a hold that recorded its number: what the hold kept expires', async () => {
+      await period(100);
+      const key = await hold(60);
+      await uncountedPeriod(50);
+      expect(await periodSeq()).toBe(1);
+      expect((await rows('hold'))[0].metadata).toMatchObject({ heldInPeriod: 1 });
+
+      // Not 110: the count did not move, the turnover's own row says it happened.
+      expect(await release(key)).toEqual({ period: 50, total: 50, granted: 50, used: 0 });
+      expect(await rows('expired')).toEqual([expect.objectContaining({ amount: -60 })]);
+    });
+
+    it('settled for less: the charge stays, the rest expires', async () => {
+      await period(100);
+      const key = await hold(60);
+      await uncountedPeriod(50);
+
+      expect(await settle(key, 20)).toEqual({ period: 50, total: 50, granted: 70, used: 20 });
+      expect(await rows('expired')).toEqual([expect.objectContaining({ amount: -40 })]);
+    });
+
+    it('does not end the period of a hold taken after it', async () => {
+      await period(100);
+      await uncountedPeriod(50);
+      const key = await hold(30);
+      expect((await rows('hold'))[0].metadata).toMatchObject({ heldInPeriod: 1 });
+
+      expect(await release(key)).toEqual({ period: 50, total: 50, granted: 50, used: 0 });
+      expect(await rows('expired')).toEqual([]);
+    });
+
+    it('a hold before it and a hold after it, then a counted turnover: both periods have ended', async () => {
+      await period(100);
+      const first = await hold(60);
+      await uncountedPeriod(50);
+      const second = await hold(30);
+      expect(await release(first)).toEqual({ period: 20, total: 20, granted: 50, used: 30 });
+      await period(40);
+      expect(await periodSeq()).toBe(2);
+
+      expect(await release(second)).toEqual({ period: 40, total: 40, granted: 40, used: 0 });
+    });
+
+    it("with a refund of the hold's grant before it: the debt it settled is given back once", async () => {
+      const final = await otherOrder(async (endFirst) => {
+        const order = await period(100);
+        const key = await hold(30);
+        if (endFirst) await release(key);
+        await refund(order);
+        await uncountedPeriod(50);
+        return endFirst ? state() : release(key);
+      });
+      expect(final).toEqual({ period: 50, total: 50, granted: 50, used: 0 });
+    });
+  });
+
   describe('one charge per idempotencyKey, across a turnover', () => {
     const service = (): RequestUser => ({ userId: 'svc', roles: [], isService: true, serviceId });
     const consume = (body: Partial<ConsumeCreditsDto>) =>

@@ -85,6 +85,13 @@ export async function holdsPeriodCredits(db: any, balanceId: string): Promise<bo
  *
  * A hold written before the counter existed recorded no number and is told
  * by time, as it was.
+ *
+ * A turnover made by a release that does not count periods adds nothing to
+ * the number. Such a release serves beside this one for about a minute at the
+ * deploy that brings the counter in, and for as long as a rollback lasts. Its
+ * `reset` rows are known by what they lack, the period they end
+ * (`endsPeriod`), and one of those newer than the hold ends the hold's period
+ * as it used to, by time.
  */
 export async function periodTurnedOver(
   db: any,
@@ -96,7 +103,16 @@ export async function periodTurnedOver(
       where: { id: hold.creditBalanceId },
       select: { periodSeq: true },
     });
-    return (balance?.periodSeq ?? 0) > takenIn;
+    if ((balance?.periodSeq ?? 0) > takenIn) return true;
+    const later: Array<{ metadata: unknown }> = await db.creditUsage.findMany({
+      where: {
+        creditBalanceId: hold.creditBalanceId,
+        type: TURNOVER_ROW,
+        createdAt: { gt: hold.createdAt },
+      },
+      select: { metadata: true },
+    });
+    return later.some((row) => periodRecorded(row.metadata, 'endsPeriod') === null);
   }
   const reset = await db.creditUsage.findFirst({
     where: {
