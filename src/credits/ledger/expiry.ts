@@ -1,4 +1,4 @@
-import { expiryByGrant, heldFromPeriod, heldInPeriod } from './arithmetic';
+import { expiryByGrant, heldFromPeriod, heldInPeriod, periodRecorded } from './arithmetic';
 import { burnedByGrant } from './burns';
 import { EXPIRY_ROWS, TURNOVER_ROW } from './rows';
 
@@ -133,6 +133,15 @@ function periodDebtOf(metadata: unknown): number {
  * turnover carried as a debt (`periodDebt` on its mark, see
  * `CreditGrants.resetForPeriod`) is still owed back, and each return is
  * taken off that debt so two holds do not claim it twice.
+ *
+ * Which turnovers came after the refund is told by count: the refund recorded
+ * the period it was made in (`revokedInPeriod`) and a turnover's rows the
+ * period they end (`endsPeriod`), both behind the balance lock, so a turnover
+ * that ends the refund's period or a later one came after it. Told by the
+ * rows' times, a refund and the turnover after it written in the same
+ * millisecond read as "no turnover since", and the hold gave back in full an
+ * advance that turnover had already settled. Rows written before they
+ * recorded a period are told by time, as they were.
  */
 export async function expiredOfHold(
   db: any,
@@ -145,10 +154,15 @@ export async function expiredOfHold(
     where: { creditBalanceId: balanceId, type: 'purchase_reversal' },
     select: { createdAt: true, metadata: true },
   });
-  const revokedAt = new Map<string, Date>();
+  const revokedAt = new Map<string, { at: Date; inPeriod: number | null }>();
   for (const row of reversals) {
     const id = (row.metadata as any)?.grantId;
-    if (typeof id === 'string') revokedAt.set(id, row.createdAt);
+    if (typeof id === 'string') {
+      revokedAt.set(id, {
+        at: row.createdAt,
+        inPeriod: periodRecorded(row.metadata, 'revokedInPeriod'),
+      });
+    }
   }
   let returned = 0;
   if (revokedAt.size > 0) {
@@ -179,15 +193,25 @@ export async function expiredOfHold(
     }
     const marks = turnovers
       .filter((row) => row.type === TURNOVER_ROW)
-      .map((row) => ({ id: row.id, createdAt: row.createdAt, debt: periodDebtOf(row.metadata) }));
+      .map((row) => ({
+        id: row.id,
+        createdAt: row.createdAt,
+        ends: periodRecorded(row.metadata, 'endsPeriod'),
+        metadata: (row.metadata ?? {}) as Record<string, any>,
+        debt: periodDebtOf(row.metadata),
+      }));
     const shares = expiryByGrant(
       expired,
       grants.map((g) => ({ id: g.id, room: g.amount - (gone.get(g.id) ?? 0) })),
     );
     for (const share of shares) {
-      const at = share.grantId ? revokedAt.get(share.grantId) : undefined;
-      if (!at) continue;
-      const since = marks.filter((m) => m.createdAt > at);
+      const refund = share.grantId ? revokedAt.get(share.grantId) : undefined;
+      if (!refund) continue;
+      const since = marks.filter((m) =>
+        m.ends !== null && refund.inPeriod !== null
+          ? m.ends >= refund.inPeriod
+          : m.createdAt > refund.at,
+      );
       const owed = Math.min(share.amount, ...since.map((m) => m.debt));
       if (owed <= 0) continue;
       returned += owed;
@@ -195,7 +219,7 @@ export async function expiredOfHold(
         mark.debt -= owed;
         await db.creditUsage.update({
           where: { id: mark.id },
-          data: { metadata: { expiredGrantId: null, periodDebt: mark.debt } },
+          data: { metadata: { ...mark.metadata, expiredGrantId: null, periodDebt: mark.debt } },
         });
       }
     }
