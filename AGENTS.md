@@ -126,6 +126,19 @@ Notes:
   `localhost:5433/inite_billing_test`) and `REDIS_URL` from `TEST_REDIS_URL`
   (default `localhost:6381`). The test DB must be migrated:
   `DATABASE_URL=postgresql://postgres:postgres@localhost:5433/inite_billing_test?schema=billing npx prisma migrate deploy`.
+- No suite writes to that database itself. `test/global-setup.ts` copies it
+  into one database per jest worker (`<name>_j<run>_w<n>`), claims one Redis
+  database per run, and `test/global-teardown.ts` drops both; each worker's
+  BullMQ queues have their own key prefix. Runs side by side, and jest without
+  `--runInBand`, therefore do not see each other's rows, and a suite may empty
+  whole tables. Keep other sessions off the test database while a run starts:
+  Postgres will not copy a database in use, and the run then builds its copy
+  from the migrations instead (slower by one `migrate deploy`).
+- `npx jest` runs two workers (`maxWorkers` in `package.json`); CI and
+  `npm test` stay `--runInBand`. More workers run out of Postgres connections
+  before they run out of cores: every module that provides `PrismaService`
+  gets its own client, so one test application holds about 33 connections of
+  the server's 100.
 - Without a database, 84 of 95 unit suites still pass; the DB-backed ones
   (treasury, wallet*, x402, key-seal, settlement, referral-levels,
   item-entitlements…) and every e2e suite need Postgres. CI runs them all.

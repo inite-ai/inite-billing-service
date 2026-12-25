@@ -8,6 +8,7 @@ import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { MockJwtAuthGuard } from './mocks/auth.mock';
 import { MockOneAdapter } from './mocks/one-adapter.mock';
 import { cleanupTestData } from './helpers/cleanup.helper';
+import { WebhookProcessor } from '../src/workers/webhook.processor';
 
 describe('Webhooks E2E Tests', () => {
   let app: INestApplication;
@@ -15,7 +16,7 @@ describe('Webhooks E2E Tests', () => {
   let mockOneAdapter: MockOneAdapter;
   let userId: string;
   let _orderId: string;
-  let _paymentIntentId: string;
+  let paymentIntentId: string;
   let providerIntentId: string;
 
   const ONE_API_SECRET = 'one-test-api-secret';
@@ -137,7 +138,7 @@ describe('Webhooks E2E Tests', () => {
         currency: 'USD',
       },
     });
-    _paymentIntentId = intent.id;
+    paymentIntentId = intent.id;
   });
 
   afterEach(async () => {});
@@ -180,33 +181,82 @@ describe('Webhooks E2E Tests', () => {
       expect(events.length).toBe(1);
     });
 
-    it('should parse webhook and store correctly', async () => {
+    // The request answers `{ received: true }` once the row is written and the
+    // job is queued; the worker in the same app then moves the row to
+    // `processing` and on to `processed` on its own time. This test used to read
+    // the row straight after the response and expect `received`, which held only
+    // while the read beat the worker's claim. Each state is now read while
+    // nothing can move it: the worker is paused for the first, held inside the
+    // provider call for the second, and finished for the third.
+    it('stores the event as received, and the worker takes it through processing to processed', async () => {
       const webhookPayload = {
         id: 'webhook-456',
         event_type: 'payment.order.updated',
         entity_id: providerIntentId,
         status: 'OPENED',
       };
+      const storedEvent = () =>
+        prisma.webhookEvent.findUnique({
+          where: { rail_webhookId: { rail: 'ONE', webhookId: 'webhook-456' } },
+        });
 
-      await request(app.getHttpServer())
-        .post('/webhooks/one')
-        .set('x-signature', signOne(webhookPayload))
-        .send(webhookPayload)
-        .expect(200);
-
-      const event = await prisma.webhookEvent.findUnique({
-        where: {
-          rail_webhookId: {
-            rail: 'ONE',
-            webhookId: 'webhook-456',
-          },
-        },
+      const worker = app.get(WebhookProcessor).worker;
+      const jobDone = new Promise<void>((resolve, reject) => {
+        const jobId = 'webhook:ONE:webhook-456';
+        worker.on('completed', (job) => job.id === jobId && resolve());
+        worker.on('failed', (job, error) => job?.id === jobId && reject(error));
       });
 
-      expect(event).toBeDefined();
-      expect(event?.eventType).toBe('payment.order.updated');
-      expect(event?.entityId).toBe(providerIntentId);
-      expect(event?.status).toBe('received');
+      // The worker stops inside the provider call until the test lets it go.
+      let enteredProviderCall!: () => void;
+      let releaseProviderCall!: () => void;
+      const inProviderCall = new Promise<void>((resolve) => (enteredProviderCall = resolve));
+      const providerCallReleased = new Promise<void>((resolve) => (releaseProviderCall = resolve));
+      const getIntentStatus = mockOneAdapter.getIntentStatus.bind(mockOneAdapter);
+      const held = jest.spyOn(mockOneAdapter, 'getIntentStatus').mockImplementation(async (id) => {
+        if (id === providerIntentId) {
+          enteredProviderCall();
+          await providerCallReleased;
+        }
+        return getIntentStatus(id);
+      });
+
+      // Returns once the jobs of the earlier tests are done.
+      await worker.pause();
+      try {
+        await request(app.getHttpServer())
+          .post('/webhooks/one')
+          .set('x-signature', signOne(webhookPayload))
+          .send(webhookPayload)
+          .expect(200);
+
+        // Intake: the row as the request wrote it, with no worker to claim it.
+        expect(await storedEvent()).toMatchObject({
+          eventType: 'payment.order.updated',
+          entityId: providerIntentId,
+          payload: webhookPayload,
+          status: 'received',
+          processedAt: null,
+        });
+
+        // Claimed: `processing`, with the lease stamp, for as long as the work lasts.
+        worker.resume();
+        await inProviderCall;
+        const claimed = await storedEvent();
+        expect(claimed?.status).toBe('processing');
+        expect(claimed?.processedAt).toBeInstanceOf(Date);
+
+        // Finished: the terminal state, and the transition it stands for.
+        releaseProviderCall();
+        await jobDone;
+        expect((await storedEvent())?.status).toBe('processed');
+        const intent = await prisma.paymentIntent.findUnique({ where: { id: paymentIntentId } });
+        expect(intent?.status).toBe('opened');
+      } finally {
+        releaseProviderCall();
+        worker.resume();
+        held.mockRestore();
+      }
     });
   });
 

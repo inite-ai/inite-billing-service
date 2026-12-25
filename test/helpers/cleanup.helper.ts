@@ -4,6 +4,9 @@ import { PrismaService } from '../../src/common/services/prisma.service';
  * Helper to clean up test database in correct order
  * Respects foreign key constraints by deleting child records first
  * Call this only in afterAll, NOT in afterEach to avoid FK errors
+ *
+ * It empties whole tables. That is safe only because the database belongs to
+ * one jest worker (test/global-setup.ts), which runs one suite at a time.
  */
 export async function cleanupTestData(prisma: PrismaService): Promise<void> {
   try {
