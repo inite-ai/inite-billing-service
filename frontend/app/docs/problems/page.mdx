@@ -154,7 +154,7 @@ is the same number of seconds. `limit` is one of `requests_per_hour`, `requests_
 | `too_early` | 409 | Too early | The promise has not ended yet; a stake is forfeited only after it does. |
 | `cancel_window_closed` | 409 | Cancel window closed | The time in which the commitment could be cancelled has passed. |
 | `cancel_limit` | 409 | Cancel limit reached | Too many stakes were cancelled in the last 30 days. |
-| `idempotency_key_reused` | 409 | Idempotency key reused | This idempotency key already moved the commitment elsewhere. Use a new key. |
+| `idempotency_key_reused` | 409 | Idempotency key reused | This idempotency key was already used for a different request: another transition of the commitment, or a charge or hold on other terms. Use a new key. |
 | `invalid_tier` | 400 | Invalid tier | The product is not a stake offer, or has no such tier. |
 | `invalid_ends_at` | 400 | Invalid end time | The promise must end within the shortest and longest time the offer allows. |
 | `unknown_charity` | 400 | Unknown charity | The offer does not list this charity. |
