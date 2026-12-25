@@ -1065,6 +1065,7 @@
       "typeGrant": "Granted",
       "typeConsume": "Consumed",
       "typeReset": "Reset",
+      "typeExpired": "Expired",
       "typeRefund": "Refunded",
       "typeAdjust": "Adjusted",
       "adjust": "Adjust Credits",

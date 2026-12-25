@@ -10,15 +10,17 @@ import { CreditsService } from '../src/credits/credits.service';
  */
 describe('credit holds', () => {
   /** A ledger small enough to read: one balance, its usage rows. */
-  const ledger = (start = { balance: 10, periodBalance: 4, totalUsed: 0 }) => {
+  const ledger = (start = { balance: 10, periodBalance: 4, totalUsed: 0, totalGranted: 10 }) => {
     const balance: any = { id: 'bal-1', userId: 'user-1', serviceId: null, ...start };
     let rows: any[] = [];
     let n = 0;
     const matches = (row: any, where: any) =>
       Object.entries(where).every(([k, v]: [string, any]) => {
+        if (k === 'metadata') return (row.metadata ?? {})[v.path[0]] === v.equals;
         if (v && typeof v === 'object' && 'gt' in v) return row[k] > v.gt;
         if (v && typeof v === 'object' && 'lt' in v) return row[k] < v.lt;
         if (v && typeof v === 'object' && 'not' in v) return row[k] !== v.not;
+        if (v && typeof v === 'object' && 'in' in v) return v.in.includes(row[k]);
         return row[k] === v;
       });
     const apply = (data: any) => {
@@ -144,11 +146,12 @@ describe('credit holds', () => {
   });
 
   it('does not hand back credits of a period that ended while the hold was open', async () => {
-    const { service, balance, add } = ledger();
+    const { service, balance, add, rows } = ledger();
     await service.consume({ ...who, amount: 6, hold: true }); // 4 from the period, 2 purchased
     // The period turns over: the expiring bucket is replaced.
     balance.balance = 7;
     balance.periodBalance = 5;
+    balance.totalGranted += 7 - 4;
     add({
       id: 'reset',
       type: 'reset',
@@ -158,8 +161,20 @@ describe('credit holds', () => {
 
     expect(await service.releaseHold(who)).toBe(true);
 
-    // Only the 2 purchased credits come back.
-    expect(balance).toMatchObject({ balance: 9, periodBalance: 5 });
+    // Only the 2 purchased credits come back. The 4 that expired leave what
+    // was granted and are written down: 9 = 9 granted - 0 used.
+    expect(balance).toMatchObject({
+      balance: 9,
+      periodBalance: 5,
+      totalUsed: 0,
+      totalGranted: 10 + (7 - 4) - 4,
+    });
+    expect(rows().filter((r: any) => r.type === 'expired')).toEqual([
+      expect.objectContaining({
+        amount: -4,
+        metadata: expect.objectContaining({ expiredGrantId: null }),
+      }),
+    ]);
   });
 
   it("settles a hold for less and gives the rest back, the period's credits charged first", async () => {
@@ -204,10 +219,11 @@ describe('credit holds', () => {
   });
 
   it("does not hand back the ended period's credits when settling for less", async () => {
-    const { service, balance, add } = ledger();
+    const { service, balance, add, rows } = ledger();
     await service.consume({ ...who, amount: 6, hold: true }); // 4 from the period, 2 purchased
     balance.balance = 7;
     balance.periodBalance = 5;
+    balance.totalGranted += 7 - 4;
     add({
       id: 'reset',
       type: 'reset',
@@ -217,8 +233,17 @@ describe('credit holds', () => {
 
     expect(await service.settleHold({ ...who, amount: 1 })).toBe(true);
 
-    // 5 would go back; the 3 that were the old period's do not.
-    expect(balance).toMatchObject({ balance: 9, periodBalance: 5 });
+    // 5 would go back; the 3 that were the old period's do not, and leave
+    // what was granted: 9 = 10 granted - 1 used.
+    expect(balance).toMatchObject({
+      balance: 9,
+      periodBalance: 5,
+      totalUsed: 1,
+      totalGranted: 10 + (7 - 4) - 3,
+    });
+    expect(rows().filter((r: any) => r.type === 'expired')).toEqual([
+      expect.objectContaining({ amount: -3 }),
+    ]);
   });
 
   it('sweeps only holds older than the age given', async () => {

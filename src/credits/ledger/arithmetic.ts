@@ -53,16 +53,20 @@ export function periodLeftAfterCharge(fromPeriod: number, charge: number): numbe
 /**
  * What goes back to the balance, and how much of it to the period, when
  * `back` credits return of which `periodPart` came from the period. If the
- * period turned over since, that part expired with it and is not put back.
+ * period turned over since, that part expired with it and is not put back:
+ * it is `expired`, which has to leave `totalGranted` and be written to the
+ * ledger as every other expiry is, or `balance = totalGranted - totalUsed`
+ * stops being true by exactly that much.
  */
 export function givenBack(
   back: number,
   periodPart: number,
   turnedOver: boolean,
-): { give: number; toPeriod: number } {
+): { give: number; toPeriod: number; expired: number } {
   return {
     give: turnedOver ? back - periodPart : back,
     toPeriod: turnedOver ? 0 : periodPart,
+    expired: turnedOver ? periodPart : 0,
   };
 }
 
@@ -81,7 +85,7 @@ export function adminDebitFromPeriod(
 }
 
 /**
- * How much of a grant already expired with its period, by the reset rows that
+ * How much of a grant already expired with its period, by the expiry rows that
  * name it (their amounts are negative), never more than the amount revoked.
  */
 export function expiredOfGrant(resets: Array<{ amount: number }>, amount: number): number {
@@ -89,4 +93,28 @@ export function expiredOfGrant(resets: Array<{ amount: number }>, amount: number
     resets.reduce((sum, r) => sum - r.amount, 0),
     amount,
   );
+}
+
+/**
+ * Whose credits expired: `expired` credits shared among the period's grants,
+ * given newest first with the room each has left (its amount less what
+ * earlier expiry already took from it). The credits that are spent are the
+ * oldest, so what is left to expire is the newest. One part per grant, never
+ * more than its room; what no grant can take belongs to none (`grantId` null).
+ */
+export function expiryByGrant(
+  expired: number,
+  grants: Array<{ id: string; room: number }>,
+): Array<{ grantId: string | null; amount: number }> {
+  const parts: Array<{ grantId: string | null; amount: number }> = [];
+  let left = expired;
+  for (const grant of grants) {
+    if (left <= 0) break;
+    const part = Math.min(left, Math.max(grant.room, 0));
+    if (part <= 0) continue;
+    parts.push({ grantId: grant.id, amount: part });
+    left -= part;
+  }
+  if (left > 0) parts.push({ grantId: null, amount: left });
+  return parts;
 }

@@ -27,6 +27,7 @@ const usageBadgeVariant: Record<UsageBadgeType, 'success' | 'error' | 'info' | '
   grant: 'success',
   consume: 'error',
   reset: 'info',
+  expired: 'info',
   refund: 'warning',
   admin_adjust: 'default',
 }
@@ -140,6 +141,7 @@ export default function AdminCreditsPage() {
       grant: t('credits.typeGrant'),
       consume: t('credits.typeConsume'),
       reset: t('credits.typeReset'),
+      expired: t('credits.typeExpired'),
       refund: t('credits.typeRefund'),
       admin_adjust: t('credits.typeAdjust'),
     }
@@ -278,7 +280,7 @@ export default function AdminCreditsPage() {
                                       </Badge>
                                     </Td>
                                     <Td className="font-semibold">
-                                      {u.type === 'consume' ? '-' : '+'}{Math.abs(u.amount)}
+                                      {u.amount < 0 ? '-' : '+'}{Math.abs(u.amount)}
                                     </Td>
                                     <Td>{u.description || <span className="text-slate-400">{tc('na')}</span>}</Td>
                                     <Td>{new Date(u.createdAt).toLocaleString()}</Td>

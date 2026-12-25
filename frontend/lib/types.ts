@@ -290,7 +290,9 @@ export interface CreditUsage {
   creditBalanceId: string
   userId: string
   amount: number
-  type: 'grant' | 'consume' | 'reset' | 'refund' | 'admin_adjust'
+  // `reset`: what was left of a period when it turned over. `expired`: period
+  // credits a hold was keeping at that turnover and did not use.
+  type: 'grant' | 'consume' | 'reset' | 'expired' | 'refund' | 'admin_adjust'
   description?: string
   orderId?: string
   metadata?: Record<string, unknown>

@@ -1065,6 +1065,7 @@
       "typeGrant": "Начислено",
       "typeConsume": "Списано",
       "typeReset": "Сброшено",
+      "typeExpired": "Сгорело",
       "typeRefund": "Возврат",
       "typeAdjust": "Коррекция",
       "adjust": "Корректировка кредитов",

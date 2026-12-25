@@ -8,6 +8,7 @@ import {
   periodLeftAfterCharge,
   settledCharge,
 } from './arithmetic';
+import { expiredGrants, HOLD_EXPIRY_ROW, TURNOVER_ROW } from './expiry';
 
 /**
  * The idempotency keys of holds taken through `/v1/credits/holds`, as stored:
@@ -113,18 +114,21 @@ export class CreditHoldLedger {
           ? await tx.creditUsage.findFirst({
               where: {
                 creditBalanceId: found.creditBalanceId,
-                type: 'reset',
+                type: TURNOVER_ROW,
                 createdAt: { gt: found.createdAt },
               },
               select: { id: true },
             })
           : null;
-      const { give, toPeriod } = givenBack(back, periodBack, !!turnedOver);
+      const { give, toPeriod, expired } = givenBack(back, periodBack, !!turnedOver);
+      await this.recordExpired(tx, found, expired);
       await tx.creditBalance.update({
         where: { id: found.creditBalanceId },
         data: {
           balance: { increment: give },
           totalUsed: { decrement: back },
+          // What expired leaves `totalGranted`, as it does at a turnover.
+          ...(expired > 0 ? { totalGranted: { decrement: expired } } : {}),
           ...(toPeriod > 0 ? { periodBalance: { increment: toPeriod } } : {}),
         },
       });
@@ -133,6 +137,37 @@ export class CreditHoldLedger {
       );
       return true;
     });
+  }
+
+  /**
+   * Period credits a hold was keeping when its period turned over, and did
+   * not use: they are gone, and the ledger says so.
+   *
+   * The hold took them out of `balance` and into `totalUsed`. Ending it takes
+   * them out of `totalUsed` again and out of the ledger rows (the hold's row
+   * shrinks or goes), but they do not return to `balance`. Without a row and
+   * without leaving `totalGranted`, `balance` was short of both
+   * `totalGranted - totalUsed` and the sum of its rows by these credits, for
+   * good. The row names the grant they were part of, so a refund of that
+   * grant does not take them a second time.
+   */
+  private async recordExpired(
+    tx: Prisma.TransactionClient,
+    hold: { id: string; creditBalanceId: string; userId: string; createdAt: Date },
+    expired: number,
+  ): Promise<void> {
+    for (const part of await expiredGrants(tx, hold.creditBalanceId, expired, hold.createdAt)) {
+      await tx.creditUsage.create({
+        data: {
+          creditBalanceId: hold.creditBalanceId,
+          userId: hold.userId,
+          amount: -part.amount,
+          type: HOLD_EXPIRY_ROW,
+          description: `Hold ended after its period: ${part.amount} credits expired`,
+          metadata: { expiredGrantId: part.grantId, holdId: hold.id },
+        },
+      });
+    }
   }
 
   /**
@@ -170,13 +205,14 @@ export class CreditHoldLedger {
           ? await tx.creditUsage.findFirst({
               where: {
                 creditBalanceId: found.creditBalanceId,
-                type: 'reset',
+                type: TURNOVER_ROW,
                 createdAt: { gt: found.createdAt },
               },
               select: { id: true },
             })
           : null;
-      const { give: back, toPeriod } = givenBack(amount, fromPeriod, !!turnedOver);
+      const { give: back, toPeriod, expired } = givenBack(amount, fromPeriod, !!turnedOver);
+      await this.recordExpired(tx, found, expired);
       if (data.keep) {
         await tx.creditUsage.update({
           where: { id: found.id },
@@ -185,6 +221,7 @@ export class CreditHoldLedger {
               ...((found.metadata as Record<string, any> | null) ?? {}),
               held: amount,
               released: back,
+              ...(expired > 0 ? { expired } : {}),
               releaseReason: data.keep.reason,
               releasedAt: new Date().toISOString(),
             },
@@ -196,6 +233,8 @@ export class CreditHoldLedger {
         data: {
           balance: { increment: back },
           totalUsed: { decrement: amount },
+          // What expired leaves `totalGranted`, as it does at a turnover.
+          ...(expired > 0 ? { totalGranted: { decrement: expired } } : {}),
           ...(toPeriod > 0 ? { periodBalance: { increment: toPeriod } } : {}),
         },
       });

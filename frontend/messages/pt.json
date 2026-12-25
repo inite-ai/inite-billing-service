@@ -1065,6 +1065,7 @@
       "typeGrant": "Concedido",
       "typeConsume": "Consumido",
       "typeReset": "Renovado",
+      "typeExpired": "Expirado",
       "typeRefund": "Reembolsado",
       "typeAdjust": "Ajustado",
       "adjust": "Ajustar créditos",
