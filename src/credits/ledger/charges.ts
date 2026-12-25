@@ -62,6 +62,14 @@ export interface ConsumeResult {
   earlier?: { metadata: Record<string, any>; createdAt: Date; amount?: number };
 }
 
+/** The unique index on (user_id, idempotency_key) refused a second row for the key. */
+function keyAlreadyStored(e: unknown): boolean {
+  if ((e as { code?: string } | null)?.code !== 'P2002') return false;
+  const target = (e as { meta?: { target?: unknown } }).meta?.target;
+  const named = Array.isArray(target) ? target.join(',') : String(target ?? '');
+  return named.includes('idempotency_key');
+}
+
 /** What `together` hands the work it runs inside its transaction. */
 export interface TogetherContext {
   basis: (userId: string, serviceId?: string) => string;
@@ -111,9 +119,24 @@ export class CreditCharges {
 
     let softCapCrossed: Array<any> = [];
 
-    const result = await this.prisma.$transaction((tx) =>
-      this.chargeIn(tx, data, feature, chargeAmount, (crossed) => (softCapCrossed = crossed)),
-    );
+    const charge = () =>
+      this.prisma.$transaction((tx) =>
+        this.chargeIn(tx, data, feature, chargeAmount, (crossed) => (softCapCrossed = crossed)),
+      );
+    let result: ConsumeResult;
+    try {
+      result = await charge();
+    } catch (e) {
+      // The balance lock keeps two calls with one key apart on one balance.
+      // The same key sent at once for two balances of a customer is behind
+      // two locks, and the unique index refuses the second insert: its
+      // transaction is undone, so nothing of it moved. The first is committed
+      // by then, and asking again answers by the rule of a key already used
+      // instead of failing the call.
+      if (!data.idempotencyKey || !keyAlreadyStored(e)) throw e;
+      softCapCrossed = [];
+      result = await charge();
+    }
 
     // Post-commit soft-cap warnings (fire-and-forget, Redis-deduped)
     if (result.success && softCapCrossed.length > 0) {
