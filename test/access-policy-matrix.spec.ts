@@ -285,6 +285,34 @@ describe('access policy: who each door admits', () => {
     }
   });
 
+  it('takes the wallet grant in either spelling, and asks an agent on its own for none', () => {
+    const wallet = routesOf(AppModule).find((r) => r.key === 'ALL /mcp/wallet')!.policy!;
+    const base = { ...REQUESTS.walletAgent.user, scopes: [] as string[] };
+    const withDetail = principalOf(
+      { user: { ...base, authorizationDetails: [{ type: 'inite_wallet', limit: '5' }] } },
+      AUDIENCES,
+    );
+    expect(evaluate(wallet, principal('walletAgent'), 'POST')).toEqual({ allowed: true });
+    expect(evaluate(wallet, withDetail, 'POST')).toEqual({ allowed: true });
+    expect(evaluate(wallet, principalOf({ user: base }, AUDIENCES), 'POST')).toEqual({
+      allowed: false,
+      reason: 'scope_missing',
+    });
+    const other = principalOf(
+      { user: { ...base, authorizationDetails: [{ type: 'something_else' }] } },
+      AUDIENCES,
+    );
+    expect(evaluate(wallet, other, 'POST')).toEqual({ allowed: false, reason: 'scope_missing' });
+    const ownAgent = principalOf(
+      { user: { ...REQUESTS.selfAgent.user, audience: [`${BASE}/mcp/wallet`] } },
+      AUDIENCES,
+    );
+    expect(evaluate(wallet, ownAgent, 'POST')).toEqual({ allowed: true });
+    for (const kind of ['person', 'mcpPerson', 'thirdPartyApp', 'machine', 'serviceKey'] as const) {
+      expect([kind, evaluate(wallet, principal(kind), 'POST').allowed]).toEqual([kind, false]);
+    }
+  });
+
   it('keeps the wallet and the agent wallet to who each is for', () => {
     const routes = routesOf(AppModule);
     const admitted = (key: string) => {

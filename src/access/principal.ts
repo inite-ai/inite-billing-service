@@ -3,6 +3,7 @@ import { billingBaseUrl } from '../auth/token-contract';
 import { isDemoSession } from '../auth/demo-session';
 import { isPlatformOperator } from '../auth/platform-operator';
 import type { TokenAudience } from '../common/access-policy';
+import { WALLET_GRANT_TYPE, WALLET_SCOPE } from '../wallet/agent-limits';
 
 /**
  * Who a request comes from, told once from what the route's guards left on
@@ -149,8 +150,21 @@ export function principalOf(request: RequestLike, map: AudienceMap): Principal {
     operator: isPlatformOperator(user),
     demo: isDemoSession(user),
     emailVerified: user.emailVerified === true,
-    scopes: Array.isArray(user.scopes) ? user.scopes : [],
+    scopes: grantedScopes(user),
   };
+}
+
+/**
+ * The scopes a token grants. The wallet grant has two spellings: the scope,
+ * or an `authorization_details` entry of the wallet's type (RFC 9396) that
+ * carries the limits. Either is the grant, as AgentTokenGuard reads it.
+ */
+function grantedScopes(user: Record<string, any>): string[] {
+  const scopes: string[] = Array.isArray(user.scopes) ? user.scopes : [];
+  const detailed =
+    Array.isArray(user.authorizationDetails) &&
+    user.authorizationDetails.some((detail) => detail?.type === WALLET_GRANT_TYPE);
+  return detailed && !scopes.includes(WALLET_SCOPE) ? [...scopes, WALLET_SCOPE] : scopes;
 }
 
 /** The principal's kind as an operator reads it in a report. */
