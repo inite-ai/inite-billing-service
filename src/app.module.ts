@@ -42,6 +42,7 @@ import { SubscriptionLifecycleModule } from './subscription-lifecycle/subscripti
 import { CommitmentsModule } from './commitments/commitments.module';
 import { ServiceApiModule } from './service-api/service-api.module';
 import { AccessModule } from './access/access.module';
+import { ProblemModule } from './common/problem/problem.module';
 
 @Module({
   imports: [
@@ -90,6 +91,7 @@ import { AccessModule } from './access/access.module';
     SubscriptionLifecycleModule,
     CommitmentsModule,
     AccessModule,
+    ProblemModule,
   ],
   providers: [
     {

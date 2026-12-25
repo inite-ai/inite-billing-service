@@ -62,6 +62,29 @@ Everything new ships **dark**. Recommended enable order:
 Kill switches work instantly — flipping a flag off stops the surface without
 redeploys (env change + restart).
 
+## Old error members (`PROBLEM_LEGACY_MEMBERS`)
+
+Errors are RFC 9457 problem documents ([Errors](/docs/problems)). Whether they still carry
+`statusCode`, `message` and `error`, the members they had before, is a runtime setting, changed
+on `/admin/access` (or `PUT /v1/admin/problems/settings`, operator only), not an environment
+variable:
+
+| `PROBLEM_LEGACY_MEMBERS` | Effect |
+|---|---|
+| `on` (default) | Error bodies carry the three members beside the problem's. |
+| `off` | The three are left out. Nothing else about an error changes. MCP, the OAuth metadata, provider webhooks and x402 are the same in both modes. |
+
+- Turn it `off` only after every service that calls this one reads `detail`, `code` and `status`.
+  The service does not look into requests to find out who still reads the old members; that is
+  established by reading the callers' code.
+- To undo, set it back to `on`: no deploy. Each process keeps the setting and re-reads it in the
+  background every 15 s, so a change reaches every instance within that time (at once on the
+  instance that took the change).
+- The setting is kept in Redis. An error never waits for Redis; if it cannot be read, the last
+  value read stays in force, and a process that has never read it answers with the members on.
+  Without `REDIS_URL` the setting lives in the one process and is `on` again after a restart.
+- A change is logged: `PROBLEM_LEGACY_MEMBERS set: off`.
+
 ## Access policy mode
 
 Every route says who it is for with `@Access(...)` (`src/common/access-policy.ts`).

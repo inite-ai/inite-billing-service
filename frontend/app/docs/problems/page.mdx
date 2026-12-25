@@ -35,7 +35,26 @@ document, sent as `application/problem+json`:
 
 ## The members that were there before
 
-Nothing was removed. `statusCode`, `message` and `error` are in every response that had them, with
+`statusCode`, `message` and `error` are what the API answered with before it answered with
+problem documents. They are deprecated: read `status`, `detail` and `code` instead (`errors` for
+the fields of a failed validation). Whether they are still sent is the runtime setting
+`PROBLEM_LEGACY_MEMBERS`, changed by an operator on `/admin/access`:
+
+| `PROBLEM_LEGACY_MEMBERS` | An error body |
+|---|---|
+| `on` (default) | Carries `statusCode`, `message` and `error` beside the problem's members, as described below. |
+| `off` | Leaves those three out. Everything else is the same: the status, the content type, the problem's members, and what a refusal carried besides (`reason`, `required`, `available`, `quota`). |
+
+| Was | Read instead |
+|---|---|
+| `statusCode` | `status` (or the HTTP status of the response) |
+| `message` | `detail`; for a failed validation, `errors` names the fields. The sentence per field that `message` listed has no counterpart. |
+| `error` | `code` (`access_policy_denied`, `access_policy_unavailable`, `demo_read_only` are the same words); `title` for the status text |
+
+The paths under [What is not a problem document](#what-is-not-a-problem-document) are the same
+in both modes.
+
+While the setting is `on`, nothing was removed. `statusCode`, `message` and `error` are in every response that had them, with
 the same values, and so is everything a refusal carried besides: `reason` with
 `access_policy_denied`, `required` and `available` with `INSUFFICIENT_CREDITS`, `quota` with
 `QUOTA_EXCEEDED`. A client that reads those keeps working unchanged. What a client has to

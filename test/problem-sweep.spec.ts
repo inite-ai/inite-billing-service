@@ -13,6 +13,7 @@ import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PROBLEM_BASE, isProblemCode } from '../src/common/problem/problem-catalogue';
 import { ProblemDetailsFilter, isProtocolPath } from '../src/common/problem/problem.filter';
+import { ProblemSettingsService } from '../src/common/problem/problem-settings.service';
 import { ProblemValidationPipe } from '../src/common/problem/validation';
 import { controllersOf, routesOf, type RouteRecord } from './support/route-inventory';
 
@@ -31,11 +32,12 @@ import { controllersOf, routesOf, type RouteRecord } from './support/route-inven
  * and whatever comes back with a 4xx or 5xx has to be either
  *
  *  - a problem document: `application/problem+json`, the members of RFC 9457,
- *    a `code` from the closed list, the `statusCode` the response always had,
- *    and nothing of the secret; or
+ *    a `code` from the closed list, the `statusCode` the response always had
+ *    (or, swept a second time with PROBLEM_LEGACY_MEMBERS off, none of
+ *    `statusCode`, `message`, `error`), and nothing of the secret; or
  *  - an answer from a path another protocol owns (`isProtocolPath`): plain
- *    JSON as before, with none of the problem members, and nothing of the
- *    secret either.
+ *    JSON as before, with none of the problem members, nothing of the
+ *    secret either, and the same answer whichever way the switch stands.
  *
  * A route added tomorrow is swept without anybody remembering to.
  */
@@ -100,7 +102,7 @@ const PROBLEM_MEMBERS = ['type', 'title', 'status', 'detail', 'instance', 'code'
 type Kind = 'problem' | 'protocol';
 
 /** What is wrong with an error response, or null. */
-function fault(path: string, res: request.Response): string | null {
+function fault(path: string, res: request.Response, legacy: boolean): string | null {
   const text = res.text ?? '';
   if (text.includes('SWEEP-SECRET') || text.includes('hunter2')) return 'leaks the error';
   const type = String(res.headers['content-type'] ?? '');
@@ -122,6 +124,10 @@ function fault(path: string, res: request.Response): string | null {
   if (typeof body.detail !== 'string' || !body.detail) return 'no detail';
   if (!/^urn:uuid:[0-9a-f-]{36}$/.test(body.instance)) return 'no instance';
   if (!isProblemCode(body.code)) return `code ${body.code} is not in the list`;
+  if (!legacy) {
+    const left = ['statusCode', 'message', 'error'].filter((m) => m in body);
+    return left.length ? `still carries ${left.join(', ')}` : null;
+  }
   if (body.statusCode !== undefined && body.statusCode !== res.status) {
     return `statusCode ${body.statusCode}`;
   }
@@ -134,6 +140,10 @@ describe('every REST route answers its errors as a problem, or is another protoc
   const routes = routesOf(AppModule);
   const seen = new Map<string, Map<number, Kind>>();
   const faults: string[] = [];
+  /** PROBLEM_LEGACY_MEMBERS, as the filter is told it. */
+  let legacy = true;
+  /** What each protocol path answered with the members on: status, type, body's keys. */
+  const protocolAnswers = new Map<string, string>();
 
   async function call(route: RouteRecord, mode: string, body?: object) {
     const path = urlOf(route);
@@ -141,8 +151,17 @@ describe('every REST route answers its errors as a problem, or is another protoc
     if (body) req = req.send(body);
     const res = await req;
     if (res.status < 400) return;
-    const problem = fault(path, res);
-    if (problem) faults.push(`${route.key} [${mode}] ${res.status}: ${problem}`);
+    const problem = fault(path, res, legacy);
+    const tag = `${route.key} [${mode}${body ? '+body' : ''}${legacy ? '' : ', legacy off'}]`;
+    if (problem) faults.push(`${tag} ${res.status}: ${problem}`);
+    if (isProtocolPath(path)) {
+      const answer = `${res.status} ${res.headers['content-type']} ${Object.keys(res.body ?? {}).sort()}`;
+      const key = `${route.key} ${mode} ${body ? 'body' : ''}`;
+      if (legacy) protocolAnswers.set(key, answer);
+      else if (protocolAnswers.get(key) !== answer) {
+        faults.push(`${tag}: a protocol path changed with the switch: ${answer}`);
+      }
+    }
     const kinds = seen.get(route.key) ?? new Map<number, Kind>();
     kinds.set(res.status, isProtocolPath(path) ? 'protocol' : 'problem');
     seen.set(route.key, kinds);
@@ -165,6 +184,7 @@ describe('every REST route answers its errors as a problem, or is another protoc
       controllers: controllers as any[],
       providers: [
         { provide: APP_FILTER, useClass: ProblemDetailsFilter },
+        { provide: ProblemSettingsService, useValue: { legacyMembers: () => legacy } },
         {
           provide: ConfigService,
           useValue: { get: () => undefined, getOrThrow: () => 'https://billing.test' },
@@ -179,13 +199,16 @@ describe('every REST route answers its errors as a problem, or is another protoc
     );
     await app.init();
 
-    for (const route of routes) {
-      await call(route, '401');
-      await call(route, '403');
-      await call(route, 'pass');
-      if (route.method !== 'GET') await call(route, 'pass', { __no_such_field__: 'SWEEP-SECRET' });
+    for (legacy of [true, false]) {
+      for (const route of routes) {
+        await call(route, '401');
+        await call(route, '403');
+        await call(route, 'pass');
+        if (route.method !== 'GET')
+          await call(route, 'pass', { __no_such_field__: 'SWEEP-SECRET' });
+      }
     }
-  }, 120_000);
+  }, 240_000);
 
   afterAll(async () => {
     jest.restoreAllMocks();

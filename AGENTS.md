@@ -242,7 +242,10 @@ Run this loop with the human; explain each step in plain language.
 - **Errors**: Nest HTTP exceptions (`BadRequestException`,
   `NotFoundException`, `ForbiddenException`…) at the edge; fail closed. The
   global `ProblemDetailsFilter` (`src/common/problem/`) answers them as RFC
-  9457 problem documents with the old members kept. A refusal a caller should
+  9457 problem documents, with the old members (`statusCode`, `message`,
+  `error`) kept while the runtime setting `PROBLEM_LEGACY_MEMBERS` is `on`
+  (the default; `docs/operations.md`). New code and clients read `detail`,
+  `code` and `status`, never the old three. A refusal a caller should
   branch on gets a `code` in `problem-catalogue.ts` and a row in
   `docs/problems.md`; never rename one. MCP, provider webhooks, x402 and the
   OAuth metadata keep their own shapes (`PROTOCOL_PATHS`).

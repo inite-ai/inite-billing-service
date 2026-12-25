@@ -1566,6 +1566,17 @@
     "access": {
       "title": "Política de acceso",
       "subtitle": "Qué ocurre con una solicitud que la política declarada de la ruta rechazaría",
+      "legacyMembers": {
+        "title": "Campos antiguos de error",
+        "label": "PROBLEM_LEGACY_MEMBERS",
+        "on": "Activado",
+        "off": "Desactivado",
+        "helpOn": "El cuerpo del error lleva statusCode, message y error junto a los campos del documento de problema.",
+        "helpOff": "El cuerpo del error no lleva statusCode, message y error. Los clientes deben leer status, detail y code.",
+        "offConfirm": "Un servicio que aún lee statusCode, message o error de un error dejará de recibirlos. ¿Desactivar?",
+        "save": "Guardar",
+        "saved": "Configuración guardada"
+      },
       "modeLabel": "Modo (ACCESS_POLICY_MODE)",
       "mode": {
         "off": "Apagado",
