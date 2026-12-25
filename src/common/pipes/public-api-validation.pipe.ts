@@ -1,4 +1,4 @@
-import { ValidationPipe } from '@nestjs/common';
+import { ProblemValidationPipe } from '../problem/validation';
 
 /**
  * Validation for endpoints external product modules call directly.
@@ -13,7 +13,7 @@ import { ValidationPipe } from '@nestjs/common';
  * without the rejection. Known fields are still bounded and coerced.
  */
 export const publicApiValidation = () =>
-  new ValidationPipe({
+  new ProblemValidationPipe({
     whitelist: true,
     forbidNonWhitelisted: false,
     transform: true,

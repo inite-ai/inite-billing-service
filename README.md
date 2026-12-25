@@ -229,6 +229,7 @@ Rendered, with diagrams: **[billing.inite.ai/docs](https://billing.inite.ai/docs
 | [docs/getting-started.md](docs/getting-started.md) | Local setup, environment, migrations, running tests |
 | [docs/architecture.md](docs/architecture.md) | Module map, the payment state machine, event flows, data model |
 | [docs/api.md](docs/api.md) | The REST surface, authentication, outbox events, examples |
+| [docs/problems.md](docs/problems.md) | Errors as RFC 9457 problem documents: the members and the codes |
 | [docs/ai-features.md](docs/ai-features.md) | Assistant, actions, outreach, metering and holds, risk, insights |
 | [docs/x402.md](docs/x402.md) · [docs/wallet.md](docs/wallet.md) | Getting paid by agents; the INITE wallet, agents and their limits |
 | [docs/open-product.md](docs/open-product.md) · [docs/commitments.md](docs/commitments.md) | Open-amount lines and invoices; money held against a promise |

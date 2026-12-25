@@ -102,6 +102,9 @@ export class AssistantActionsService {
       throw new ConflictException({
         message: `Action is ${current?.status ?? 'unavailable'}`,
         status: current?.status,
+        // `status` is the HTTP status in the problem document the response
+        // is (RFC 9457), so the action's state has a member of its own.
+        actionStatus: current?.status,
       });
     }
 
@@ -163,6 +166,9 @@ export class AssistantActionsService {
       throw new ConflictException({
         message: `Action is ${current?.status ?? 'unavailable'}`,
         status: current?.status,
+        // `status` is the HTTP status in the problem document the response
+        // is (RFC 9457), so the action's state has a member of its own.
+        actionStatus: current?.status,
       });
     }
 
@@ -220,6 +226,7 @@ export class AssistantActionsService {
       throw new ConflictException({
         message: 'Action has expired',
         status: 'expired',
+        actionStatus: 'expired',
       });
     }
   }

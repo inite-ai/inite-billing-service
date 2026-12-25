@@ -198,7 +198,7 @@ Where to add things:
 Decisions that bind subscription work: `docs/adr/`.
 
 Deeper: `docs/architecture.md`, `docs/api.md`, `docs/ai-features.md`,
-`docs/operations.md`, `docs/x402.md`, `docs/wallet.md`, `SECURITY.md`.
+`docs/operations.md`, `docs/problems.md`, `docs/x402.md`, `docs/wallet.md`, `SECURITY.md`.
 
 ## From idea to PR
 
@@ -240,7 +240,12 @@ Run this loop with the human; explain each step in plain language.
 - **Comments** explain *why* — the history or failure a line guards against —
   not what the code does. Match that density.
 - **Errors**: Nest HTTP exceptions (`BadRequestException`,
-  `NotFoundException`, `ForbiddenException`…) at the edge; fail closed.
+  `NotFoundException`, `ForbiddenException`…) at the edge; fail closed. The
+  global `ProblemDetailsFilter` (`src/common/problem/`) answers them as RFC
+  9457 problem documents with the old members kept. A refusal a caller should
+  branch on gets a `code` in `problem-catalogue.ts` and a row in
+  `docs/problems.md`; never rename one. MCP, provider webhooks, x402 and the
+  OAuth metadata keep their own shapes (`PROTOCOL_PATHS`).
 - **Logging**: `new Logger(Service.name)`; never log tokens, keys, provider
   secrets or personal data (redact provider payloads).
 - **DB**: snake_case columns via `@map`, uuid PKs, `Timestamptz(6)`, every
