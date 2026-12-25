@@ -297,30 +297,25 @@ export class AffiliatesService {
     return buildTree(affiliate, 0);
   }
 
-  /**
-   * Check if affiliate qualifies for a commission level
-   * based on qualificationCriteria from ReferralLevel
-   */
   /** Safety cap on downline traversal — bounds a pathological/deep tree. */
   private static readonly MAX_DOWNLINE_NODES = 10_000;
 
   /**
    * Collect every user id in an affiliate's downline (breadth-first).
    *
-   * Reads run against `this.prisma`, NOT a passed transaction: this is invoked
-   * from qualification checks during paid-order fulfilment, and running these
-   * heavy reads inside that transaction extended it (30s-timeout risk) and held
-   * locks. The traversal is level-batched (two queries per level, not N+1),
+   * The traversal is level-batched (two queries per level, not N+1),
    * cycle-safe (a `visited` set — the old queue-based walk could loop forever on
-   * a referral cycle), and bounded by MAX_DOWNLINE_NODES.
+   * a referral cycle), and bounded by MAX_DOWNLINE_NODES. `db` is the
+   * fulfilment transaction when qualification is checked from one: see
+   * `checkQualification`.
    */
-  private async getDownlineUserIds(affiliateId: string): Promise<string[]> {
+  private async getDownlineUserIds(affiliateId: string, db: any = this.prisma): Promise<string[]> {
     const userIds: string[] = [];
     const visitedAffiliates = new Set<string>([affiliateId]);
     let frontier: string[] = [affiliateId];
 
     while (frontier.length > 0 && userIds.length < AffiliatesService.MAX_DOWNLINE_NODES) {
-      const referrals = await this.prisma.referral.findMany({
+      const referrals = await db.referral.findMany({
         where: { affiliateId: { in: frontier } },
         select: { referredUserId: true },
       });
@@ -330,7 +325,7 @@ export class AffiliatesService {
 
       // Which of those referred users are themselves affiliates? One query for
       // the whole level instead of one per referral.
-      const childAffiliates = await this.prisma.affiliate.findMany({
+      const childAffiliates = await db.affiliate.findMany({
         where: { userId: { in: referredUserIds } },
         select: { id: true },
       });
@@ -349,15 +344,38 @@ export class AffiliatesService {
     return userIds;
   }
 
-  private async checkQualification(affiliate: any, criteria: any): Promise<boolean> {
+  /**
+   * Whether an affiliate meets a level's criteria, on committed history.
+   *
+   * From a fulfilment (`inFlight` given) the reads run on that transaction's
+   * own connection. They used to run on the root client, to keep what the
+   * transaction had written out of the counts; but the transaction waits for
+   * them either way, so that kept nothing short and asked the pool for a
+   * second connection while the first was held: with every connection held by
+   * a fulfilment at this step, none of them could go on.
+   *
+   * What the transaction has written and not committed is left out by name
+   * instead, so the counts are what they were: the order being paid, and the
+   * referral whose first order it is. The transaction writes nothing else
+   * these queries read, except the buyer's own subscriptions; those are
+   * read on the root client in the one case they are asked about, an
+   * affiliate who is the buyer (a referral chain that comes back to its
+   * start), because a row the transaction changed cannot be told from one it
+   * did not.
+   */
+  private async checkQualification(
+    affiliate: any,
+    criteria: any,
+    inFlight?: { tx: any; orderId: string; referralId: string; buyerUserId: string },
+  ): Promise<boolean> {
     if (!criteria || Object.keys(criteria).length === 0) {
       return true; // No criteria = always qualified
     }
 
-    // Qualification is read-only and based on already-committed history, so it
-    // runs against this.prisma rather than the fulfilment transaction — keeping
-    // these heavy counts/aggregates out of the money-tx (timeout / lock risk).
-    const db = this.prisma;
+    const db = inFlight?.tx ?? this.prisma;
+    const notThisOrder = inFlight ? { id: { not: inFlight.orderId } } : {};
+    const notThisReferral = inFlight ? { id: { not: inFlight.referralId } } : {};
+    const subscriptions = inFlight && affiliate.userId === inFlight.buyerUserId ? this.prisma : db;
 
     // minDirectReferrals — minimum total direct referrals
     if (criteria.minDirectReferrals) {
@@ -375,7 +393,7 @@ export class AffiliatesService {
     // minActiveReferrals — minimum referrals who have paid first order
     if (criteria.minActiveReferrals) {
       const count = await db.referral.count({
-        where: { affiliateId: affiliate.id, firstOrderPaid: true },
+        where: { affiliateId: affiliate.id, firstOrderPaid: true, ...notThisReferral },
       });
       if (count < criteria.minActiveReferrals) {
         this.logger.debug(
@@ -388,7 +406,7 @@ export class AffiliatesService {
     // minPersonalOrders — affiliate must have placed N orders themselves
     if (criteria.minPersonalOrders) {
       const count = await db.order.count({
-        where: { userId: affiliate.userId, status: 'paid' },
+        where: { userId: affiliate.userId, status: 'paid', ...notThisOrder },
       });
       if (count < criteria.minPersonalOrders) {
         this.logger.debug(
@@ -401,9 +419,9 @@ export class AffiliatesService {
     // personalPurchaseRequired — affiliate must have at least one active subscription or paid order
     if (criteria.personalPurchaseRequired) {
       const hasOrder = await db.order.findFirst({
-        where: { userId: affiliate.userId, status: 'paid' },
+        where: { userId: affiliate.userId, status: 'paid', ...notThisOrder },
       });
-      const hasSub = await db.subscription.findFirst({
+      const hasSub = await subscriptions.subscription.findFirst({
         where: {
           userId: affiliate.userId,
           status: { in: ['active', 'trialing'] },
@@ -417,11 +435,12 @@ export class AffiliatesService {
 
     // minDownlineOrders — minimum paid orders across entire downline structure
     if (criteria.minDownlineOrders) {
-      const downlineUserIds = await this.getDownlineUserIds(affiliate.id);
+      const downlineUserIds = await this.getDownlineUserIds(affiliate.id, db);
       const count = await db.order.count({
         where: {
           userId: { in: downlineUserIds },
           status: 'paid',
+          ...notThisOrder,
         },
       });
       if (count < criteria.minDownlineOrders) {
@@ -700,7 +719,11 @@ export class AffiliatesService {
 
       // Check qualification criteria
       const criteria = levelConfig?.qualificationCriteria || {};
-      const isQualified = await this.checkQualification(currentAffiliate, criteria);
+      const isQualified = await this.checkQualification(
+        currentAffiliate,
+        criteria,
+        tx ? { tx, orderId, referralId: referral.id, buyerUserId: userId } : undefined,
+      );
 
       if (!isQualified) {
         this.logger.debug(

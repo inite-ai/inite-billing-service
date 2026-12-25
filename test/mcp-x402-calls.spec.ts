@@ -43,6 +43,7 @@ import { derivedSeed } from '../src/common/key-seal';
 import { Relayer } from '../src/adapters/crypto/x402/relayer';
 import { Authorization, typedData, usdcAddress } from '../src/adapters/crypto/x402/protocol';
 import { parseCryptoSettings } from '../src/adapters/crypto/crypto-config';
+import { turnCalls } from './helpers/x402-claims-fake';
 
 const forward = jest.fn();
 jest.mock('../src/workers/ssrf-guard', () => ({
@@ -173,6 +174,7 @@ describe('MCP gateway: a tool call paid by x402', () => {
       );
     return {
       rows,
+      ...turnCalls(rows),
       create: async ({ data }: any) => {
         if (clash(data)) throw Object.assign(new Error('unique'), { code: 'P2002' });
         const row = {
@@ -667,6 +669,22 @@ describe('MCP gateway: a tool call paid by x402', () => {
       sameCall: true,
       charged: { amount: '20000', unit: usdcUnit() },
     });
+  });
+
+  it('does not call a payment that is still on its way to the chain paid', async () => {
+    const { service, prisma } = build();
+    const payment = await sign();
+    await service.handle('weather', caller, call({ payment }), '{}');
+    // The repeat arrives while the first call's settlement holds the relayer's turn.
+    prisma.x402Payment.rows[0].status = 'sending';
+    forward.mockClear();
+
+    const repeat = parse(await service.handle('weather', caller, call({ payment }), '{}'));
+
+    expect(forward).not.toHaveBeenCalled();
+    expect(chain.sent).toHaveLength(1);
+    expect(JSON.stringify(repeat.error)).toContain('still in progress');
+    expect(repeat.error.data?.reason).not.toBe('key_used');
   });
 
   /**
