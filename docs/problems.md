@@ -135,6 +135,12 @@ is the same number of seconds. `limit` is one of `requests_per_hour`, `requests_
 | `HOLD_SETTLED` | 409 | Hold settled | The hold was already settled into a charge; a charge is not released. |
 | `HOLD_IN_PROGRESS` | 409 | Hold in progress | Another call with the same key is still running. Repeat the call shortly. |
 
+### Credit adjustments (`/v1/credits/adjust`, `/v1/admin/credits/adjust`)
+
+| `code` | Usual status | Title | What it means, what to do |
+|---|---|---|---|
+| `adjust_exceeds_balance` | 409 | Adjustment exceeds balance | The balance does not cover the debit. balance is what it holds and requested the adjustment asked for; nothing was written. |
+
 ### Commitments (`/v1/commitments`)
 
 | `code` | Usual status | Title | What it means, what to do |

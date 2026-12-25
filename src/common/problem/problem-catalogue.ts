@@ -203,6 +203,12 @@ const SPECIFIC = {
     title: 'Hold in progress',
     what: 'Another call with the same key is still running. Repeat the call shortly.',
   },
+  // src/credits/ledger/admin.ts: an operator's correction of a balance.
+  adjust_exceeds_balance: {
+    status: 409,
+    title: 'Adjustment exceeds balance',
+    what: 'The balance does not cover the debit. balance is what it holds and requested the adjustment asked for; nothing was written.',
+  },
   // src/commitments (CommitmentError). The old member is `code`.
   cap_exceeded: {
     status: 409,
