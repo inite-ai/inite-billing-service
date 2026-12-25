@@ -245,8 +245,19 @@ describe('platform admin routes', () => {
       const guards: unknown[] = Reflect.getMetadata(GUARDS_METADATA, route.controller) ?? [];
       expect({ where, guards }).toEqual({ where, guards: [JwtAuthGuard, RolesGuard] });
     }
-    // And nothing asks for it from anywhere else.
-    expect(adminRoutes.filter((route) => !under.includes(route))).toEqual([]);
+    // And nothing asks for it from anywhere else, but the one route the admin
+    // product form calls outside /v1/admin: the same two guards, on the handler.
+    const elsewhere = adminRoutes.filter((route) => !under.includes(route));
+    expect(elsewhere.map((route) => `${VERBS[route.method]} ${route.path}`)).toEqual([
+      'post /v1/assistant/generate-features',
+    ]);
+    for (const route of elsewhere) {
+      const guards: unknown[] = [
+        ...(Reflect.getMetadata(GUARDS_METADATA, route.controller) ?? []),
+        ...(Reflect.getMetadata(GUARDS_METADATA, route.controller.prototype[route.handler]) ?? []),
+      ];
+      expect(guards).toEqual([JwtAuthGuard, RolesGuard]);
+    }
   });
 
   it('refuses an organisation admin and the demo manager on every one, however the path is spelt', async () => {
