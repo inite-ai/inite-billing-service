@@ -6,7 +6,7 @@ import { DistributedLockService } from '../common/locks/distributed-lock.service
 import { PaymentOrchestratorService } from '../payment-orchestrator/payment-orchestrator.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { RAILS } from '../common/connectors/rail';
-import { CryptoAdapter } from '../adapters/crypto/crypto.adapter';
+import { CryptoAdapter, observedTransferOf } from '../adapters/crypto/crypto.adapter';
 import { CHAINS, CHAIN_IDS, ChainId, receiverKey } from '../adapters/crypto/chains';
 import { loadCryptoSettings } from '../adapters/crypto/crypto-config';
 import { watcherFor } from '../adapters/crypto/watchers';
@@ -279,18 +279,8 @@ export class CryptoWatcherScheduler {
 
     const attached = (intent.snapshot as Record<string, any> | null)?.observedTransfer;
     if (attached?.txHash !== transfer.txHash || attached?.isFinal !== true) {
-      await adapter.attach(invoice, {
-        chain: transfer.chain,
-        txHash: transfer.txHash,
-        from: transfer.fromAddress,
-        to: transfer.toAddress,
-        token: transfer.token,
-        amount: transfer.amountRaw,
-        confirmations: transfer.confirmations,
-        isFinal: true,
-        // An admin's attribution stays one: it is trusted for the amount.
-        ...(transfer.resolvedBy ? { manual: true, resolvedBy: transfer.resolvedBy } : {}),
-      });
+      // An admin's attribution stays one: it is trusted for the amount.
+      await adapter.attach(invoice, { ...observedTransferOf(transfer), isFinal: true });
     }
 
     const event = adapter.eventFor({ transfer, invoice, phase: 'final', created: false });

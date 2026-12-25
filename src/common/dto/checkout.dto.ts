@@ -9,6 +9,7 @@ import {
   MaxLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { CHAIN_IDS } from '../../adapters/crypto/chains';
 
 export enum CheckoutMode {
   PAYMENT = 'PAYMENT',
@@ -94,11 +95,16 @@ export class PaySessionDto {
   @IsOptional()
   promoCode?: string;
 
+  // The list is the rail's own (CHAINS): a network the rail offers at
+  // checkout must be one this request can name. It used to be four names
+  // written out here, so the six EVM networks added to the rail since (BNB
+  // Chain, Polygon, Arbitrum, Optimism, Base, Avalanche) were offered as ways
+  // to pay and then refused when chosen.
   @ApiPropertyOptional({
     description: 'Crypto rail only: the network to pay on',
-    enum: ['TRON', 'TON', 'ETH', 'SOL'],
+    enum: CHAIN_IDS,
   })
-  @IsIn(['TRON', 'TON', 'ETH', 'SOL'])
+  @IsIn(CHAIN_IDS)
   @IsOptional()
   cryptoChain?: string;
 
