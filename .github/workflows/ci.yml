@@ -162,3 +162,50 @@ jobs:
 
       - name: Build image
         run: docker build -t inite-billing-service:ci .
+
+  # The production deploy procedure, reproduced: deploy/gapless-swap.sh
+  # replaces the containers of deploy/docker-compose.prod.yml behind a Traefik
+  # under load, and no request may fail (test/deploy-swap/run.sh says what is
+  # asserted). Only when the files of that procedure change.
+  deploy-swap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Plain git, not an action that asks the API: this workflow is also
+      # called by deploy.yml, whose token can only read the contents. When
+      # the previous commit is not known, the reproduction runs.
+      - name: Did the deploy procedure change?
+        id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          changed=true
+          if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] \
+            && git fetch -q --depth=1 origin "$BASE"; then
+            if ! git diff --name-only "$BASE" HEAD |
+              grep -qE '^(deploy/|test/deploy-swap/|\.github/workflows/(deploy|ci)\.yml$)'; then
+              changed=false
+            fi
+          fi
+          echo "deploy=$changed" >> "$GITHUB_OUTPUT"
+
+      - name: Shell syntax and shellcheck
+        if: steps.filter.outputs.deploy == 'true'
+        run: |
+          bash -n deploy/gapless-swap.sh test/deploy-swap/run.sh
+          shellcheck deploy/gapless-swap.sh test/deploy-swap/run.sh
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        if: steps.filter.outputs.deploy == 'true'
+        with:
+          node-version: '22'
+
+      - name: Three swaps under load, then two deploys that must fail
+        if: steps.filter.outputs.deploy == 'true'
+        run: test/deploy-swap/run.sh swap 3
+
+      - name: The first swap on a host that runs the previous compose file
+        if: steps.filter.outputs.deploy == 'true'
+        run: FIRST_COMPOSE=test/deploy-swap/compose.before-swap.yml test/deploy-swap/run.sh swap 1

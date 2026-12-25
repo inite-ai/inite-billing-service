@@ -15,6 +15,8 @@ Deploying, flipping feature flags safely, and extending the service.
   Commits — release-please parses them.
 - **On merge to main**: `.github/workflows/deploy.yml` runs CI, then deploys
   backend/frontend to `billing.inite.ai` (path-filtered — only what changed).
+  Each container is swapped without a gap: see
+  [Deploy: a container swap with no gap](#deploy-a-container-swap-with-no-gap).
 - **Releases**: release-please maintains a release PR; merging it tags
   `vX.Y.Z`, updates `CHANGELOG.md`, and builds the immutable Docker image
   (`:vX.Y.Z`, `:X.Y`) via `release-image.yml` — releases do **not** tag `:latest`
@@ -28,11 +30,160 @@ Deploying, flipping feature flags safely, and extending the service.
 flowchart LR
   pr["PR → main<br/>squash · Conventional Commits"] --> ci["CI<br/>lint · jest · build<br/>CodeQL · gitleaks · audit"]
   ci --> deploy["deploy.yml<br/>(path-filtered)"]
-  deploy --> be["backend<br/>migrate deploy → restart"]
-  deploy --> fe["frontend<br/>Docker :latest → recreate"]
+  deploy --> be["backend<br/>migrate → swap"]
+  deploy --> fe["frontend<br/>swap"]
   be --> live["billing.inite.ai"]
   fe --> live
   rp["release-please PR"] -->|merge| tag["tag vX.Y.Z<br/>immutable :vX.Y.Z image"]
+```
+
+## Deploy: a container swap with no gap
+
+The images are built on GitHub-hosted runners; the runner on the host only
+pulls them and swaps containers. Postgres and Redis are the host's shared
+ones and are not touched.
+
+Until December 2026 a deploy replaced the app containers in place
+(`docker-compose up -d --force-recreate`, and `down` + `up -d` when the
+workflow itself changed). From the stop of the old container until the new
+one had migrated and booted, Traefik had no backend for the router: `/health`
+and every API path answered 404 for that time, on every deploy. Now each
+container is replaced by `deploy/gapless-swap.sh` (the same script as INITE
+Auth's).
+
+### What a deploy does
+
+1. Pulls this commit's image and writes its tag to `.env`
+   (`BILLING_API_TAG` / `BILLING_WEB_TAG`). The full deploy (a change to
+   `deploy.yml` or `deploy/**`, or `force_all`) also writes the secrets to
+   `.env` and copies `deploy/docker-compose.prod.yml` to the host.
+2. **Migration, once, before anything changes**: `sh scripts/migrate.sh` in a
+   one-off container of the new API image. If it fails, no container is
+   started or stopped and the job fails. (The new container runs the same
+   script at its own start, as every container of this image does; by then
+   there is nothing left to apply.)
+3. **New API container beside the old one** (`compose up --no-recreate
+   --scale billing-service=2`). It has routers of its own, named
+   `…-<SWAP_ID>`, with a higher priority than the old container's.
+4. **Wait for its Docker healthcheck** (`/health/ready`: database and Redis).
+   Traefik's docker provider leaves a container out while its health is
+   `starting` or `unhealthy`, so until this moment every request still goes
+   to the old container.
+5. **Confirm the switch**: Traefik's access log must show a request served
+   through a router of this `SWAP_ID` (the script sends requests to the probe
+   URL meanwhile), and the probe URL must answer. The wait is up to 180 s
+   because Traefik buffers its access log: on a quiet host a line reaches the
+   file only when the buffer fills. The old container serves throughout.
+6. If 4 or 5 does not happen in time, the new container is removed. The old
+   one never stopped serving. The job fails and `.env` goes back to the
+   previous tag.
+7. **The name moves**: the old container becomes
+   `inite-billing-service-retiring-<SWAP_ID>`, the new one
+   `inite-billing-service`.
+8. **The old container retires**: by now no router sends it anything. After
+   5 s for requests in flight it is stopped (10 s, then SIGKILL: see below),
+   the probe runs once more (a failure starts the old container again and
+   removes the new one), then it is removed.
+9. The same for `billing-frontend` when it changed (no one-off step).
+
+Roll back a release by re-running the deploy workflow of the commit to go
+back to, or by reverting the change: either swaps that commit's images in the
+same way. No migration is undone.
+
+### Rules this puts on a change
+
+**Two API processes run at once for about a minute on every deploy, and the
+old one runs on the new schema from step 2 on.**
+
+- **A migration must be one the previous release can work with.** Add a
+  nullable column or a column with a default, a new table, a new index: fine.
+  Drop or rename a column or table, add `NOT NULL` without a default, narrow
+  a type, change the meaning of stored values: split it over releases (add
+  and write both; stop reading the old shape; drop it). Before the swap the
+  old container was stopped before the migration ran, so this was not needed.
+- **A scheduled job must be safe to run twice.** The `@Cron` jobs run in the
+  API process, so for that minute there are two schedulers. Eleven of them
+  take the Redis lock of `DistributedLockService` (`lock:cron:<name>`), which
+  stops two runs at the same moment but not a second run right after the
+  first; all of them, and the ones without the lock, claim what they act on
+  (a conditional `UPDATE`, `FOR UPDATE`, an advisory lock, a unique index or
+  a fixed BullMQ `jobId`) or only delete expired rows. Keep that property in
+  a new job: the lock alone is not enough.
+- **Two BullMQ workers on one queue** is BullMQ's ordinary mode; a job goes
+  to one of them.
+- **Nothing a request needs may live in one process.** The rate limiter's
+  counters are per process (so the limit is looser for that minute); the
+  checkout idempotency keys are in Redis.
+- **Traefik labels** (`deploy/docker-compose.prod.yml`): a router or service
+  name ends in `-${SWAP_ID:-0000000000}`; a router's priority is a band digit
+  followed by it (2 the API paths, 1 the pages). A middleware whose settings
+  change gets a new name. A router that two containers define differently is
+  dropped by Traefik.
+
+**The old container is killed, not shut down**, exactly as before the swap:
+the image's command is `sh -c "… && node dist/main"`, so SIGTERM reaches a
+shell that ignores it, and `main.ts` does not enable Nest's shutdown hooks.
+By then it serves no request, but a queue job or a scheduled run in flight is
+cut: BullMQ gives a stalled job to the other worker (webhook jobs are claimed
+in the database; the outbox can deliver an event a second time under the same
+`x-event-id`), and a cron lock held by the killed process stays until its TTL
+(5 to 10 minutes) before that job runs again.
+
+### Names
+
+- `inite-billing-service`, `inite-billing-frontend`: always the live
+  containers, so `docker exec inite-billing-service …` works as before. While
+  the name moves (two renames, a few milliseconds) a new lookup of it on the
+  docker network can fail once.
+- The compose alias `billing-service` resolves to every API container, also
+  one that is still starting. Nothing should depend on it during a deploy.
+
+### When a deploy stops half-way
+
+In every state below, **running the deploy workflow again is enough**: the
+swap keeps the container named `inite-billing-service` as the live one (or
+the newest running one if the name is free), removes any other container of
+the service, and swaps afresh. To look, on the host:
+
+```bash
+docker ps -a --filter label=com.docker.compose.service=billing-service \
+  --format '{{.Names}}\t{{.Status}}\t{{.CreatedAt}}'
+```
+
+- **Two running, the new one not yet named** (the other is
+  `inite-billing-service-billing-service-N`): Traefik already sends requests
+  to the newer one. Back to the old one: `docker rm -f` the unnamed one.
+- **Renamed, the old one still running**
+  (`inite-billing-service-retiring-<id>` is idle): stop and remove it.
+- **Nothing running**: `docker start` the newest stopped one; if none is
+  left, in the project directory:
+
+  ```bash
+  SWAP_ID=$(date +%s) docker-compose up -d --no-deps billing-service
+  docker rename "$(docker-compose ps -q billing-service)" inite-billing-service
+  ```
+
+### Going back to the in-place deploy
+
+Revert the commit that introduced the swap. Its merge is a full deploy with
+the previous workflow: it writes the previous compose file (with
+`container_name`), runs `docker-compose down` (which removes every container
+of the project, renamed ones included) and `up -d`. That deploy has the gap
+again; nothing has to be cleaned up on the host by hand.
+
+### Trying it
+
+`test/deploy-swap/run.sh` starts a Traefik 3.0 with the host's provider
+settings and `deploy/docker-compose.prod.yml` with stand-in images, puts a
+constant load on it, deploys several times and fails unless no request
+through the edge failed, the revision changed, a release that never becomes
+healthy left the old one serving, and one container per service is left. CI
+runs it (job `deploy-swap`) when the deploy files change.
+
+```bash
+test/deploy-swap/run.sh swap 3       # the procedure above, three deploys
+test/deploy-swap/run.sh inplace 3    # the old way, for comparison
+FIRST_COMPOSE=test/deploy-swap/compose.before-swap.yml test/deploy-swap/run.sh swap 1
 ```
 
 ## Database
@@ -42,8 +193,11 @@ flowchart LR
   migration** — `prisma migrate deploy` runs `CREATE EXTENSION vector`. Local
   compose / CI use `pgvector/pgvector:pg15`; the shared production Postgres runs
   `pgvector/pgvector:pg14`.
-- Migrations are append-only and applied automatically on boot
-  (`prisma migrate deploy`).
+- Migrations are append-only and applied automatically: by the deploy,
+  before the new container starts, and at every container start
+  (`scripts/migrate.sh`, which runs `prisma migrate deploy`). The previous
+  release keeps serving on the new schema for about a minute, so a migration
+  must be one it can work with (see the deploy section above).
 - Backups: the `billing` schema is the money ledger — treat it accordingly.
 
 ## Feature flags & rollout order
