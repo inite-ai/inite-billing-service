@@ -1,5 +1,6 @@
 import { Injectable, CanActivate, ExecutionContext } from '@nestjs/common';
 import { PrismaService } from '../common/services/prisma.service';
+import { findServiceByKey } from '../auth/service-key';
 
 /**
  * Optional guard: if x-api-key is present, resolve service and attach to request.
@@ -15,9 +16,7 @@ export class OptionalServiceGuard implements CanActivate {
     const apiKey = request.headers['x-api-key'] as string;
 
     if (apiKey) {
-      const service = await this.prisma.service.findUnique({
-        where: { apiKey },
-      });
+      const service = await findServiceByKey(this.prisma, apiKey, 'optional-service');
       if (service && service.isActive) {
         request.user = {
           userId: null,

@@ -13,6 +13,11 @@ import { CreditsModule } from '../credits/credits.module';
 import { AdminModule } from '../admin/admin.module';
 import { RagModule } from '../rag/rag.module';
 import { RecommendationsModule } from '../recommendations/recommendations.module';
+import { AccessModule } from '../access/access.module';
+import { AuthModule } from '../auth/auth.module';
+import { AssistantBudgetService } from './assistant-budget.service';
+import { AssistantBudgetSettingsService } from './assistant-budget-settings.service';
+import { AssistantBudgetAdminController } from './assistant-budget-admin.controller';
 
 @Module({
   imports: [
@@ -24,9 +29,19 @@ import { RecommendationsModule } from '../recommendations/recommendations.module
     AdminModule,
     RagModule,
     RecommendationsModule,
+    // AccessStore: the chat budget's counters and limits live in the shared store.
+    AccessModule,
+    AuthModule,
   ],
-  controllers: [AssistantController, AssistantActionsController],
-  providers: [AssistantService, ActionRegistryService, AssistantActionsService, PrismaService],
+  controllers: [AssistantController, AssistantActionsController, AssistantBudgetAdminController],
+  providers: [
+    AssistantService,
+    ActionRegistryService,
+    AssistantActionsService,
+    AssistantBudgetService,
+    AssistantBudgetSettingsService,
+    PrismaService,
+  ],
   exports: [AssistantService],
 })
 export class AssistantModule {}
