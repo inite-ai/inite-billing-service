@@ -27,7 +27,9 @@ import { CommitmentsModule } from '../src/commitments/commitments.module';
 import { AccessModule } from '../src/access/access.module';
 import { SecurityEventsModule } from '../src/security-events/security-events.module';
 import { ProblemDetailsFilter } from '../src/common/problem/problem.filter';
+import { bullConnectionFromUrl } from '../src/common/redis-connection';
 import { MockOneAdapter } from './mocks/one-adapter.mock';
+import { DEFAULT_TEST_REDIS_URL, workerBullPrefix } from './helpers/isolation';
 import { PaymentOrchestratorService } from '../src/payment-orchestrator/payment-orchestrator.service';
 
 import { CryptoAdapter } from '../src/adapters/crypto/crypto.adapter';
@@ -42,16 +44,12 @@ import { OneAdapter } from '../src/adapters/one/one.adapter';
     ScheduleModule.forRoot(),
     LockModule,
     BullModule.forRootAsync({
-      useFactory: () => {
-        const redisUrl = process.env.REDIS_URL || 'redis://localhost:6381';
-        const url = new URL(redisUrl);
-        return {
-          connection: {
-            host: url.hostname,
-            port: parseInt(url.port, 10) || 6379,
-          },
-        };
-      },
+      // The connection the application builds (database index included), under
+      // a key prefix of this jest worker: see workerBullPrefix.
+      useFactory: () => ({
+        connection: bullConnectionFromUrl(process.env.REDIS_URL || DEFAULT_TEST_REDIS_URL),
+        prefix: workerBullPrefix(),
+      }),
     }),
     AnthropicModule,
     AuthModule,
