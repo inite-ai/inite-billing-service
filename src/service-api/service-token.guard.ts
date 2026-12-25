@@ -1,4 +1,5 @@
 import {
+  ServiceUnavailableException,
   CanActivate,
   ExecutionContext,
   ForbiddenException,
@@ -12,6 +13,7 @@ import { Reflector } from '@nestjs/core';
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
 import { PrismaService } from '../common/services/prisma.service';
 import { acceptedIssuers, billingBaseUrl } from '../auth/token-contract';
+import { assertNotRevoked, revocationReader } from '../auth/revocation/token-revocation';
 
 export const SERVICE_SCOPE_KEY = 'serviceScope';
 /** The scope a service token must carry for this route. */
@@ -133,8 +135,12 @@ export class ServiceTokenGuard implements CanActivate {
         ...options,
         algorithms: ['RS256'],
       });
+      // A suspended client's token is refused before it runs out
+      // (auth/revocation/token-revocation.ts).
+      await assertNotRevoked(payload, revocationReader(this.config));
       return payload;
     } catch (error: any) {
+      if (error instanceof ServiceUnavailableException) throw error;
       this.logger.debug(`Service token refused: ${error?.code ?? error?.message}`);
       throw new UnauthorizedException('Invalid service token');
     }

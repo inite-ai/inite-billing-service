@@ -22,6 +22,29 @@ import { AdjustCreditsDto, ConsumeCreditsDto } from './dto/credits.dto';
 import { MeteringService } from './metering.service';
 import { Access, Machine, Session } from '../common/access-policy';
 
+export const CONSUME_KEY_PREFIX = 'consume:';
+
+/**
+ * The key a charge made over POST /v1/credits/consume is stored under.
+ *
+ * The ledger keeps one row per customer and key, whoever wrote it: a hold
+ * (`hold:<service>:`), a grant (`grant:`), the MCP tool (`tool:`), the MCP
+ * gateway (`mcp:`, `prepared:`). A caller's own key is put behind who the
+ * caller is and the balance the call is for, so that it names one charge on
+ * one balance: a service's key cannot meet another service's, a person's
+ * token cannot meet a service's, and neither can meet a key of the other
+ * kinds, whatever the caller sends. The caller and the balance come from the
+ * verified credential and the scope the controller derived, never from the
+ * key itself.
+ */
+export function consumeKey(
+  caller: { isService?: boolean },
+  serviceId: string | undefined,
+  key: string,
+): string {
+  return `${CONSUME_KEY_PREFIX}${caller.isService ? 'svc' : 'usr'}:${serviceId ?? 'platform'}:${key}`;
+}
+
 @ApiTags('Credits')
 @Controller('v1/credits')
 export class CreditsController {
@@ -114,6 +137,10 @@ export class CreditsController {
       ...body,
       userId,
       serviceId,
+      // Without a key the call is charged every time, as before.
+      idempotencyKey: body.idempotencyKey
+        ? consumeKey(user, serviceId, body.idempotencyKey)
+        : undefined,
     });
     // A key that already paid for something else is not a charge that failed
     // for want of credits: it is refused as its own problem.

@@ -1,29 +1,16 @@
 import { expiryByGrant, heldFromPeriod, heldInPeriod } from './arithmetic';
+import { burnedByGrant } from './burns';
+import { EXPIRY_ROWS, TURNOVER_ROW } from './rows';
 
-/**
- * The ledger rows that say period credits expired, each naming the grant they
- * were part of in `metadata.expiredGrantId`:
- *
- * - `reset`: what was left in the period's bucket when the period turned
- *   over. It is also the mark of the turnover itself, which is why one of
- *   zero credits is written when nothing was left but a hold was open (see
- *   `CreditGrants.resetForPeriod`). An open hold reads "a `reset` newer than
- *   me" as "my period has ended".
- * - `expired`: period credits a hold was keeping when its period turned over,
- *   written when the hold ends without having used them. Not a `reset`,
- *   because it is not a turnover: written as one it would end the period of
- *   every other hold open on the balance.
- */
-export const TURNOVER_ROW = 'reset';
-export const HOLD_EXPIRY_ROW = 'expired';
-export const EXPIRY_ROWS = [TURNOVER_ROW, HOLD_EXPIRY_ROW];
+export { TURNOVER_ROW, HOLD_EXPIRY_ROW, EXPIRY_ROWS } from './rows';
 
 /**
  * Which grants `expired` period credits belonged to, behind the balance lock.
  *
  * The period-bucket grants of the balance, newest first, each with the room
- * it has left: its amount less what expiry rows already name it for. A grant
- * that was revoked has given its credits back already and takes none. With
+ * it has left: its amount less what expiry rows already name it for and what
+ * an operator burned of it. A grant that was revoked has given its credits
+ * back already and takes none. With
  * `before`, only grants made before that moment: a hold's credits cannot have
  * come from a grant made after the hold.
  */
@@ -54,7 +41,7 @@ export async function expiredGrants(
     where: { creditBalanceId: balanceId, type: 'purchase_reversal' },
     select: { metadata: true },
   });
-  const gone = new Map<string, number>();
+  const gone = await burnedByGrant(db, balanceId);
   for (const row of expiries) {
     const id = (row.metadata as any)?.expiredGrantId;
     if (typeof id === 'string') gone.set(id, (gone.get(id) ?? 0) - row.amount);
@@ -120,4 +107,98 @@ export async function periodTurnedOver(
     select: { id: true },
   });
   return !!reset;
+}
+
+/** The debt a turnover's mark carried into the new period and no ended hold has claimed back. */
+function periodDebtOf(metadata: unknown): number {
+  const debt = Number((metadata as any)?.periodDebt ?? 0);
+  return Number.isInteger(debt) && debt > 0 ? debt : 0;
+}
+
+/**
+ * Behind the balance lock: what becomes of `expired` period credits a hold
+ * was keeping when its period turned over.
+ *
+ * They expire, each part named for its grant (`parts`), unless a refund of
+ * their grant has taken them already. A refund takes all that is left of its
+ * grant, held or not, so the credits of an open hold are out of the balance
+ * and out of `totalGranted` from then on. Expiring them when the hold ends
+ * would take them a second time, out of a period they were never part of.
+ * Those are `returned`: the hold gives back to the bucket what the refund
+ * took from it in advance, and the customer is left with exactly what a
+ * release before the refund would have left.
+ *
+ * A turnover after the refund may have settled that advance already: a
+ * bucket the refund left positive expired by that much less. Only what the
+ * turnover carried as a debt (`periodDebt` on its mark, see
+ * `CreditGrants.resetForPeriod`) is still owed back, and each return is
+ * taken off that debt so two holds do not claim it twice.
+ */
+export async function expiredOfHold(
+  db: any,
+  balanceId: string,
+  expired: number,
+  before: Date,
+): Promise<{ parts: Array<{ grantId: string | null; amount: number }>; returned: number }> {
+  if (expired <= 0) return { parts: [], returned: 0 };
+  const reversals: Array<{ createdAt: Date; metadata: unknown }> = await db.creditUsage.findMany({
+    where: { creditBalanceId: balanceId, type: 'purchase_reversal' },
+    select: { createdAt: true, metadata: true },
+  });
+  const revokedAt = new Map<string, Date>();
+  for (const row of reversals) {
+    const id = (row.metadata as any)?.grantId;
+    if (typeof id === 'string') revokedAt.set(id, row.createdAt);
+  }
+  let returned = 0;
+  if (revokedAt.size > 0) {
+    const grants: Array<{ id: string; amount: number }> = await db.creditUsage.findMany({
+      where: {
+        creditBalanceId: balanceId,
+        type: 'grant',
+        metadata: { path: ['bucket'], equals: 'period' },
+        createdAt: { lt: before },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, amount: true },
+    });
+    const gone = await burnedByGrant(db, balanceId);
+    const turnovers: Array<{
+      id: string;
+      type: string;
+      amount: number;
+      createdAt: Date;
+      metadata: unknown;
+    }> = await db.creditUsage.findMany({
+      where: { creditBalanceId: balanceId, type: { in: EXPIRY_ROWS } },
+      select: { id: true, type: true, amount: true, createdAt: true, metadata: true },
+    });
+    for (const row of turnovers) {
+      const id = (row.metadata as any)?.expiredGrantId;
+      if (typeof id === 'string') gone.set(id, (gone.get(id) ?? 0) - row.amount);
+    }
+    const marks = turnovers
+      .filter((row) => row.type === TURNOVER_ROW)
+      .map((row) => ({ id: row.id, createdAt: row.createdAt, debt: periodDebtOf(row.metadata) }));
+    const shares = expiryByGrant(
+      expired,
+      grants.map((g) => ({ id: g.id, room: g.amount - (gone.get(g.id) ?? 0) })),
+    );
+    for (const share of shares) {
+      const at = share.grantId ? revokedAt.get(share.grantId) : undefined;
+      if (!at) continue;
+      const since = marks.filter((m) => m.createdAt > at);
+      const owed = Math.min(share.amount, ...since.map((m) => m.debt));
+      if (owed <= 0) continue;
+      returned += owed;
+      for (const mark of since) {
+        mark.debt -= owed;
+        await db.creditUsage.update({
+          where: { id: mark.id },
+          data: { metadata: { expiredGrantId: null, periodDebt: mark.debt } },
+        });
+      }
+    }
+  }
+  return { parts: await expiredGrants(db, balanceId, expired - returned, before), returned };
 }

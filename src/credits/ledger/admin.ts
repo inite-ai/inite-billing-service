@@ -4,6 +4,7 @@ import { PrismaService } from '../../common/services/prisma.service';
 import { resolveOrderBy, SortWhitelist } from '../../common/helpers/sort';
 import { adminDebitFromPeriod } from './arithmetic';
 import { lockBalance } from './balances';
+import { BurnedGrant, burnByGrant } from './burns';
 
 export const CREDIT_BALANCE_SORT: SortWhitelist = {
   updatedAt: ['updatedAt'],
@@ -53,6 +54,10 @@ export class CreditAdmin {
    *
    * A burn is capped by the balance, which is `totalGranted - totalUsed`, so
    * with `totalUsed >= 0` it cannot take `totalGranted` below zero.
+   *
+   * A burn names the grants whose credits it took (`metadata.burnedGrants`,
+   * see `ledger/burns`), so a refund of one of them takes only what is left
+   * of it and the burned credits do not leave the balance a second time.
    */
   async adminAdjust(data: {
     userId: string;
@@ -87,6 +92,7 @@ export class CreditAdmin {
       }
 
       const updateData: Prisma.CreditBalanceUpdateInput = {};
+      let burnedGrants: BurnedGrant[] = [];
       if (amount > 0) {
         updateData.balance = { increment: amount };
         updateData.totalGranted = { increment: amount };
@@ -97,6 +103,7 @@ export class CreditAdmin {
         // Purchased credits first; only the rest comes out of the period.
         const fromPeriod = adminDebitFromPeriod(balance.balance, balance.periodBalance, debit);
         if (fromPeriod > 0) updateData.periodBalance = { decrement: fromPeriod };
+        burnedGrants = await burnByGrant(tx, balance.id, debit - fromPeriod, fromPeriod);
       }
 
       const updated = await tx.creditBalance.update({
@@ -111,6 +118,7 @@ export class CreditAdmin {
           amount: data.amount,
           type: 'admin_adjust',
           description: data.description,
+          ...(burnedGrants.length > 0 ? { metadata: { burnedGrants: [...burnedGrants] } } : {}),
         },
       });
 

@@ -8,7 +8,7 @@ import {
   periodLeftAfterCharge,
   settledCharge,
 } from './arithmetic';
-import { expiredGrants, HOLD_EXPIRY_ROW, periodTurnedOver } from './expiry';
+import { expiredOfHold, HOLD_EXPIRY_ROW, periodTurnedOver } from './expiry';
 
 /**
  * The idempotency keys of holds taken through `/v1/credits/holds`, as stored:
@@ -110,8 +110,11 @@ export class CreditHoldLedger {
       const fromPeriod = heldFromPeriod(found.metadata, held);
       const periodBack = periodLeftAfterCharge(fromPeriod, charge);
       const turnedOver = periodBack > 0 ? await periodTurnedOver(tx, found) : false;
-      const { give, toPeriod, expired } = givenBack(back, periodBack, turnedOver);
-      await this.recordExpired(tx, found, expired);
+      const ended = givenBack(back, periodBack, turnedOver);
+      const returned = await this.recordExpired(tx, found, ended.expired);
+      const give = ended.give + returned;
+      const toPeriod = ended.toPeriod + returned;
+      const expired = ended.expired - returned;
       await tx.creditBalance.update({
         where: { id: found.creditBalanceId },
         data: {
@@ -145,8 +148,14 @@ export class CreditHoldLedger {
     tx: Prisma.TransactionClient,
     hold: { id: string; creditBalanceId: string; userId: string; createdAt: Date },
     expired: number,
-  ): Promise<void> {
-    for (const part of await expiredGrants(tx, hold.creditBalanceId, expired, hold.createdAt)) {
+  ): Promise<number> {
+    const { parts, returned } = await expiredOfHold(
+      tx,
+      hold.creditBalanceId,
+      expired,
+      hold.createdAt,
+    );
+    for (const part of parts) {
       await tx.creditUsage.create({
         data: {
           creditBalanceId: hold.creditBalanceId,
@@ -158,6 +167,7 @@ export class CreditHoldLedger {
         },
       });
     }
+    return returned;
   }
 
   /**
@@ -191,8 +201,11 @@ export class CreditHoldLedger {
       // from the expiring bucket expired with it and is not put back: giving
       // it back would hand out credits of a period that has ended.
       const turnedOver = fromPeriod > 0 ? await periodTurnedOver(tx, found) : false;
-      const { give: back, toPeriod, expired } = givenBack(amount, fromPeriod, turnedOver);
-      await this.recordExpired(tx, found, expired);
+      const ended = givenBack(amount, fromPeriod, turnedOver);
+      const returned = await this.recordExpired(tx, found, ended.expired);
+      const back = ended.give + returned;
+      const toPeriod = ended.toPeriod + returned;
+      const expired = ended.expired - returned;
       if (data.keep) {
         await tx.creditUsage.update({
           where: { id: found.id },

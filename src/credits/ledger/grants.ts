@@ -11,6 +11,7 @@ import {
 } from '../credit-events';
 import { expiredOfGrant, periodLeft } from './arithmetic';
 import { lockBalance } from './balances';
+import { burnedByGrant } from './burns';
 import { expiredGrants, EXPIRY_ROWS, holdsPeriodCredits, TURNOVER_ROW } from './expiry';
 
 /**
@@ -248,7 +249,13 @@ export class CreditGrants {
             type: TURNOVER_ROW,
             description: 'Period reset: nothing left to expire, credits still held',
             orderId: data.orderId ?? null,
-            metadata: { expiredGrantId: null },
+            // A bucket in debt while credits are held: part of the debt may
+            // be held credits a refund took, which their hold gives back when
+            // it ends (see `expiredOfHold`). The new grant settles it for now.
+            metadata: {
+              expiredGrantId: null,
+              ...(balance.periodBalance < 0 ? { periodDebt: -balance.periodBalance } : {}),
+            },
           },
         });
       }
@@ -332,6 +339,10 @@ export class CreditGrants {
           },
         });
         expired = expiredOfGrant(expiries, data.amount);
+        // What an operator burned of this grant left the balance with the
+        // debit. Taking it again would take it twice.
+        const burned = (await burnedByGrant(db, balance.id)).get(grant.id) ?? 0;
+        expired = Math.min(expired + burned, data.amount);
       } else {
         // No grant row to mark as revoked: the order is the key. An order
         // revoked this way once is not revoked again by a replay.

@@ -153,7 +153,7 @@ https origin listed in the service's `metadata.allowedOrigins`.
 | `GET /v1/credits/me`, `GET /v1/credits/me/usage` | JWT | Balances, ledger history |
 | `GET /v1/credits/me/usage/breakdown?groupBy=feature\|day` | JWT | Metered usage analytics |
 | `GET /v1/credits/features` | JWT or service | Active feature registry (codes, units, rates) |
-| `POST /v1/credits/consume` | JWT or service | **Two modes**: flat `{userId, amount}` (legacy, unchanged) or metered `{userId, featureCode, units, modelTier?}` — quota-enforced, returns `creditsCharged`; hard cap → `200 {success:false, error:"Quota exceeded", quota:{...}}` |
+| `POST /v1/credits/consume` | JWT or service | **Two modes**: flat `{userId, amount}` (legacy, unchanged) or metered `{userId, featureCode, units, modelTier?}` — quota-enforced, returns `creditsCharged`; hard cap → `200 {success:false, error:"Quota exceeded", quota:{...}}`. Optional `idempotencyKey`: one charge per key, a retry answers `replayed: true`, other terms → `409 idempotency_key_reused` — see [Retrying a consume](#retrying-a-consume) |
 | `POST /v1/credits/adjust` | service only | Signed adjustment |
 | `GET /v1/credits/:userId` | service | Balance lookup |
 | `POST /v1/credits/holds` | service (key or `billing:checkout` token) | Reserve before an LLM call: `{userId, featureCode+units \| amount, modelTier?, idempotencyKey, ttlSeconds?, metadata?}` → `201 {holdId, amount, expiresAt, balanceAfterHold}`; `402 INSUFFICIENT_CREDITS`, `403 QUOTA_EXCEEDED`. See docs/ai-features.md#reserve-before-an-llm-call-holds |
@@ -266,6 +266,36 @@ curl -X POST http://localhost:3000/v1/credits/consume \
   -d '{"userId": "u-123", "featureCode": "ai.chat.tokens", "units": 15000, "modelTier": "haiku"}'
 # → { "success": true, "remainingBalance": 940, "creditsCharged": 4 }
 ```
+
+### Retrying a consume
+
+`POST /v1/credits/consume` takes an optional `idempotencyKey`: 1 to 200 letters, digits, dots,
+colons, hyphens or underscores (anything else is a 400). Send the same key with every retry of one
+charge and the charge is made once.
+
+```bash
+curl -X POST http://localhost:3000/v1/credits/consume \
+  -H "x-api-key: sk_..." -H "Content-Type: application/json" \
+  -d '{"userId": "u-123", "amount": 10, "idempotencyKey": "msg_01HZX"}'
+# first call   → { "success": true, "remainingBalance": 90 }
+# same again   → { "success": true, "remainingBalance": 90, "replayed": true }
+# "amount": 25 → 409 { "code": "idempotency_key_reused", ... }
+```
+
+- **Replay.** The same key with the same charge (the same `amount`, or the same `featureCode`,
+  `units` and `modelTier`) moves nothing and answers `200` with `success: true`, `replayed: true`,
+  `remainingBalance` as it stands now, and for a metered charge the `creditsCharged` of the first
+  call. Two such calls at once are one charge and one replay.
+- **Another charge under the same key** is refused `409` with `code: "idempotency_key_reused"`
+  ([problems](problems.md)); nothing moves. Use a new key for a new charge.
+- **A call that charged nothing keeps no key.** `200 {success:false}` for insufficient credits or a
+  quota is not stored: the same key sent again after a top-up is charged then.
+- **Whose key it is.** A key is kept per customer, per caller and per balance: the calling
+  service's own (from its `x-api-key`), or for a person's token that person's balance with the
+  `serviceId` of the body. The same string from another service, from a person's token, or as the
+  key of a hold (`POST /v1/credits/holds`) is a different key: it replays nothing and is told
+  nothing about the other charge.
+- **Without a key** the call is charged every time it arrives, as before.
 
 ## Contract stability
 

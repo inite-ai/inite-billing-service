@@ -11,6 +11,7 @@ import {
   isDemoToken,
   isPlatformOperatorToken,
 } from '../platform-operator';
+import { assertNotRevoked, revocationReader } from '../revocation/token-revocation';
 
 export interface JwtPayload {
   /** The person's DID (did:key:…), or an agent's own did:web — never a UUID. */
@@ -165,7 +166,7 @@ export function buildJwtOptions(configService: ConfigService): StrategyOptionsWi
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(configService: ConfigService) {
+  constructor(private readonly configService: ConfigService) {
     super(buildJwtOptions(configService));
   }
 
@@ -173,6 +174,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!payload.sub) {
       throw new UnauthorizedException('Invalid token: missing sub');
     }
+    // Signed before its account was disabled, its sessions were ended or its
+    // client was suspended (revocation/token-revocation.ts).
+    await assertNotRevoked(payload, revocationReader(this.configService));
 
     return {
       userId: payload.sub,
