@@ -14,6 +14,7 @@ import { TestAppModule } from './test-app.module';
 import { PrismaService } from '../src/common/services/prisma.service';
 import { cleanupTestData } from './helpers/cleanup.helper';
 import { AgentPaymentsService } from '../src/wallet/agent-payments.service';
+import { WalletAgentsService } from '../src/wallet/wallet-agents.service';
 import { WalletService } from '../src/wallet/wallet.service';
 import {
   decodePayment,
@@ -289,7 +290,11 @@ describe('INITE wallet agents E2E', () => {
       balance: '20',
     });
     expect(pending.data.approve).toContain('/account#inite-wallet');
-    const refused = await call('pay', { url: 'https://shop.example/article', maxAmount: '2' });
+    const refused = await call('pay', {
+      operationKey: crypto.randomUUID(),
+      url: 'https://shop.example/article',
+      maxAmount: '2',
+    });
     expect(refused.data.reason).toBe('needs_approval');
   });
 
@@ -352,6 +357,163 @@ describe('INITE wallet agents E2E', () => {
     ]);
   });
 
+  it('serializes two delegated agents on the user wallet before either can overspend', async () => {
+    const endpoint = '/v1/wallet/agent-budget';
+    const http = () => request(app.getHttpServer());
+    const set = (daily: string, monthly: string) =>
+      asPerson(http().put(endpoint)).send({ daily, monthly });
+    await asPerson(http().get(endpoint)).expect(200, { daily: null, monthly: null });
+    await set('0.0000001', '1').expect(400);
+    await set('-1', '1').expect(400);
+    await http()
+      .put(endpoint)
+      .set('Authorization', 'Bearer ' + token({ act: { sub: AGENT, client_id: 'dcr_agent' } }))
+      .send({ daily: '1', monthly: '1' })
+      .expect(403);
+    await set('0.03', '1').expect(200, { daily: '0.03', monthly: '1' });
+    const agents = app.get(WalletAgentsService);
+    const wallet = await agents.walletOf(PERSON);
+    const limits = { perPayment: '1', daily: '1', monthly: '1' };
+    const rows = await Promise.all(
+      ['a', 'b'].map((name) =>
+        prisma.walletAgent.create({
+          data: {
+            walletId: wallet.id,
+            agentDid: 'did:example:' + name,
+            clientId: name,
+            requested: limits,
+            limits,
+            status: 'active',
+          },
+        }),
+      ),
+    );
+    const enter = jest.spyOn(agents, 'enter').mockImplementation(async (ctx) => ({
+      wallet,
+      agent: rows.find((row) => row.agentDid === ctx.agentDid)!,
+    }));
+    const payer = app.get(AgentPaymentsService);
+    const signer = jest.spyOn(payer, 'sign').mockResolvedValue('0x01');
+    const server = 'https://shop.example/mcp';
+    const terms = paymentRequired(
+      { amountRaw: '20000', receiverAddress: SHOP, expiresAt: new Date(Date.now() + 600000) },
+      { url: server, description: 'Lookup' },
+    );
+    const pay = (index: number, operationKey: string) =>
+      payer.signToolPayment(
+        {
+          ownerDid: PERSON,
+          agentDid: rows[index].agentDid,
+          clientId: rows[index].clientId,
+          requested: limits,
+        },
+        {
+          server,
+          tool: 'lookup',
+          arguments: {},
+          maxAmount: '0.02',
+          operationKey,
+          paymentRequired: terms,
+        },
+      );
+    const keys = ['purchase_000000001', 'purchase_000000002'];
+    try {
+      const results = await Promise.allSettled(keys.map((key, index) => pay(index, key)));
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+        reason: { reason: 'over_wallet_daily_limit' },
+      });
+      const winner = results.findIndex((r) => r.status === 'fulfilled');
+      const other = 1 - winner;
+      await set('1', '0.03').expect(200);
+      await expect(pay(other, keys[other])).rejects.toMatchObject({
+        reason: 'over_wallet_monthly_limit',
+      });
+      await set('0.05', '1').expect(200);
+      await expect(pay(other, keys[winner])).rejects.toMatchObject({
+        reason: 'operation_conflict',
+      });
+      expect(signer).toHaveBeenCalledTimes(1);
+      await pay(other, keys[other]);
+      expect(signer).toHaveBeenCalledTimes(2);
+      expect(
+        await prisma.walletAgentPayment.count({
+          where: { agentId: { in: rows.map((row) => row.id) } },
+        }),
+      ).toBe(2);
+    } finally {
+      enter.mockRestore();
+      signer.mockRestore();
+      await prisma.walletAgent.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } });
+      await asPerson(http().delete(endpoint)).expect(200, { daily: null, monthly: null });
+    }
+  });
+
+  it('keeps the latest end of the window when repeats of one call arrive out of order', async () => {
+    const agents = app.get(WalletAgentsService);
+    const wallet = await agents.walletOf(PERSON);
+    const limits = { perPayment: '1', daily: '1', monthly: '1' };
+    const agent = await prisma.walletAgent.create({
+      data: {
+        walletId: wallet.id,
+        agentDid: 'did:example:window',
+        clientId: 'window',
+        requested: limits,
+        limits,
+        status: 'active',
+      },
+    });
+    const payer = app.get(AgentPaymentsService);
+    const signer = jest.spyOn(payer, 'sign').mockResolvedValue('0x01');
+    // The agent is a row made here, not one that came in through the identity service.
+    const enter = jest.spyOn(agents, 'enter').mockResolvedValue({ wallet, agent });
+    const server = 'https://shop.example/mcp';
+    const terms = paymentRequired(
+      { amountRaw: '20000', receiverAddress: SHOP, expiresAt: new Date(Date.now() + 600000) },
+      { url: server, description: 'window' },
+    );
+    const sign = () =>
+      payer.signToolPayment(
+        { ownerDid: PERSON, agentDid: agent.agentDid, clientId: agent.clientId, requested: limits },
+        {
+          server,
+          tool: 'lookup',
+          arguments: {},
+          maxAmount: '0.02',
+          operationKey: 'window_0000000001',
+          paymentRequired: terms,
+        },
+      );
+    const row = () => prisma.walletAgentPayment.findFirstOrThrow({ where: { agentId: agent.id } });
+    const real = Date.now;
+    try {
+      const first = await sign();
+      const kept = (await row()).validBefore;
+      expect(kept.toISOString()).toBe(first.signed.validUntil);
+
+      // A repeat whose clock reading is older, as when it read the time
+      // first and reached the record second.
+      jest.spyOn(Date, 'now').mockImplementation(() => real() - 30_000);
+      const late = await sign();
+      expect(new Date(late.signed.validUntil).getTime()).toBeLessThan(kept.getTime());
+      expect((await row()).validBefore).toEqual(kept);
+      (Date.now as jest.Mock).mockRestore();
+
+      // A later repeat still moves the end forward.
+      jest.spyOn(Date, 'now').mockImplementation(() => real() + 30_000);
+      const next = await sign();
+      expect((await row()).validBefore.toISOString()).toBe(next.signed.validUntil);
+      expect(await prisma.walletAgentPayment.count({ where: { agentId: agent.id } })).toBe(1);
+      expect(signer).toHaveBeenCalledTimes(3);
+    } finally {
+      Date.now = real;
+      signer.mockRestore();
+      enter.mockRestore();
+      await prisma.walletAgentPayment.deleteMany({ where: { agentId: agent.id } });
+      await prisma.walletAgent.delete({ where: { id: agent.id } });
+    }
+  });
+
   it('pays a 402 within the limits and returns the site’s answer', async () => {
     const free = await call('wallet_balance');
     expect(free.data).toMatchObject({ status: 'active', left: { today: '3', month: '50' } });
@@ -359,7 +521,7 @@ describe('INITE wallet agents E2E', () => {
     const res = await call('pay', {
       url: 'https://shop.example/article',
       maxAmount: '2',
-      idempotencyKey: KEY,
+      operationKey: KEY,
     });
     expect(res.isError).toBe(false);
     expect(res.data.paid).toMatchObject({ amount: '1.5', currency: 'USDC', payTo: SHOP });
@@ -379,7 +541,7 @@ describe('INITE wallet agents E2E', () => {
     const again = await call('pay', {
       url: 'https://shop.example/article',
       maxAmount: '2',
-      idempotencyKey: KEY,
+      operationKey: KEY,
     });
     expect(again.isError).toBe(false);
     expect(again.data.paid).toMatchObject({ amount: '1.5', payTo: SHOP, replayed: true });
@@ -402,13 +564,19 @@ describe('INITE wallet agents E2E', () => {
         await call('pay', {
           url: 'https://shop.example/article',
           maxAmount: '2',
-          idempotencyKey: 'short',
+          operationKey: 'short',
         })
       ).data.reason,
-    ).toBe('invalid_idempotency_key');
+    ).toBe('invalid_operation_key');
     const before = state.turnkey.length;
     expect(
-      (await call('pay', { url: 'https://shop.example/elsewhere', maxAmount: '2' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/elsewhere',
+          maxAmount: '2',
+        })
+      ).data.reason,
     ).toBe('payee_not_allowed');
     // Refused before anything was signed or counted.
     expect(state.turnkey.length).toBe(before);
@@ -417,24 +585,60 @@ describe('INITE wallet agents E2E', () => {
 
   it('refuses what is over maxAmount, the payment limit or the day', async () => {
     expect(
-      (await call('pay', { url: 'https://shop.example/article', maxAmount: '1' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/article',
+          maxAmount: '1',
+        })
+      ).data.reason,
     ).toBe('over_max_amount');
     expect(
-      (await call('pay', { url: 'https://shop.example/dear', maxAmount: '5' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/dear',
+          maxAmount: '5',
+        })
+      ).data.reason,
     ).toBe('over_payment_limit');
     // 1.5 + 1.5 fills the day exactly; the next one would pass it.
     expect(
-      (await call('pay', { url: 'https://shop.example/article', maxAmount: '2' })).data.paid,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/article',
+          maxAmount: '2',
+        })
+      ).data.paid,
     ).toBeTruthy();
     expect(
-      (await call('pay', { url: 'https://shop.example/article', maxAmount: '2' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/article',
+          maxAmount: '2',
+        })
+      ).data.reason,
     ).toBe('over_daily_limit');
     expect(
-      (await call('pay', { url: 'https://internal.example/x', maxAmount: '2' })).data.reason,
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'https://internal.example/x',
+          maxAmount: '2',
+        })
+      ).data.reason,
     ).toBe('invalid_url');
-    expect((await call('pay', { url: 'http://shop.example/x', maxAmount: '2' })).data.reason).toBe(
-      'invalid_url',
-    );
+    expect(
+      (
+        await call('pay', {
+          operationKey: crypto.randomUUID(),
+          url: 'http://shop.example/x',
+          maxAmount: '2',
+        })
+      ).data.reason,
+    ).toBe('invalid_url');
   });
 
   it('takes the earlier policy away before an agent is approved again', async () => {
@@ -519,7 +723,11 @@ describe('INITE wallet agents E2E', () => {
     ).expect(201);
     const row = await prisma.walletAgent.findUniqueOrThrow({ where: { id: agent.id } });
     expect(row).toMatchObject({ status: 'revoked', apiPrivateKey: null });
-    const res = await call('pay', { url: 'https://shop.example/article', maxAmount: '2' });
+    const res = await call('pay', {
+      operationKey: crypto.randomUUID(),
+      url: 'https://shop.example/article',
+      maxAmount: '2',
+    });
     expect(res.isError).toBe(true);
     expect(res.data.message).toContain('no longer has access');
   });

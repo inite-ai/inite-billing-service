@@ -1,4 +1,5 @@
 import { Module, OnModuleInit } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -23,6 +24,8 @@ import { ServiceApiModule } from '../src/service-api/service-api.module';
 import { AdminModule } from '../src/admin/admin.module';
 import { SubscriptionLifecycleModule } from '../src/subscription-lifecycle/subscription-lifecycle.module';
 import { CommitmentsModule } from '../src/commitments/commitments.module';
+import { AccessModule } from '../src/access/access.module';
+import { ProblemDetailsFilter } from '../src/common/problem/problem.filter';
 import { MockOneAdapter } from './mocks/one-adapter.mock';
 import { PaymentOrchestratorService } from '../src/payment-orchestrator/payment-orchestrator.service';
 
@@ -69,8 +72,12 @@ import { OneAdapter } from '../src/adapters/one/one.adapter';
     ServiceApiModule,
     SubscriptionLifecycleModule,
     CommitmentsModule,
+    // Observe by default: every e2e suite also runs with the policy comparison on.
+    AccessModule,
   ],
   providers: [
+    // As in AppModule: every e2e suite also runs with errors as problem documents.
+    { provide: APP_FILTER, useClass: ProblemDetailsFilter },
     MockOneAdapter,
     {
       provide: OneAdapter,

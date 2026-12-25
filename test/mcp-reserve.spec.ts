@@ -138,7 +138,7 @@ describe('MCP gateway: reserve before the call, a price per tool', () => {
     'io.modelcontextprotocol/clientCapabilities': {
       extensions: { [PAID_CALLS]: { methods: ['prepaid'] } },
     },
-    [PAID_CALLS]: { max: { amount: max, unit: CREDIT_UNIT }, idempotencyKey: key },
+    [PAID_CALLS]: { max: { amount: max, unit: CREDIT_UNIT }, operationKey: key },
   });
   const ok = () => ({
     status: 200,

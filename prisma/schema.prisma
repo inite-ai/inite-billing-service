@@ -534,7 +534,7 @@ model McpKeptAnswer {
   id             String   @id @default(uuid()) @db.Uuid
   mcpServerId    String   @map("mcp_server_id") @db.Uuid
   userId         String   @map("user_id") @db.VarChar(255)
-  idempotencyKey String   @map("idempotency_key") @db.VarChar(255)
+  operationKey String   @map("idempotency_key") @db.VarChar(255)
   /// What the call was, hex SHA-256: the answer is given only for that call.
   callDigest     String   @map("call_digest") @db.VarChar(64)
   contentType    String   @map("content_type") @db.VarChar(120)
@@ -545,7 +545,7 @@ model McpKeptAnswer {
 
   mcpServer McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
 
-  @@unique([mcpServerId, userId, idempotencyKey])
+  @@unique([mcpServerId, userId, operationKey])
   @@index([expiresAt])
   @@map("mcp_kept_answers")
   @@schema("billing")
@@ -1362,6 +1362,9 @@ model CryptoScanCursor {
 /// only root user is the person's passkey. Billing made the sub-organization
 /// and cannot sign in it; this row is how billing finds it.
 model Wallet {
+  /// Optional shared delegated-agent caps in USDC base units. Null leaves personal grants unchanged.
+  agentDailyRaw   String? @map("agent_daily_raw") @db.VarChar(20)
+  agentMonthlyRaw String? @map("agent_monthly_raw") @db.VarChar(20)
   id                String             @id @default(uuid()) @db.Uuid
   /// The person, as INITE Auth names them: the access token's `sub`.
   ownerDid          String             @unique @map("owner_did") @db.VarChar(255)
@@ -1519,6 +1522,8 @@ model WalletAgent {
 /// A payment an agent made from the wallet: the x402 authorization billing
 /// signed for it, where it went and how the seller answered.
 model WalletAgentPayment {
+  /// SHA-256 of the wallet id and MCP operation key. Absent on HTTP and pre-migration rows.
+  operationHash String? @unique @map("operation_hash") @db.VarChar(64)
   id          String      @id @default(uuid()) @db.Uuid
   agentId     String      @map("agent_id") @db.Uuid
   agent       WalletAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)

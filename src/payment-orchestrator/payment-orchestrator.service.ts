@@ -26,6 +26,7 @@ import { reconcileAmount } from '../workers/reconcile-amount';
 import { isValidTransition, IntentStatus } from '../common/types/payment-state.types';
 import { OutboxService } from '../outbox/outbox.service';
 import { holdCommitmentForOrder, voidCommitmentForOrder } from '../commitments/commitment-hold';
+import { isWalletTopupProduct } from '../wallet/topup-product';
 import { AffiliatesService } from '../affiliates/affiliates.service';
 import { FunnelService } from '../funnel/funnel.service';
 import { CreditsService } from '../credits/credits.service';
@@ -556,8 +557,13 @@ export class PaymentOrchestratorService implements OnModuleInit {
       credits: this.creditsService,
     });
 
-    // Handle affiliate commission (only for first payment)
-    if (!isStake) await this.handleAffiliateCommission(order, tx);
+    // Handle affiliate commission (only for first payment). A wallet top-up
+    // is paid back out in USDC, a dollar for a dollar: like a stake it is
+    // not a sale, and it neither earns a commission nor uses up the
+    // referral's first order.
+    if (!isStake && !isWalletTopupProduct(order.price?.product)) {
+      await this.handleAffiliateCommission(order, tx);
+    }
 
     // Grant credits if product defines them
     await this.handleCreditsGrant(order, tx);

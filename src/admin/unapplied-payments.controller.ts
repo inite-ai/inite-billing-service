@@ -17,6 +17,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { User } from '../auth/decorators/user.decorator';
 import { PrismaService } from '../common/services/prisma.service';
+import { Access, Operator } from '../common/access-policy';
 
 const STATES = ['open', 'resolved', 'refunded'];
 
@@ -38,6 +39,7 @@ export class ResolveUnappliedDto {
 @ApiBearerAuth()
 @Controller('v1/admin/unapplied-payments')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class UnappliedPaymentsController {
   constructor(private readonly prisma: PrismaService) {}

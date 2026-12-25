@@ -12,6 +12,7 @@ import {
   UI_MESSAGE_STREAM_HEADER,
   UI_MESSAGE_STREAM_VERSION,
 } from './stream-protocol';
+import { Access, Operator, Session } from '../common/access-policy';
 
 @ApiTags('Assistant')
 @Controller('v1/assistant')
@@ -24,12 +25,14 @@ export class AssistantController {
 
   @Post('generate-features')
   @ApiOperation({ summary: 'Generate product features with AI' })
+  @Access(Operator(), { enforced: false })
   async generateFeatures(@Body() body: GenerateFeaturesDto) {
     return this.assistantService.generateProductFeatures(body);
   }
 
   @Post('chat')
   @ApiOperation({ summary: 'Chat with AI assistant (SSE streaming)' })
+  @Access(Session(), { enforced: false })
   async chat(@User() user: RequestUser, @Res() res: Response, @Body() body: ChatDto) {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');

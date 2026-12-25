@@ -52,7 +52,27 @@ curl -H "Authorization: Bearer <jwt>" http://localhost:3000/v1/orders/me
 curl -H "x-api-key: sk_..." http://localhost:3000/v1/credits/consume -d '...'
 ```
 
-Admin endpoints additionally require the `admin` role in the JWT.
+A `Bearer` token is taken on a REST route only when it is a first-party session: its `aud` is one
+of the `JWT_AUDIENCE` client ids and it carries no `act`. A token issued for one of billing's own
+OAuth resources (`/mcp`, `/mcp/s/<slug>`, `/mcp/wallet`, `/v1/agent-wallet`) works on that resource
+alone, and so does a token an application or agent holds for a person. Anywhere else it is refused
+with 403 `access_policy_denied`; `reason` is `audience_not_first_party` or `acts_for_person`. A
+service key is not a token and is not affected.
+
+Admin endpoints additionally require a **platform operator**: a token whose
+`platform_role` claim is `"superadmin"` (INITE Auth sets it for the platform's
+own operators, from the user's record). `admin` in the token's `roles` is not
+enough: that array also carries a person's role in their own organisation.
+A demo token (`demo: true`) is never an operator. The same rule gates the
+assistant's admin tools.
+
+A demo session (a token with `demo: true`, or a token of the demo
+organisation) is read-only: every other method answers 403 with
+`error: "demo_read_only"`, and the wallet is closed to it altogether. A
+request made with a service key is the service's own and is not affected.
+
+`metadata.company_id` on a checkout or a trial is taken from a service key
+only; from a person's token it is dropped.
 
 ## Surface map
 
@@ -177,7 +197,7 @@ https origin listed in the service's `metadata.allowedOrigins`.
 `/v1/affiliates/me/{stats,referrals,commissions,payouts,balance,withdraw,tree}` (JWT) —
 self-service affiliate accounts, referral links, NET-15 payouts.
 
-### Admin (`/v1/admin/*`, role `admin`)
+### Admin (`/v1/admin/*`, platform operator)
 
 ~80 endpoints. Notable groups: services (API-key reveal/rotation), products,
 prices, orders (refund), subscriptions (force-cancel), customers,
@@ -195,6 +215,14 @@ providers, promo codes, funnel analytics
 ### Provider webhooks (public, signature/shared-secret per rail)
 
 `POST /webhooks/{one,lava,stripe,apple,google,crypto}`
+
+## Errors
+
+Every error of the REST API is an RFC 9457 problem document (`application/problem+json`): `type`,
+`title`, `status`, `detail`, `instance` and a `code` from a closed list, beside the members the
+response always had (`statusCode`, `message`, `error`). The codes, and the paths that answer in
+another protocol's shape (MCP, provider webhooks, x402, OAuth metadata), are in
+[docs/problems.md](problems.md).
 
 ## Outbox events (billing → your service)
 

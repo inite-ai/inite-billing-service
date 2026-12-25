@@ -19,6 +19,7 @@ import { CreditsService } from './credits.service';
 import { publicApiValidation } from '../common/pipes/public-api-validation.pipe';
 import { AdjustCreditsDto, ConsumeCreditsDto } from './dto/credits.dto';
 import { MeteringService } from './metering.service';
+import { Access, Machine, Session } from '../common/access-policy';
 
 @ApiTags('Credits')
 @Controller('v1/credits')
@@ -33,6 +34,7 @@ export class CreditsController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all my credit balances' })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyBalances(@User() user: RequestUser) {
     return this.creditsService.getUserBalances(user.userId);
   }
@@ -40,6 +42,7 @@ export class CreditsController {
   @Get('me/usage')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get my usage history' })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyUsageHistory(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -58,6 +61,7 @@ export class CreditsController {
   @Get('me/usage/breakdown')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get my usage breakdown by feature/day' })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyUsageBreakdown(
     @User() user: RequestUser,
     @Query('from') from?: string,
@@ -79,6 +83,7 @@ export class CreditsController {
   @Get('features')
   @UseGuards(JwtOrServiceGuard)
   @ApiOperation({ summary: 'List active metered features (codes and rates)' })
+  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }), { enforced: false })
   async listFeatures() {
     return this.meteringService.listFeatures();
   }
@@ -87,6 +92,7 @@ export class CreditsController {
   @UseGuards(JwtOrServiceGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Consume credits for a user (flat or metered)' })
+  @Access(Machine({ credential: 'key' }), { enforced: false })
   async consumeCredits(
     @User() user: RequestUser,
     @Body(publicApiValidation()) body: ConsumeCreditsDto,
@@ -115,6 +121,7 @@ export class CreditsController {
   @UseGuards(JwtOrServiceGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Adjust credits for a user (service-to-service)' })
+  @Access(Machine({ credential: 'key' }), { enforced: false })
   async adjustCredits(
     @User() user: RequestUser,
     @Body(publicApiValidation()) body: AdjustCreditsDto,
@@ -140,6 +147,7 @@ export class CreditsController {
   @Get(':userId')
   @UseGuards(JwtOrServiceGuard)
   @ApiOperation({ summary: 'Get user balances (service-to-service)' })
+  @Access(Machine({ credential: 'key' }), { enforced: false })
   async getUserBalances(@User() user: RequestUser, @Param('userId') userId: string) {
     // C4 fix: Non-service callers can only access their own balances
     if (!user.isService && userId !== user.userId) {

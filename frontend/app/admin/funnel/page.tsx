@@ -15,6 +15,7 @@ import api from '@/lib/api'
 import type { Service } from '@/lib/types'
 import AiInsightsCard from '@/components/admin/AiInsightsCard'
 import Link from 'next/link'
+import { getErrorMessage } from '@/lib/api-error'
 
 /* ---------- types ---------- */
 interface PipelineItem {
@@ -472,7 +473,7 @@ function DetailPanel({ item, onClose }: {
         setJourney({
           userId: journeyUserId,
           events: [],
-          error: err.response?.data?.message || t('journeyLoadFailed'),
+          error: getErrorMessage(err, t('journeyLoadFailed')),
         })
       })
     return () => {

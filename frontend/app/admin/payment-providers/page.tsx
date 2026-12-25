@@ -105,7 +105,7 @@ export default function AdminPaymentProvidersPage() {
       setProviders(res.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      toast.error(err.response?.data?.message || 'Failed to load payment providers')
+      toast.error(getErrorMessage(err, 'Failed to load payment providers'))
     } finally {
       setLoading(false)
     }
@@ -156,7 +156,7 @@ export default function AdminPaymentProvidersPage() {
       load()
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      toast.error(err.response?.data?.message || 'Failed to toggle provider status')
+      toast.error(getErrorMessage(err, 'Failed to toggle provider status'))
     }
   }
 
@@ -173,7 +173,7 @@ export default function AdminPaymentProvidersPage() {
           load()
         } catch (e: unknown) {
           const err = e as { response?: { data?: { message?: string } } }
-          toast.error(err.response?.data?.message || 'Failed to delete payment provider')
+          toast.error(getErrorMessage(err, 'Failed to delete payment provider'))
           throw e
         }
       },
@@ -205,7 +205,7 @@ export default function AdminPaymentProvidersPage() {
       load()
     } catch (e: unknown) {
       const err = e as { response?: { data?: { message?: string } } }
-      toast.error(err.response?.data?.message || 'Failed to update provider')
+      toast.error(getErrorMessage(err, 'Failed to update provider'))
     } finally {
       setSaving(false)
     }

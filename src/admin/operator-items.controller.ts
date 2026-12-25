@@ -17,6 +17,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { User } from '../auth/decorators/user.decorator';
 import { PrismaService } from '../common/services/prisma.service';
+import { Access, Operator } from '../common/access-policy';
 
 export class ListOperatorItemsDto {
   @IsOptional()
@@ -36,6 +37,7 @@ export class ResolveOperatorItemDto {
 @ApiBearerAuth()
 @Controller('v1/admin/operator-items')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class OperatorItemsController {
   constructor(private readonly prisma: PrismaService) {}

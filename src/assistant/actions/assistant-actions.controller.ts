@@ -12,6 +12,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { User, RequestUser } from '../../auth/decorators/user.decorator';
 import { AssistantActionsService } from './assistant-actions.service';
+import { Access, Session } from '../../common/access-policy';
 
 @ApiTags('Assistant')
 @Controller('v1/assistant/actions')
@@ -21,6 +22,7 @@ export class AssistantActionsController {
 
   @Get()
   @ApiOperation({ summary: 'List my assistant action proposals' })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async list(
     @User() user: RequestUser,
     @Query('conversationId') conversationId?: string,
@@ -32,6 +34,7 @@ export class AssistantActionsController {
   @Post(':id/confirm')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Confirm and execute a proposed action' })
+  @Access(Session(), { enforced: false })
   async confirm(@User() user: RequestUser, @Param('id') id: string) {
     return this.actionsService.confirm(id, user);
   }
@@ -39,6 +42,7 @@ export class AssistantActionsController {
   @Post(':id/reject')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reject a proposed action' })
+  @Access(Session(), { enforced: false })
   async reject(@User() user: RequestUser, @Param('id') id: string) {
     return this.actionsService.reject(id, user);
   }

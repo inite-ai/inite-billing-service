@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
 import { Button } from '@/components/ui/Button'
 import type { McpPricingMode, McpServer, Service } from '@/lib/types'
+import { getErrorMessage } from '@/lib/api-error'
 
 export interface McpServerPayload {
   serviceId?: string
@@ -102,9 +103,7 @@ export function McpServerForm({ initial, services, onSubmit, onCancel }: McpServ
     try {
       await onSubmit(payload)
     } catch (err: unknown) {
-      const message =
-        (err as { response?: { data?: { message?: string | string[] } } })?.response?.data?.message
-      setError(Array.isArray(message) ? message.join('; ') : message || t('form.saveFailed'))
+      setError(getErrorMessage(err, t('form.saveFailed')))
     } finally {
       setLoading(false)
     }

@@ -16,6 +16,7 @@ import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { McpServersService } from './mcp-servers.service';
 import { RegisterMcpServerDto, UpdateMcpServerDto } from './dto/mcp-server.dto';
 import { publicApiValidation } from '../common/pipes/public-api-validation.pipe';
+import { Access, Machine } from '../common/access-policy';
 
 /**
  * Where an operator registers a server to be billed for.
@@ -29,6 +30,7 @@ import { publicApiValidation } from '../common/pipes/public-api-validation.pipe'
 @ApiBearerAuth()
 @Controller('v1/mcp/servers')
 @UseGuards(ServiceAuthGuard)
+@Access(Machine({ credential: 'key' }))
 export class McpServersController {
   constructor(private readonly servers: McpServersService) {}
 

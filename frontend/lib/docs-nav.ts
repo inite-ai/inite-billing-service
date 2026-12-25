@@ -83,6 +83,11 @@ export const DOCS_GROUPS: DocGroup[] = [
         title: 'API reference',
         description: 'REST surface, auth (JWT / service API keys), webhooks, and examples.',
       },
+      {
+        slug: 'problems',
+        title: 'Errors: problem details',
+        description: 'Every error is an RFC 9457 problem document: the members, the codes, what is left as it was.',
+      },
     ],
   },
   {

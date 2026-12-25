@@ -4,6 +4,13 @@ import { AuthGuard } from '@nestjs/passport';
 @Injectable()
 export class MockJwtAuthGuard extends AuthGuard('jwt') {
   static testUserId: string = '00000000-0000-0000-0000-000000000001';
+  /**
+   * `admin` here means the platform operator: the mock adds the operator
+   * claim (`platformRole`) with it, as the real strategy leaves `admin` in
+   * `roles` only for a token that carries it. What an organisation admin or a
+   * demo persona gets is tested against the real strategy
+   * (platform-admin-signal.spec.ts).
+   */
   static testUserRoles: string[] = ['user'];
   /** Set to an agent's DID to act as a token an agent holds for the user (`act`). */
   static testActor: string | undefined = undefined;
@@ -13,6 +20,7 @@ export class MockJwtAuthGuard extends AuthGuard('jwt') {
     request.user = {
       userId: MockJwtAuthGuard.testUserId,
       roles: MockJwtAuthGuard.testUserRoles,
+      ...(MockJwtAuthGuard.testUserRoles.includes('admin') ? { platformRole: 'superadmin' } : {}),
       email: 'test@example.com',
       ...(MockJwtAuthGuard.testActor ? { actor: MockJwtAuthGuard.testActor } : {}),
     };

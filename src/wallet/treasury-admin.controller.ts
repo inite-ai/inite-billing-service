@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { TreasuryService } from './treasury.service';
+import { Access, Operator } from '../common/access-policy';
 
 class SetUpTreasuryDto {
   /** USDC a transfer, enforced by Turnkey. Default 500. */
@@ -18,6 +19,7 @@ class SetUpTreasuryDto {
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('admin')
+@Access(Operator())
 @Controller('v1/admin/treasury')
 export class TreasuryAdminController {
   constructor(private readonly treasury: TreasuryService) {}

@@ -24,6 +24,17 @@ import {
   uptoTypedData,
 } from './upto';
 
+/** keccak256("AuthorizationUsed(address,bytes32)"): what EIP-3009 logs for a spent nonce. */
+const AUTHORIZATION_USED = '0x98de503528ee59b575ef0c0a2576a82497bfc029a5685b209e9ec333479b10a5';
+/** keccak256("Transfer(address,address,uint256)"). */
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+/**
+ * How far back a settlement somebody else sent is looked for: about three
+ * hours of Base blocks, far past the two minutes a call's payment is valid.
+ */
+export const LANDED_LOOKBACK_BLOCKS = 5_000n;
+const topicOf = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
+
 export const USDC_ABI = [
   {
     type: 'function',
@@ -121,6 +132,60 @@ export class Relayer {
       functionName: 'authorizationState',
       args: [payment.authorization.from, payment.authorization.nonce],
     });
+  }
+
+  /** Whether the payer signed this authorization. */
+  signed(payment: DecodedPayment): Promise<boolean> {
+    return this.client
+      .verifyTypedData({
+        address: payment.authorization.from,
+        signature: payment.signature,
+        blockTag: 'latest',
+        ...typedData(payment.authorization),
+      })
+      .catch(() => false);
+  }
+
+  /**
+   * The transaction that spent this authorization, when it is on chain and
+   * moved the signed amount from the payer to the payee. An `exact`
+   * authorization is settled by whoever broadcasts it, so that need not have
+   * been us. Null when the nonce is unused, was cancelled (the token reports a
+   * cancelled nonce as used too, and logs something else), is older than
+   * {@link LANDED_LOOKBACK_BLOCKS}, or the node did not answer.
+   */
+  async landed(payment: DecodedPayment): Promise<Hex | null> {
+    const a = payment.authorization;
+    try {
+      const tip = await this.client.getBlockNumber();
+      const logs = await this.client.request({
+        method: 'eth_getLogs',
+        params: [
+          {
+            address: usdcAddress(),
+            fromBlock: `0x${(tip > LANDED_LOOKBACK_BLOCKS ? tip - LANDED_LOOKBACK_BLOCKS : 0n).toString(16)}`,
+            toBlock: `0x${tip.toString(16)}`,
+            topics: [AUTHORIZATION_USED, topicOf(a.from) as Hex, a.nonce],
+          },
+        ],
+      } as any);
+      const hash = (logs as any[])[0]?.transactionHash as Hex | undefined;
+      if (!hash) return null;
+      const receipt = await this.client.getTransactionReceipt({ hash });
+      if (receipt.status !== 'success') return null;
+      const usdc = usdcAddress().toLowerCase();
+      const paid = receipt.logs.some(
+        (log) =>
+          log.address.toLowerCase() === usdc &&
+          log.topics[0] === TRANSFER &&
+          log.topics[1]?.toLowerCase() === topicOf(a.from) &&
+          log.topics[2]?.toLowerCase() === topicOf(a.to) &&
+          BigInt(log.data) === a.value,
+      );
+      return paid ? hash : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Signature, unused nonce, balance. Throws {@link X402Error} on the first that fails. */

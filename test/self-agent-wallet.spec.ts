@@ -309,7 +309,7 @@ describe('Agent with its own identity and wallet E2E', () => {
     const res = await http()
       .post('/v1/agent-wallet/payments')
       .set('Authorization', token())
-      .send({ url: 'https://shop.example/free', maxAmount: '1' })
+      .send({ operationKey: crypto.randomUUID(), url: 'https://shop.example/free', maxAmount: '1' })
       .expect(201);
     expect(res.body).toMatchObject({ payment: null, response: { status: 200 } });
   });
@@ -318,7 +318,7 @@ describe('Agent with its own identity and wallet E2E', () => {
     await http()
       .post('/v1/agent-wallet/payments')
       .set('Authorization', token())
-      .send({ url: 'https://shop.example/book', maxAmount: '1' })
+      .send({ operationKey: crypto.randomUUID(), url: 'https://shop.example/book', maxAmount: '1' })
       .expect(400);
   });
 
@@ -327,7 +327,11 @@ describe('Agent with its own identity and wallet E2E', () => {
       await http()
         .post('/v1/agent-wallet/payments')
         .set('Authorization', token())
-        .send({ url: 'https://shop.example/book', maxAmount: '2' })
+        .send({
+          operationKey: crypto.randomUUID(),
+          url: 'https://shop.example/book',
+          maxAmount: '2',
+        })
         .expect(201)
     ).body.payment;
     expect(prepared).toMatchObject({ amount: '1.5', payTo: SHOP, status: 'prepared' });
@@ -428,7 +432,7 @@ describe('Agent with its own identity and wallet E2E', () => {
     const paid = await http()
       .post('/v1/agent-wallet/payments')
       .set('Authorization', asSecret())
-      .send({ url: 'https://shop.example/book', maxAmount: '2' })
+      .send({ operationKey: crypto.randomUUID(), url: 'https://shop.example/book', maxAmount: '2' })
       .expect(201);
     expect(paid.body.payment).toMatchObject({ status: 'paid', amount: '1.5', httpStatus: 200 });
     expect(JSON.parse(paid.body.response.body)).toEqual({ book: 'yours' });

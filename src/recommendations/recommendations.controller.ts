@@ -13,6 +13,7 @@ import { JwtOrServiceGuard } from '../auth/guards/jwt-or-service.guard';
 import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { PrismaService } from '../common/services/prisma.service';
 import { RecommendationsService } from './recommendations.service';
+import { Access, Machine, Session } from '../common/access-policy';
 
 @ApiTags('Recommendations')
 @Controller('v1/recommendations')
@@ -25,6 +26,7 @@ export class RecommendationsController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Next-best-offer recommendations for the current user' })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async forMe(
     @User() user: RequestUser,
     @Query('surface') surface?: string,
@@ -43,6 +45,9 @@ export class RecommendationsController {
   @Get('checkout/:sessionId')
   @UseGuards(JwtOrServiceGuard)
   @ApiOperation({ summary: 'Session-relative recommendations for a checkout' })
+  // Billing's own checkout page asks this as the signed-in buyer
+  // (frontend/components/dashboard/RecommendedOffers.tsx), so the session door stays.
+  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }), { enforced: false })
   async forCheckout(
     @User() user: RequestUser,
     @Param('sessionId') sessionId: string,
@@ -80,6 +85,7 @@ export class RecommendationsController {
   @Get(':userId')
   @UseGuards(JwtOrServiceGuard)
   @ApiOperation({ summary: 'Recommendations for a user (service-to-service)' })
+  @Access(Machine({ credential: 'key' }), { enforced: false })
   async forUser(@User() user: RequestUser, @Param('userId') userId: string) {
     if (!user.isService && userId !== user.userId) {
       throw new ForbiddenException('You can only access your own recommendations');

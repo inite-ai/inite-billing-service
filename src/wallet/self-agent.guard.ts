@@ -10,6 +10,7 @@ import type { Request } from 'express';
 import type { RequestUser } from '../auth/decorators/user.decorator';
 import { selfAgentId } from './self-agent';
 import { primaryIssuer } from '../auth/token-contract';
+import { refuseDemo } from '../auth/demo-session';
 
 /** The agent wallet API: the audience an agent asks INITE Auth for. */
 export function agentWalletResource(config: ConfigService): string {
@@ -35,6 +36,7 @@ export class SelfAgentGuard extends AuthGuard('jwt') {
       throw error instanceof UnauthorizedException ? error : new UnauthorizedException();
     }
     const user = context.switchToHttp().getRequest<Request & { user: RequestUser }>().user;
+    refuseDemo(user);
     if (!user.audience?.includes(agentWalletResource(this.config))) {
       throw new UnauthorizedException(
         `This token was not issued for ${agentWalletResource(this.config)}: ask INITE Auth for that audience`,

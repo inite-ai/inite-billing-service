@@ -20,6 +20,7 @@ import { PrismaService } from '../common/services/prisma.service';
 import { AdminOrdersService } from '../admin/services/admin-orders.service';
 import { BulkReviewAssessmentDto, ReviewAssessmentDto } from './dto/review-assessment.dto';
 import { resolveOrderBy, SortWhitelist } from '../common/helpers/sort';
+import { Access, Operator } from '../common/access-policy';
 
 export const RISK_SORT: SortWhitelist = {
   createdAt: ['createdAt'],
@@ -31,6 +32,7 @@ export const RISK_SORT: SortWhitelist = {
 @ApiTags('Admin')
 @Controller('v1/admin/risk')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Access(Operator())
 @Roles('admin')
 export class RiskAdminController {
   constructor(

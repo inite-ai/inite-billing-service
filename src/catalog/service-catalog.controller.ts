@@ -17,6 +17,7 @@ import { CatalogService } from './catalog.service';
 import { CreatePriceDto, UpdateServicePriceDto } from '../admin/dto/price.dto';
 import { CreateServiceProductDto, UpdateServiceProductDto } from '../admin/dto/product.dto';
 import { publicApiValidation } from '../common/pipes/public-api-validation.pipe';
+import { Access, Machine } from '../common/access-policy';
 
 /**
  * Service-level API for managing own products and prices.
@@ -26,6 +27,7 @@ import { publicApiValidation } from '../common/pipes/public-api-validation.pipe'
 @ApiTags('Service Catalog')
 @Controller('v1/service/catalog')
 @UseGuards(ServiceAuthGuard)
+@Access(Machine({ credential: 'key' }))
 export class ServiceCatalogController {
   constructor(private readonly catalogService: CatalogService) {}
 

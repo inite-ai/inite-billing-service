@@ -14,6 +14,7 @@ import { getAddress, isAddress } from 'viem';
 import { PrismaService } from '../common/services/prisma.service';
 import { WalletService } from './wallet.service';
 import { TreasuryService } from './treasury.service';
+import { Access, Public } from '../common/access-policy';
 
 class FundCardDto {
   /** USD: 10, 25, 50 or 100. */
@@ -33,6 +34,7 @@ class FundPixDto {
  * Hodle delivers to that address. Nothing here can take money out.
  */
 @ApiTags('Wallet funding')
+@Access(Public())
 @Controller('v1/public/fund')
 export class WalletFundController {
   constructor(

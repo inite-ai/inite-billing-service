@@ -13,6 +13,7 @@ import { JwtOrServiceGuard } from '../auth/guards/jwt-or-service.guard';
 import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { EntitlementsService } from './entitlements.service';
 import { EntitlementResponseDto } from '../common/dto/entitlement.dto';
+import { Access, Machine, Session } from '../common/access-policy';
 
 @ApiTags('Entitlements')
 @Controller('v1/entitlements')
@@ -24,6 +25,7 @@ export class EntitlementsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get current user entitlements' })
   @ApiResponse({ status: 200, type: [EntitlementResponseDto] })
+  @Access(Session({ demo: 'read' }), { enforced: false })
   async getMyEntitlements(@User() user: RequestUser): Promise<EntitlementResponseDto[]> {
     return this.entitlementsService.getUserEntitlements(user.userId);
   }
@@ -33,6 +35,7 @@ export class EntitlementsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get user entitlements (admin/service)' })
   @ApiResponse({ status: 200, type: [EntitlementResponseDto] })
+  @Access(Machine({ credential: 'key' }), { enforced: false })
   async getUserEntitlements(
     @User() user: RequestUser,
     @Param('userId') userId: string,

@@ -18,6 +18,7 @@ import { Request, Response } from 'express';
 import { RequestUser } from '../auth/decorators/user.decorator';
 import { primaryIssuer } from '../auth/token-contract';
 import { BILLING_ACCOUNT_SCOPE, billingMcpResource } from './mcp-resource';
+import { Access, Public } from '../common/access-policy';
 
 /**
  * The billed gateway `/mcp/s/<slug>` as an OAuth protected resource (RFC 9728).
@@ -113,6 +114,7 @@ export class McpGatewayMetadataController {
 
   @Get('.well-known/oauth-protected-resource/mcp/s/:slug')
   @ApiExcludeEndpoint()
+  @Access(Public())
   metadata(@Param('slug') slug: string, @Res() res: Response) {
     if (!SLUG.test(slug)) {
       res.status(404).json({ error: 'not_found' });
