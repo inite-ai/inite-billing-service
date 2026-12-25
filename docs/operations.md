@@ -96,6 +96,11 @@ refuse is a runtime setting, changed on `/admin/access` (or
 | `enforce` | The request is refused: 403, `error: "access_policy_denied"`. |
 | `off` | The declarations are not looked at. |
 
+- One rule does not depend on the mode, because the guards hold it, not the
+  comparison: a route for a signed-in person refuses a token issued for one of
+  billing's own OAuth resources (the MCP endpoint, a gateway slug, the wallet
+  MCP, the agent wallet API) and a token that carries `act`, with the same 403
+  `access_policy_denied`. Such a token works on the resource it was issued for.
 - The mode can be overridden per route group (the first path segment after
   `/v1`: `checkout`, `subscriptions`, `admin`, ...), so enforcement can be
   switched on one group at a time.

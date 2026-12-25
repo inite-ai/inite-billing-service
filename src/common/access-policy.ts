@@ -32,6 +32,8 @@ import { SetMetadata, applyDecorators } from '@nestjs/common';
  *   @Access(Session(), Machine({ credential: 'key' })) either door
  */
 export const ACCESS_POLICY_KEY = 'accessPolicy';
+/** The `error` (and problem `code`) of a refusal of a credential a route is not for. */
+export const ACCESS_POLICY_DENIED = 'access_policy_denied';
 /** `true` beside a policy that is a target the route's guards do not hold to yet. */
 export const ACCESS_POLICY_TARGET_KEY = 'accessPolicyTarget';
 

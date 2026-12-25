@@ -9,7 +9,12 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Observable } from 'rxjs';
-import { declaredAccess, describePolicy, type DeclaredAccess } from '../common/access-policy';
+import {
+  ACCESS_POLICY_DENIED,
+  declaredAccess,
+  describePolicy,
+  type DeclaredAccess,
+} from '../common/access-policy';
 import { AccessObservationsService } from './access-observations.service';
 import { groupOf, routeKeyOf } from './access-routes';
 import {
@@ -27,7 +32,7 @@ import {
 } from './principal';
 
 /** The `error` of a refusal in `enforce` mode. */
-export const ACCESS_POLICY_DENIED = 'access_policy_denied';
+export { ACCESS_POLICY_DENIED };
 /** The `error` of the 503 when, in `enforce` mode, the comparison itself failed. */
 export const ACCESS_POLICY_UNAVAILABLE = 'access_policy_unavailable';
 
