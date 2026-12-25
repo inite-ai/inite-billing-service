@@ -176,55 +176,66 @@ export class CryptoLedger {
       if (byMemo && BigInt(observed.amountRaw) >= BigInt(byMemo.amountRaw)) invoice = byMemo;
     }
 
-    let note: string | null = null;
-    if (invoice) {
-      // Claim the invoice for this transaction. Conditional, so two different
-      // transfers of the same amount cannot both settle one invoice.
-      const claimed = await this.prisma.cryptoInvoice.updateMany({
-        where: { id: invoice.id, OR: [{ txHash: null }, { txHash: observed.txHash }] },
-        data: {
-          txHash: observed.txHash,
-          confirmations: observed.confirmations,
-          status: observed.isFinal ? 'paid' : 'confirming',
-          paidAt: observed.isFinal ? new Date() : null,
-        },
-      });
-      if (claimed.count === 0) {
-        note = 'The invoice this amount matches was already paid by another transfer';
-        invoice = null;
-      }
-    }
-
-    const suggestion = invoice ? null : await this.suggest(observed, key);
+    // The claim on the invoice and the transfer's row are one transaction.
+    // Apart, a process stopped between them left an invoice paid by a
+    // transaction the books had no row for; the next sighting then found no
+    // live invoice and recorded the money as unmatched.
+    const matched = invoice;
     try {
-      const transfer = await this.prisma.cryptoTransfer.create({
-        data: {
-          chain: observed.chain,
-          txHash: observed.txHash,
-          token: observed.token,
-          fromAddress: observed.from ?? null,
-          toAddress: observed.to,
-          amountRaw: observed.amountRaw,
-          decimals: observed.decimals,
-          confirmations: observed.confirmations,
-          isFinal: observed.isFinal,
-          blockTime: observed.blockTime ?? null,
-          source,
-          status: invoice ? 'matched' : 'unmatched',
-          invoiceId: invoice?.id ?? null,
-          suggestedInvoiceId: suggestion?.id ?? null,
-          note: note ?? (suggestion ? suggestion.reason : null),
-        },
+      return await this.prisma.$transaction(async (tx) => {
+        let claimedInvoice = matched;
+        let note: string | null = null;
+        if (claimedInvoice) {
+          // Claim the invoice for this transaction. Conditional, so two different
+          // transfers of the same amount cannot both settle one invoice.
+          const claimed = await tx.cryptoInvoice.updateMany({
+            where: {
+              id: claimedInvoice.id,
+              OR: [{ txHash: null }, { txHash: observed.txHash }],
+            },
+            data: {
+              txHash: observed.txHash,
+              confirmations: observed.confirmations,
+              status: observed.isFinal ? 'paid' : 'confirming',
+              paidAt: observed.isFinal ? new Date() : null,
+            },
+          });
+          if (claimed.count === 0) {
+            note = 'The invoice this amount matches was already paid by another transfer';
+            claimedInvoice = null;
+          }
+        }
+
+        const suggestion = claimedInvoice ? null : await this.suggest(observed, key, tx);
+        const transfer = await tx.cryptoTransfer.create({
+          data: {
+            chain: observed.chain,
+            txHash: observed.txHash,
+            token: observed.token,
+            fromAddress: observed.from ?? null,
+            toAddress: observed.to,
+            amountRaw: observed.amountRaw,
+            decimals: observed.decimals,
+            confirmations: observed.confirmations,
+            isFinal: observed.isFinal,
+            blockTime: observed.blockTime ?? null,
+            source,
+            status: claimedInvoice ? 'matched' : 'unmatched',
+            invoiceId: claimedInvoice?.id ?? null,
+            suggestedInvoiceId: suggestion?.id ?? null,
+            note: note ?? (suggestion ? suggestion.reason : null),
+          },
+        });
+        const settled = claimedInvoice
+          ? await tx.cryptoInvoice.findUnique({ where: { id: claimedInvoice.id } })
+          : null;
+        return {
+          transfer,
+          invoice: settled,
+          phase: settled ? (observed.isFinal ? ('final' as const) : ('seen' as const)) : null,
+          created: true,
+        };
       });
-      const settled = invoice
-        ? await this.prisma.cryptoInvoice.findUnique({ where: { id: invoice.id } })
-        : null;
-      return {
-        transfer,
-        invoice: settled,
-        phase: settled ? (observed.isFinal ? 'final' : 'seen') : null,
-        created: true,
-      };
     } catch (error) {
       // The same transfer reported twice at once: the other report won.
       if (!isUniqueViolation(error)) throw error;
@@ -246,30 +257,73 @@ export class CryptoLedger {
     const becameFinal = !existing.isFinal && observed.isFinal;
     const deeper = observed.confirmations > existing.confirmations;
 
-    const transfer =
-      becameFinal || deeper
-        ? await this.prisma.cryptoTransfer.update({
-            where: { id: existing.id },
-            data: {
-              confirmations: Math.max(existing.confirmations, observed.confirmations),
-              isFinal: existing.isFinal || observed.isFinal,
-            },
-          })
-        : existing;
+    if (!becameFinal && !deeper) {
+      const invoice = existing.invoiceId
+        ? await this.prisma.cryptoInvoice.findUnique({ where: { id: existing.invoiceId } })
+        : null;
+      return { transfer: existing, invoice, phase: null, created: false };
+    }
 
-    if (!transfer.invoiceId) return { transfer, invoice: null, phase: null, created: false };
-
-    let invoice = await this.prisma.cryptoInvoice.findUnique({ where: { id: transfer.invoiceId } });
-    if (invoice && (becameFinal || deeper) && invoice.txHash === transfer.txHash) {
-      invoice = await this.prisma.cryptoInvoice.update({
-        where: { id: invoice.id },
+    // The transfer and its invoice move together. Apart, a process stopped
+    // between them left a final transfer on an invoice still `confirming`,
+    // and no later sighting was a change that would finish it.
+    const { transfer, invoice } = await this.prisma.$transaction(async (tx) => {
+      const transfer = await tx.cryptoTransfer.update({
+        where: { id: existing.id },
         data: {
-          confirmations: transfer.confirmations,
-          ...(becameFinal ? { status: 'paid', paidAt: new Date() } : {}),
+          confirmations: Math.max(existing.confirmations, observed.confirmations),
+          isFinal: existing.isFinal || observed.isFinal,
         },
       });
-    }
+      if (!transfer.invoiceId) return { transfer, invoice: null };
+
+      let invoice = await tx.cryptoInvoice.findUnique({ where: { id: transfer.invoiceId } });
+      if (invoice && invoice.txHash === transfer.txHash) {
+        invoice = await tx.cryptoInvoice.update({
+          where: { id: invoice.id },
+          data: {
+            confirmations: transfer.confirmations,
+            ...(becameFinal ? { status: 'paid', paidAt: new Date() } : {}),
+          },
+        });
+      }
+      return { transfer, invoice };
+    });
+    if (!invoice) return { transfer, invoice: null, phase: null, created: false };
     return { transfer, invoice, phase: becameFinal ? 'final' : null, created: false };
+  }
+
+  /**
+   * The invoice a final transfer is attached to, marked paid if it was not.
+   *
+   * For finishing a payment that stopped half way: a transfer recorded as
+   * final whose invoice was left `confirming`. Conditional on the invoice
+   * still being claimed by this transaction, so it is safe to repeat and safe
+   * to run twice at once. Null when there is nothing of this transfer's to
+   * finish.
+   */
+  async settleFinal(transferId: string): Promise<{ transfer: Transfer; invoice: Invoice } | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const transfer = await tx.cryptoTransfer.findUnique({ where: { id: transferId } });
+      if (!transfer || transfer.status !== 'matched' || !transfer.isFinal || !transfer.invoiceId) {
+        return null;
+      }
+      await tx.cryptoInvoice.updateMany({
+        where: {
+          id: transfer.invoiceId,
+          txHash: transfer.txHash,
+          status: { in: LIVE_INVOICE_STATUSES },
+        },
+        data: {
+          status: 'paid',
+          paidAt: new Date(),
+          confirmations: transfer.confirmations,
+        },
+      });
+      const invoice = await tx.cryptoInvoice.findUnique({ where: { id: transfer.invoiceId } });
+      if (!invoice || invoice.txHash !== transfer.txHash || invoice.status !== 'paid') return null;
+      return { transfer, invoice };
+    });
   }
 
   /**
@@ -281,8 +335,9 @@ export class CryptoLedger {
   private async suggest(
     observed: IncomingTransfer,
     key: string,
+    db: Prisma.TransactionClient,
   ): Promise<{ id: string; reason: string } | null> {
-    const late = await this.prisma.cryptoInvoice.findFirst({
+    const late = await db.cryptoInvoice.findFirst({
       where: {
         chain: observed.chain,
         token: observed.token,
@@ -300,7 +355,7 @@ export class CryptoLedger {
       };
     }
 
-    const roundNumber = await this.prisma.cryptoInvoice.findFirst({
+    const roundNumber = await db.cryptoInvoice.findFirst({
       where: {
         chain: observed.chain,
         token: observed.token,
