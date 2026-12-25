@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { getQueueToken } from '@nestjs/bullmq';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import * as request from 'supertest';
 import { TestAppModule } from './test-app.module';
@@ -15,6 +16,7 @@ import { WebhookProcessor } from '../src/workers/webhook.processor';
 import { WebhookRecoveryScheduler } from '../src/workers/webhook-recovery.scheduler';
 import { CryptoWatcherScheduler } from '../src/workers/crypto-watcher.scheduler';
 import { WebhooksService } from '../src/webhooks/webhooks.service';
+import { WEBHOOKS_QUEUE } from '../src/webhooks/webhook-queue';
 import { CryptoAdapter } from '../src/adapters/crypto/crypto.adapter';
 import { CHAINS } from '../src/adapters/crypto/chains';
 import { PaymentOrchestratorService } from '../src/payment-orchestrator/payment-orchestrator.service';
@@ -456,7 +458,7 @@ describe('Crypto watcher: a payment cut short is finished once', () => {
     it('stopped after the event is stored, before it is queued: the recovery sweep queues it', async () => {
       const o = await open('TON');
       sendOnTon(o);
-      const queue = (webhooks as any).webhooksQueue;
+      const queue = app.get(getQueueToken(WEBHOOKS_QUEUE), { strict: false });
       jest.spyOn(queue, 'add').mockRejectedValueOnce(new Error('stopped before the queue'));
 
       await watcher.poll();

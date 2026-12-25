@@ -1,3 +1,4 @@
+import { WebhookQueue } from '../src/webhooks/webhook-queue';
 import { WebhooksService } from '../src/webhooks/webhooks.service';
 import { WebhookRecoveryScheduler } from '../src/workers/webhook-recovery.scheduler';
 import {
@@ -22,8 +23,8 @@ describe('WebhooksService.storeWebhookEvent', () => {
         findUnique: jest.fn().mockResolvedValue(existing ?? null),
       },
     };
-    const queue: any = { add: jest.fn().mockResolvedValue({}) };
-    return { service: new WebhooksService(prisma, queue), queue, prisma };
+    const queue: any = { add: jest.fn().mockResolvedValue({}), getJob: jest.fn() };
+    return { service: new WebhooksService(prisma, new WebhookQueue(queue)), queue, prisma };
   };
 
   const store = (service: WebhooksService) =>
@@ -80,9 +81,14 @@ describe('WebhooksService.storeWebhookEvent', () => {
 describe('WebhookRecoveryScheduler', () => {
   const build = (rows: any[]) => {
     const prisma: any = { webhookEvent: { findMany: jest.fn().mockResolvedValue(rows) } };
-    const queue: any = { add: jest.fn().mockResolvedValue({}) };
+    const queue: any = { add: jest.fn().mockResolvedValue({}), getJob: jest.fn() };
     const lock: any = { runWithLock: jest.fn((_k: string, _t: number, fn: any) => fn()) };
-    return { scheduler: new WebhookRecoveryScheduler(prisma, lock, queue), queue, prisma, lock };
+    return {
+      scheduler: new WebhookRecoveryScheduler(prisma, lock, new WebhookQueue(queue)),
+      queue,
+      prisma,
+      lock,
+    };
   };
 
   it('re-queues rows the queue lost, under the same job id', async () => {
@@ -108,6 +114,19 @@ describe('WebhookRecoveryScheduler', () => {
     expect(received.receivedAt.lt).toBeInstanceOf(Date);
     expect(received.receivedAt.lt.getTime()).toBeLessThan(Date.now());
     expect(where.OR.some((c: any) => c.status === 'processing')).toBe(true);
+  });
+
+  it('gives a failed event another round, half an hour after its last attempt, for six hours', async () => {
+    const { scheduler, prisma } = build([]);
+    const before = Date.now();
+
+    await scheduler.sweep();
+
+    const where = prisma.webhookEvent.findMany.mock.calls[0][0].where;
+    const failed = where.OR.find((c: any) => c.status === 'failed');
+    expect(before - failed.processedAt.lt.getTime()).toBeGreaterThanOrEqual(30 * 60 * 1000);
+    // Bounded by age: an old failure is not run again by every sweep for ever.
+    expect(before - failed.receivedAt.gt.getTime()).toBeLessThanOrEqual(6 * 60 * 60 * 1000 + 1000);
   });
 
   it('takes the lock, so replicas do not all sweep at once', async () => {

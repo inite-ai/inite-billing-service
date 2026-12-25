@@ -1,7 +1,6 @@
 import { Injectable, Logger, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../common/services/prisma.service';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
+import { WebhookQueue } from './webhook-queue';
 
 @Injectable()
 export class WebhooksService {
@@ -9,7 +8,7 @@ export class WebhooksService {
 
   constructor(
     private readonly prisma: PrismaService,
-    @InjectQueue('webhooks') private readonly webhooksQueue: Queue,
+    private readonly queue: WebhookQueue,
   ) {}
 
   /**
@@ -34,9 +33,9 @@ export class WebhooksService {
    * queued nothing. A paid order's webhook was gone for good.
    *
    * Now the duplicate branch checks what that existing row is actually doing
-   * and re-queues it when nobody has taken it. The job id is derived from the
-   * event, so a re-queue collapses onto any job already waiting instead of
-   * stacking up.
+   * and re-queues it when nobody has taken it. `WebhookQueue` derives the job
+   * id from the event, so a re-queue collapses onto any job already waiting
+   * instead of stacking up.
    */
   async storeWebhookEvent(
     rail: string,
@@ -77,19 +76,7 @@ export class WebhooksService {
       );
     }
 
-    await this.enqueue(rail, webhookId);
+    await this.queue.enqueue(rail, webhookId);
     this.logger.debug(`Webhook event stored and enqueued: ${rail}/${webhookId}`);
-  }
-
-  /**
-   * A deterministic job id per webhook, so a re-queue of the same event
-   * collapses onto the one already waiting rather than adding another.
-   */
-  private async enqueue(rail: string, webhookId: string): Promise<void> {
-    await this.webhooksQueue.add(
-      'process-webhook',
-      { rail, webhookId },
-      { jobId: `webhook:${rail}:${webhookId}`, removeOnComplete: true, removeOnFail: 1000 },
-    );
   }
 }
