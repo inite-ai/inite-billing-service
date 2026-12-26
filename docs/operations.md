@@ -16,9 +16,14 @@ Deploying, flipping feature flags safely, and extending the service.
   [Deploy: a container swap with no gap](#deploy-a-container-swap-with-no-gap).
 - **Releases**: release-please maintains a release PR; merging it tags
   `vX.Y.Z`, updates `CHANGELOG.md`, and builds the immutable Docker image
-  (`:vX.Y.Z`, `:X.Y`) via `release-image.yml` — releases do **not** tag `:latest`
-  (that tracks the rolling `main` deploy only)
-  (needs `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets).
+  (`:vX.Y.Z`, `:X.Y`) on Docker Hub via `release-image.yml`
+  (needs `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets). Releases do **not**
+  tag `:latest`, and since the deploy moved to GHCR nothing does: use a version
+  tag.
+- **The images production runs** are this repository's packages,
+  `ghcr.io/inite-ai/inite-billing-service` and
+  `ghcr.io/inite-ai/inite-billing-frontend`, tagged by commit. `deploy.yml`
+  pushes and pulls them with the job's own token; no registry secret is read.
 - **CI safety net**: lint, build, full jest suite against pgvector
   postgres + redis services, frontend typecheck+build, docker build, npm
   audit, CodeQL, gitleaks (full history), dependency review, scorecard.
