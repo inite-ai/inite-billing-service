@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import {
   Injectable,
   Logger,
@@ -188,6 +189,13 @@ export class PaymentOrchestratorService implements OnModuleInit {
     paymentIntentId: string,
     newStatus: IntentStatus,
     providerData?: Record<string, any>,
+    /**
+     * Run inside the transaction, once the intent has changed state: for a
+     * row that must exist exactly when the transition does (an operator's
+     * refund is recorded this way). Not run when the intent was already in
+     * the state asked for. Throwing rolls the transition back.
+     */
+    withinTransition?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<void> {
     return this.prisma.$transaction(async (tx) => {
       // Serialize transitions on this intent before reading it. The idempotency
@@ -234,6 +242,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
           updatedAt: new Date(),
         },
       });
+      if (withinTransition) await withinTransition(tx);
 
       await applyAttemptToOrder(this.fulfilment(), tx, intent, newStatus, providerData);
 

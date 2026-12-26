@@ -75,7 +75,7 @@ Admin endpoints additionally require the `admin` role in the JWT.
 | `POST /v1/checkout/sessions` | JWT or service | Create session; `idempotency-key` header supported |
 | `GET /v1/checkout/sessions/:id` | JWT or service | Session details incl. payment methods |
 | `POST /v1/checkout/sessions/:id/pay` | JWT or service | Pay (promo applied inside this transaction) |
-| `POST /v1/checkout/validate-promo` | JWT or service | Dry-run promo validation |
+| `POST /v1/checkout/validate-promo` | JWT | Dry-run promo validation; 10 a minute, as on `POST /v1/checkout/sessions/:id/validate-promo` |
 
 ### Orders, subscriptions, entitlements
 

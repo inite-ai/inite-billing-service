@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { withoutLinkHashes } from '../../checkout/checkout-link';
 import { PrismaService } from '../../common/services/prisma.service';
+import { SecurityEventsService } from '../../security-events/security-events.service';
 import { PaymentOrchestratorService } from '../../payment-orchestrator/payment-orchestrator.service';
 import { Connector } from '../../common/connectors/connector.interface';
 import { paginate } from '../../common/helpers/paginate';
@@ -63,6 +64,7 @@ export class AdminOrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly paymentOrchestrator: PaymentOrchestratorService,
+    private readonly securityEvents: SecurityEventsService,
   ) {}
 
   /**
@@ -132,13 +134,30 @@ export class AdminOrdersService {
       // getting their money back. For rails that can't refund programmatically
       // (IAP, crypto) this is a no-op and the refund is handled out-of-band.
       await this.issueProviderRefund(paidIntent, order);
-      await this.paymentOrchestrator.applyStateTransition(paidIntent.id, 'refunded');
+      await this.paymentOrchestrator.applyStateTransition(
+        paidIntent.id,
+        'refunded',
+        undefined,
+        // The operator's refund and its record commit together.
+        (tx) =>
+          this.securityEvents.recordChange(
+            {
+              event: 'order.refunded_by_operator',
+              targetId: id,
+              details: { paymentIntentId: paidIntent.id },
+            },
+            tx,
+          ),
+      );
     } else {
       // Fallback: no paid intent found, just update order status directly
       this.logger.warn(`No paid payment intent found for order ${id}, updating status directly`);
-      await this.prisma.order.update({
-        where: { id },
-        data: { status: 'refunded' },
+      await this.prisma.$transaction(async (tx) => {
+        await tx.order.update({ where: { id }, data: { status: 'refunded' } });
+        await this.securityEvents.recordChange(
+          { event: 'order.refunded_by_operator', targetId: id },
+          tx,
+        );
       });
     }
 

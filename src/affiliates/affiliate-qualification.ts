@@ -1,5 +1,7 @@
 import { Logger } from '@nestjs/common';
+import { toMoney } from '../common/money';
 import { PrismaService } from '../common/services/prisma.service';
+import { criterionAmount } from './affiliate-money';
 
 /** Safety cap on downline traversal — bounds a pathological/deep tree. */
 const MAX_DOWNLINE_NODES = 10_000;
@@ -182,8 +184,11 @@ export class AffiliateQualification {
         },
         _sum: { amount: true },
       });
-      const total = Number(volume._sum.amount || 0);
-      if (total < criteria.minMonthlyVolume) {
+      // Compared as decimals: a volume of 0.1 + 0.2 meets a threshold of 0.3,
+      // and a sum past 2^53 keeps its last digits.
+      const total = toMoney(volume._sum.amount);
+      const threshold = criterionAmount(criteria.minMonthlyVolume);
+      if (threshold && total.lt(threshold)) {
         this.logger.debug(
           `Affiliate ${affiliate.id} failed minMonthlyVolume: ${total} < ${criteria.minMonthlyVolume}`,
         );

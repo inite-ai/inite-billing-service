@@ -1,6 +1,7 @@
 import { isDemoSession } from '../auth/demo-session';
 import { isPlatformOperator } from '../auth/platform-operator';
 import { audienceKind, type AudienceKind, type AudienceMap } from '../auth/token-audience';
+import { actsForSubject, tokenSubjectKind } from '../auth/token-subject';
 import { WALLET_GRANT_TYPE, WALLET_SCOPE } from '../wallet/agent-limits';
 
 /**
@@ -83,15 +84,8 @@ export function principalOf(request: RequestLike, map: AudienceMap): Principal {
     };
   }
 
-  const act = typeof user.actor === 'string' && user.actor !== '';
-  const subject = typeof user.userId === 'string' ? user.userId : '';
-  const kind: PrincipalKind = act
-    ? 'agent-for-person'
-    : subject.startsWith('did:web:')
-      ? 'agent'
-      : subject.startsWith('did:')
-        ? 'person'
-        : 'machine';
+  const act = actsForSubject(user);
+  const kind: PrincipalKind = act ? 'agent-for-person' : tokenSubjectKind(user.userId);
   const { kind: audience, firstPartyClient } = audienceKind(user.audience, map);
   return {
     kind,

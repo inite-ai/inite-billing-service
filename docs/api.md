@@ -86,7 +86,7 @@ only; from a person's token it is dropped.
 | `POST /v1/checkout/sessions` | JWT or service | Create session; `idempotency-key` header supported |
 | `GET /v1/checkout/sessions/:id` | JWT or service | Session details incl. payment methods |
 | `POST /v1/checkout/sessions/:id/pay` | JWT or service | Pay (promo applied inside this transaction) |
-| `POST /v1/checkout/validate-promo` | JWT or service | Dry-run promo validation |
+| `POST /v1/checkout/validate-promo` | JWT | Dry-run promo validation; 10 a minute, as on `POST /v1/checkout/sessions/:id/validate-promo` |
 | `POST /v1/service-checkout/sessions` | service token (`billing:checkout`) | One price, a cart of `{priceCode, quantity}` lines, or one open line `{productCode, amount, currency, title, ref, quantity}` — see [open-product.md](open-product.md) |
 | `GET /v1/service-checkout/sessions/:id` | service token | Status; an open line's `title`, `ref`, `entitlementKey` |
 | `POST /v1/service/invoices` | service key (`x-api-key`) | An invoice: one open line (`productCode`, `amount`, `currency`, `description`, `ref`) with `metadata.invoice`; `idempotency-key` required — see [open-product.md](open-product.md#invoices) |

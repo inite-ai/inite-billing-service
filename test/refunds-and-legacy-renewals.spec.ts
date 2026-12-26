@@ -36,6 +36,7 @@ describe('refunds and rows from before', () => {
   Object.assign(admin, {
     prisma,
     paymentOrchestrator: orchestrator,
+    securityEvents: { recordChange: async () => undefined },
     logger: { warn() {}, error() {}, log() {} },
     issueProviderRefund: async (intent: any) => void refunded.push(intent.id),
   });

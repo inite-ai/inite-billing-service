@@ -3,6 +3,9 @@ import { StripeAdapter } from '../src/adapters/stripe/stripe.adapter';
 import { PaymentOrchestratorService } from '../src/payment-orchestrator/payment-orchestrator.service';
 import { AdminOrdersService } from '../src/admin/services/admin-orders.service';
 
+/** The record of an operator's action is not what this suite is about. */
+const NO_RECORD = { recordChange: async () => undefined } as any;
+
 /**
  * Finding F: admin refund and subscription cancel were DB-only — the provider
  * kept the money / kept charging. These tests pin the provider calls and, for
@@ -154,7 +157,7 @@ describe('Provider refund / cancel wiring', () => {
         subscriptionPaidBy: jest.fn().mockResolvedValue(null),
         applyStateTransition: jest.fn().mockResolvedValue(undefined),
       };
-      return { service: new AdminOrdersService(prisma, orchestrator), orchestrator };
+      return { service: new AdminOrdersService(prisma, orchestrator, NO_RECORD), orchestrator };
     };
 
     it('refunds the provider BEFORE the DB transition', async () => {
@@ -176,7 +179,12 @@ describe('Provider refund / cancel wiring', () => {
         amount: 20,
         currency: 'USD',
       });
-      expect(orchestrator.applyStateTransition).toHaveBeenCalledWith('int1', 'refunded');
+      expect(orchestrator.applyStateTransition).toHaveBeenCalledWith(
+        'int1',
+        'refunded',
+        undefined,
+        expect.any(Function),
+      );
       // refund happened before the transition
       expect(order.get('refund')).toBe(1);
       expect(order.get('transition')).toBe(2);
@@ -196,7 +204,12 @@ describe('Provider refund / cancel wiring', () => {
       const connector = { capabilities: () => ({ supportsRefund: false }) };
       const { service, orchestrator } = makeService(connector);
       await service.refundOrder('o1');
-      expect(orchestrator.applyStateTransition).toHaveBeenCalledWith('int1', 'refunded');
+      expect(orchestrator.applyStateTransition).toHaveBeenCalledWith(
+        'int1',
+        'refunded',
+        undefined,
+        expect.any(Function),
+      );
     });
   });
 });

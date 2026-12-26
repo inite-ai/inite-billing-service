@@ -4,6 +4,9 @@ import { AdminAffiliatesService } from '../src/admin/services/admin-affiliates.s
 import { AdminStatsService } from '../src/admin/services/admin-stats.service';
 import { BulkPayoutDto } from '../src/admin/dto/affiliate-admin.dto';
 
+/** The record of an operator's action is not what this suite is about. */
+const NO_RECORD = { recordChange: async () => undefined } as any;
+
 const uuid = (n: number) => `550e8400-e29b-41d4-a716-44665544000${n}`;
 
 /**
@@ -13,7 +16,7 @@ const uuid = (n: number) => `550e8400-e29b-41d4-a716-44665544000${n}`;
  */
 describe('AdminAffiliatesService.bulkPayoutAction', () => {
   const build = () => {
-    const service = new AdminAffiliatesService({} as any);
+    const service = new AdminAffiliatesService({} as any, NO_RECORD);
     return service;
   };
 

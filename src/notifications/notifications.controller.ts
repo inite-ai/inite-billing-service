@@ -24,7 +24,7 @@ export class NotificationsController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'List my in-app notifications' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async listMine(
     @User() user: RequestUser,
     @Query('page') page?: string,
@@ -41,7 +41,7 @@ export class NotificationsController {
   @Get('me/unread-count')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get my unread notification count' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async unreadCount(@User() user: RequestUser) {
     return { unreadCount: await this.notificationsService.unreadCount(user.userId) };
   }
@@ -50,7 +50,7 @@ export class NotificationsController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark my notifications as read' })
-  @Access(Session(), { enforced: false })
+  @Access(Session())
   async markRead(@User() user: RequestUser, @Body() body: MarkReadDto) {
     return this.notificationsService.markRead(user.userId, body);
   }
@@ -58,7 +58,7 @@ export class NotificationsController {
   @Get('me/preferences')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get my notification preferences' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getPreferences(@User() user: RequestUser) {
     return this.notificationsService.getPreferences(user.userId);
   }
@@ -66,7 +66,7 @@ export class NotificationsController {
   @Put('me/preferences')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Update a notification preference' })
-  @Access(Session(), { enforced: false })
+  @Access(Session())
   async setPreference(@User() user: RequestUser, @Body() body: SetPreferenceDto) {
     return this.notificationsService.setPreference(user.userId, body);
   }

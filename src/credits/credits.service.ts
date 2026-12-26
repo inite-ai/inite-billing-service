@@ -145,6 +145,8 @@ export class CreditsService {
     serviceId?: string;
     amount: number;
     description: string;
+    /** Run inside the adjustment's transaction: see `ledger/admin`. */
+    withinAdjustment?: (tx: Prisma.TransactionClient) => Promise<void>;
   }): Promise<CreditBalance> {
     return this.admin.adminAdjust(data);
   }
