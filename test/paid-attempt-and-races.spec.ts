@@ -99,6 +99,7 @@ describe('the attempt that paid', () => {
     Object.assign(admin, {
       prisma,
       paymentOrchestrator: orchestrator,
+      securityEvents: { recordChange: async () => undefined },
       logger: { warn() {}, error() {}, log() {} },
       issueProviderRefund: async (i: any) => void refunds.push(i.id),
     });

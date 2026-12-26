@@ -1,4 +1,4 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../common/services/prisma.service';
@@ -11,6 +11,8 @@ import { UNMATCHED_TRANSFER_EVENT } from '../adapters/crypto/crypto.adapter';
 import { LAVA_UNMATCHED_EVENT } from '../adapters/lava/lava.adapter';
 import { HODLE_UNMATCHED_EVENT } from '../adapters/hodle/hodle.adapter';
 import { WEBHOOKS_QUEUE, WebhookJobData } from '../webhooks/webhook-queue';
+import { isRequestId, requestContext } from '../common/request-context';
+import { metrics } from '../metrics/metrics';
 
 /**
  * Events a rail records for an admin rather than settles: money or a refund
@@ -45,7 +47,29 @@ export class WebhookProcessor extends WorkerHost {
     super();
   }
 
+  /**
+   * The job runs under the id of the request that queued it, so its log
+   * lines are found by the `X-Request-Id` the provider's delivery was
+   * answered with.
+   */
   async process(job: Job<WebhookJobData>): Promise<void> {
+    const requestId = job.data.requestId;
+    if (!isRequestId(requestId)) return this.handle(job);
+    return requestContext.run({ requestId }, () => this.handle(job));
+  }
+
+  @OnWorkerEvent('completed')
+  onCompleted(job: Job<WebhookJobData>): void {
+    metrics.webhookJobs.inc({ rail: job.data?.rail, outcome: 'completed' });
+  }
+
+  /** Every failed attempt, including the ones the queue will retry. */
+  @OnWorkerEvent('failed')
+  onFailed(job: Job<WebhookJobData> | undefined): void {
+    metrics.webhookJobs.inc({ rail: job?.data?.rail, outcome: 'failed' });
+  }
+
+  private async handle(job: Job<WebhookJobData>): Promise<void> {
     const { rail, webhookId } = job.data;
 
     this.logger.log(`Processing webhook: ${rail}/${webhookId}`);

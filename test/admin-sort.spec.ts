@@ -6,6 +6,9 @@ import {
 } from '../src/admin/services/admin-affiliates.service';
 import { AdminUsersService } from '../src/admin/services/admin-users.service';
 
+/** The record of an operator's action is not what this suite is about. */
+const NO_RECORD = { recordChange: async () => undefined } as any;
+
 /**
  * Sorting is a database concern here. Ordering the twenty rows already on
  * screen would put a page-local ranking under a header that claims to rank the
@@ -75,7 +78,7 @@ describe('admin list endpoints pass the sort to the database', () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(0);
     const prisma = { order: { findMany, count } } as any;
-    return { service: new AdminOrdersService(prisma, {} as any), findMany };
+    return { service: new AdminOrdersService(prisma, {} as any, NO_RECORD), findMany };
   };
 
   it('orders the whole filtered set, not the current page', async () => {
@@ -92,7 +95,7 @@ describe('admin list endpoints pass the sort to the database', () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(0);
     const prisma = { affiliatePayout: { findMany, count } } as any;
-    const service = new AdminAffiliatesService(prisma);
+    const service = new AdminAffiliatesService(prisma, NO_RECORD);
 
     await service.getPayouts({ status: 'pending', sortBy: 'totalAmount', sortOrder: 'desc' });
     expect(findMany.mock.calls[0][0].orderBy).toEqual([{ totalAmount: 'desc' }, { id: 'desc' }]);

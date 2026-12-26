@@ -5,6 +5,7 @@ import * as cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { ProblemValidationPipe } from './common/problem/validation';
 import { requestContextMiddleware } from './common/request-context';
+import { httpMetricsMiddleware } from './metrics/http-metrics.middleware';
 import { RequestLogger } from './common/request-logger';
 import { installGracefulShutdown } from './common/shutdown/graceful-shutdown';
 
@@ -27,6 +28,8 @@ async function bootstrap() {
   // First: every response carries X-Request-Id, and the logger, the error
   // filter and the security events of a request share it (request-context.ts).
   app.use(requestContextMiddleware);
+  // Every request is timed under its route's pattern (src/metrics).
+  app.use(httpMetricsMiddleware);
   // Security headers & cookie parsing
   app.use(helmet());
   app.use(cookieParser());

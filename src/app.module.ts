@@ -47,6 +47,7 @@ import { ServiceApiModule } from './service-api/service-api.module';
 import { AccessModule } from './access/access.module';
 import { ProblemModule } from './common/problem/problem.module';
 import { SecurityEventsModule } from './security-events/security-events.module';
+import { MetricsModule } from './metrics/metrics.module';
 
 @Module({
   imports: [
@@ -102,6 +103,7 @@ import { SecurityEventsModule } from './security-events/security-events.module';
     AccessModule,
     ProblemModule,
     SecurityEventsModule,
+    MetricsModule,
   ],
   providers: [
     {

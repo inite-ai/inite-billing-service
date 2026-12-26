@@ -37,7 +37,7 @@ export class SubscriptionsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cancel subscription at period end' })
   @ApiResponse({ status: 200 })
-  @Access(Session(), { enforced: false })
+  @Access(Session())
   async cancelSubscription(
     @User() user: RequestUser,
     // A single primitive body field bypasses the global pipe entirely, so a
@@ -52,7 +52,7 @@ export class SubscriptionsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Resume subscription' })
   @ApiResponse({ status: 200 })
-  @Access(Session(), { enforced: false })
+  @Access(Session())
   async resumeSubscription(
     @User() user: RequestUser,
     @Body('subscriptionId', new ParseUUIDPipe()) subscriptionId: string,
@@ -67,7 +67,7 @@ export class SubscriptionsController {
     summary: "The signed-in person's subscriptions and their organisation's (token org_id)",
   })
   @ApiResponse({ status: 200, type: [SubscriptionResponseDto] })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMySubscriptions(
     @User() user: RequestUser,
     // The customer page for one service (`/subscriptions?service=<code>`).
