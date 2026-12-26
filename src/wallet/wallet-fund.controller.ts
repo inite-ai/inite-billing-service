@@ -6,6 +6,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -15,6 +16,7 @@ import { PrismaService } from '../common/services/prisma.service';
 import { WalletService } from './wallet.service';
 import { TreasuryService } from './treasury.service';
 import { Access, Public } from '../common/access-policy';
+import { FundAddressLimitGuard } from './fund-address-limit.guard';
 
 class FundCardDto {
   /** USD: 10, 25, 50 or 100. */
@@ -32,6 +34,9 @@ class FundPixDto {
  * page an agent hands a person (`/fund/<address>`). Shows only what the chain
  * already shows (the address, its USDC balance) and starts PIX top-ups that
  * Hodle delivers to that address. Nothing here can take money out.
+ *
+ * Starting a top-up is limited twice: by the caller's network address (the
+ * throttler) and by the wallet address it is for (fund-address-limit.guard.ts).
  */
 @ApiTags('Wallet funding')
 @Access(Public())
@@ -62,6 +67,7 @@ export class WalletFundController {
 
   @Post(':address/pix')
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @UseGuards(FundAddressLimitGuard)
   @ApiOperation({ summary: 'Top up by PIX: Hodle delivers USDC to this address' })
   async pix(@Param('address') address: string, @Body() body: FundPixDto) {
     const wallet = await this.find(address);
@@ -70,6 +76,7 @@ export class WalletFundController {
 
   @Post(':address/card')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @UseGuards(FundAddressLimitGuard)
   @ApiOperation({ summary: 'Top up by card: an order for $N; USDC goes to this address once paid' })
   card(@Param('address') address: string, @Body() body: FundCardDto) {
     return this.treasury.startCardTopup(address, body.amount, body.locale);
