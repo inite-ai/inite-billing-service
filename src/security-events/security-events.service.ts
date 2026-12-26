@@ -12,6 +12,7 @@ import {
 import { toSecurityEventRecord } from './security-event-record';
 import { SecurityEventsStore } from './security-events.store';
 import { configureIdentifierHashKey } from './scrub';
+import { metrics } from '../metrics/metrics';
 
 /**
  * The emitter as the application runs it. Two ways in, by the event's class
@@ -102,6 +103,7 @@ export class SecurityEventsService implements OnModuleDestroy {
   /** The line is already on stdout; the row is not. */
   private persistFailed(record: SecurityEventRecord, error: unknown): void {
     const message = error instanceof Error ? error.message.split('\n')[0] : 'unknown';
+    metrics.securityEventWriteFailures.inc({ event: record.event });
     this.logger.warn(`security event not stored [${record.event}]: ${message}`);
   }
 }

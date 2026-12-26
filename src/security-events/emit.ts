@@ -1,6 +1,7 @@
 import { requestContext } from '../common/request-context';
 import { metaOf, type SecurityEvent, type SecurityEventRecord } from './catalogue';
 import { toSecurityEventRecord } from './security-event-record';
+import { metrics } from '../metrics/metrics';
 
 /** Where an event goes. The line is always written; the rest is connected by SecurityEventsService. */
 export interface SecurityEventSinks {
@@ -35,6 +36,7 @@ export function securityEventLine(record: SecurityEventRecord, at: Date = new Da
 export function writeSecurityEventLine(record: SecurityEventRecord): void {
   try {
     sinks.write(securityEventLine(record));
+    metrics.securityEvents.inc({ event: record.event, outcome: record.outcome });
   } catch {
     // The row is the record; the line is its copy.
   }
@@ -79,6 +81,7 @@ export function emitSecurityEvent(event: SecurityEvent): void {
     }
     if (overSample(record, Date.now())) return;
     sinks.write(securityEventLine(record));
+    metrics.securityEvents.inc({ event: record.event, outcome: record.outcome });
     sinks.persist?.(record).catch((error: unknown) => sinks.persistFailed?.(record, error));
   } catch {
     // An event that cannot be built is dropped: the action it describes goes on.

@@ -6,6 +6,7 @@ import { PrismaService } from '../common/services/prisma.service';
 import { assertPublicUrl } from './ssrf-guard';
 import { postToPinnedAddress } from './pinned-post';
 import { signOutboxDelivery, webhookSigningSecret } from './outbox-signature';
+import { metrics } from '../metrics/metrics';
 
 /**
  * Outbox publisher. Consumes `drain-outbox` jobs from `OutboxScheduler`, loads
@@ -49,6 +50,8 @@ export class OutboxProcessor extends WorkerHost {
 
     for (const event of events) {
       let allDelivered = true;
+      const fail = (reason: string) =>
+        metrics.eventDeliveryFailures.inc({ event: event.eventType, reason });
 
       if (!event.serviceId) {
         // Fail closed. An unattributed event is a bug in the emitter, not a
@@ -57,6 +60,7 @@ export class OutboxProcessor extends WorkerHost {
           `Outbox event ${event.id} (${event.eventType}) has no owning service — not delivered`,
         );
         await this.outboxService.markSent(event.id);
+        metrics.billingEvents.inc({ event: event.eventType, outcome: 'no_recipient' });
         continue;
       }
 
@@ -65,6 +69,7 @@ export class OutboxProcessor extends WorkerHost {
         // The addressee is inactive or has no webhook URL: there is nothing to
         // retry against, so the event is done rather than stuck.
         await this.outboxService.markSent(event.id);
+        metrics.billingEvents.inc({ event: event.eventType, outcome: 'no_recipient' });
         continue;
       }
 
@@ -78,6 +83,7 @@ export class OutboxProcessor extends WorkerHost {
           this.logger.warn(
             `Rejecting webhook URL for service ${service.code} (${guard.reason}): ${webhookUrl}`,
           );
+          fail('url_rejected');
           continue;
         }
 
@@ -92,6 +98,7 @@ export class OutboxProcessor extends WorkerHost {
             `Webhook secret of service ${service.code} cannot be opened: ${error.message}`,
           );
           await this.outboxService.markFailed(event.id, 'Webhook secret cannot be opened');
+          fail('secret');
           continue;
         }
         const timestamp = Math.floor(Date.now() / 1000).toString();
@@ -132,15 +139,18 @@ export class OutboxProcessor extends WorkerHost {
               `Webhook delivery failed for ${service.code}: ${res.status} ${res.statusText}${note}`,
             );
             allDelivered = false;
+            fail('http_status');
           }
         } catch (error: any) {
           this.logger.error(`Webhook delivery error for ${service.code}: ${error.message}`);
           allDelivered = false;
+          fail('no_answer');
         }
       }
 
       if (allDelivered) {
         await this.outboxService.markSent(event.id);
+        metrics.billingEvents.inc({ event: event.eventType, outcome: 'delivered' });
       } else {
         await this.outboxService.markFailed(event.id, 'One or more webhook deliveries failed');
       }
