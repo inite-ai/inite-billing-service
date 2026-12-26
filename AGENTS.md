@@ -271,6 +271,13 @@ Run this loop with the human; explain each step in plain language.
   spaces) enforced through eslint; `any` is allowed at Prisma/provider
   boundaries; `_`-prefixed names for unused args. Frontend has its own eslint
   config (`--max-warnings 0`).
+- **File size**: a file under `src/` holds at most 400 lines of code (blank
+  lines and comments are not counted; eslint `max-lines`). When a service
+  grows past it, split it the way `src/credits/credits.service.ts` and its
+  `ledger/` are split: the Nest provider keeps its name, constructor and
+  public methods, and the work moves to plain parts beside it, each with one
+  purpose. The files still over the limit are listed with their size in
+  `eslint.config.mjs` (`OVER_BUDGET`); that list only shrinks.
 - **Comments** explain *why* — the history or failure a line guards against —
   not what the code does. Match that density.
 - **Errors**: Nest HTTP exceptions (`BadRequestException`,
