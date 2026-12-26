@@ -18,8 +18,7 @@ import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { RequestUser } from '../auth/decorators/user.decorator';
 import { primaryIssuer } from '../auth/token-contract';
-import { actsForSubject, tokenSubjectKind } from '../auth/token-subject';
-import { ACCESS_POLICY_DENIED, Access, Public } from '../common/access-policy';
+import { Access, Public } from '../common/access-policy';
 
 /**
  * Billing's MCP endpoint as an OAuth protected resource (RFC 9728).
@@ -48,24 +47,6 @@ function challenge(config: ConfigService, error?: string): string {
   );
 }
 
-/**
- * Whose token the MCP doors take: the person's own, or one an application or
- * agent holds for the person (`act`). A token whose subject is an agent on
- * its own identity or an OAuth client acting as itself names no person's
- * billing account, and is refused whatever its audience and scope.
- */
-export function mcpSubjectRefusal(
-  user: Pick<RequestUser, 'userId' | 'actor'>,
-): ForbiddenException | null {
-  if (actsForSubject(user) || tokenSubjectKind(user.userId) === 'person') return null;
-  return new ForbiddenException({
-    statusCode: 403,
-    error: ACCESS_POLICY_DENIED,
-    message: 'This endpoint takes a token of a person, or one an application holds for a person',
-    reason: 'subject_not_admitted',
-  });
-}
-
 /** Marks a refusal the filter answers with `error="insufficient_scope"`. */
 class InsufficientScopeException extends ForbiddenException {}
 
@@ -82,8 +63,6 @@ class InsufficientScopeException extends ForbiddenException {}
  * - `billing:account` in its scopes: the person agreed to that on the
  *   consent screen, and to nothing else here. The check does not depend on
  *   the audience.
- *
- * And its subject is a person (`mcpSubjectRefusal`).
  *
  * Service keys (`x-api-key`) are not tokens and pass as before.
  */
@@ -103,8 +82,6 @@ export class McpResourceGuard implements CanActivate {
         `This token does not carry ${BILLING_ACCOUNT_SCOPE}: sign in again and allow access to your billing account`,
       );
     }
-    const subject = mcpSubjectRefusal(user);
-    if (subject) throw subject;
     return true;
   }
 }
