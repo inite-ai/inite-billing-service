@@ -1,4 +1,5 @@
 import {
+  Body,
   CanActivate,
   Controller,
   ExecutionContext,
@@ -26,7 +27,11 @@ import { ProblemDetailsFilter } from '../src/common/problem/problem.filter';
 import { requestContextMiddleware } from '../src/common/request-context';
 import { PrismaService } from '../src/common/services/prisma.service';
 import { McpChallengeFilter } from '../src/mcp/mcp-resource';
-import { AdminActionInterceptor } from '../src/security-events/admin-action.interceptor';
+import {
+  AdminActionInterceptor,
+  AdminActionSubject,
+  plainValue,
+} from '../src/security-events/admin-action.interceptor';
 import type { SecurityEventRecord } from '../src/security-events/catalogue';
 import { connectSecurityEventSinks, resetSecurityEventSinks } from '../src/security-events/emit';
 
@@ -93,6 +98,25 @@ class AdminThingsController {
   rename(@Param('id') id: string) {
     if (id === 'missing') throw new NotFoundException('No such thing');
     return { id };
+  }
+
+  @Post('adjust')
+  @AdminActionSubject(({ body }) => ({
+    targetType: 'user',
+    targetId: typeof body?.userId === 'string' ? body.userId : null,
+    details: { amount: plainValue(body?.amount) },
+  }))
+  adjust(@Body() body: { userId?: string }) {
+    if (body?.userId === 'nobody') throw new NotFoundException('No such customer');
+    return { ok: true };
+  }
+
+  @Post('broken')
+  @AdminActionSubject(() => {
+    throw new Error('subject could not be read');
+  })
+  broken() {
+    return { ok: true };
   }
 }
 
@@ -317,6 +341,80 @@ describe('security events over HTTP', () => {
       requestId: res.headers['x-request-id'],
     });
     expect(lines()[0]).toMatchObject({ stream: 'security_event', event: 'admin.action' });
+  });
+
+  it('an action on a route with no :id names its target and what was asked, with the operator', async () => {
+    await http()
+      .post('/v1/admin/things/adjust')
+      .set('Authorization', 'Bearer operator')
+      .send({ userId: 'did:inite:person-1', amount: -25, note: 'person@example.test' })
+      .expect(201);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      event: 'admin.action',
+      outcome: 'success',
+      actorKind: 'operator',
+      actorUserId: OPERATOR.userId,
+      route: 'POST /v1/admin/things/adjust',
+      targetType: 'user',
+      targetId: 'did:inite:person-1',
+      details: { amount: -25 },
+    });
+    // Only what the route named: nothing else of the body is written.
+    expect(JSON.stringify(rows) + JSON.stringify(lines())).not.toContain('person@example.test');
+  });
+
+  it('names the target of an action that failed too', async () => {
+    await http()
+      .post('/v1/admin/things/adjust')
+      .set('Authorization', 'Bearer operator')
+      .send({ userId: 'nobody', amount: 5 })
+      .expect(404);
+
+    expect(rows[0]).toMatchObject({
+      event: 'admin.action',
+      outcome: 'failure',
+      reason: 'http_404',
+      actorUserId: OPERATOR.userId,
+      targetType: 'user',
+      targetId: 'nobody',
+      details: { amount: 5 },
+    });
+  });
+
+  it('a body of the wrong shape leaves the target empty, not the row unwritten', async () => {
+    await http()
+      .post('/v1/admin/things/adjust')
+      .set('Authorization', 'Bearer operator')
+      .send({ userId: { $gt: '' }, amount: { $gt: 0 } })
+      .expect(201);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      event: 'admin.action',
+      actorUserId: OPERATOR.userId,
+      targetType: 'user',
+      targetId: null,
+    });
+    expect(rows[0].details ?? {}).toEqual({ amount: null });
+  });
+
+  it('a target that cannot be read does not stop the action or its row', async () => {
+    await http()
+      .post('/v1/admin/things/broken')
+      .set('Authorization', 'Bearer operator')
+      .expect(201);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      event: 'admin.action',
+      outcome: 'success',
+      actorUserId: OPERATOR.userId,
+      route: 'POST /v1/admin/things/broken',
+      targetType: 'things',
+      targetId: null,
+    });
   });
 
   it('an operator action that failed is recorded as a failure with its status', async () => {

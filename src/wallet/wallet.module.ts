@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AdaptersModule } from '../adapters/adapters.module';
+import { AccessModule } from '../access/access.module';
 import { AuthModule } from '../auth/auth.module';
 import { WalletController } from './wallet.controller';
 import { WalletService } from './wallet.service';
@@ -20,6 +21,7 @@ import { WalletFundController } from './wallet-fund.controller';
 import { TreasuryService } from './treasury.service';
 import { TreasuryAdminController } from './treasury-admin.controller';
 import { KeySealBackfill } from './key-seal-backfill';
+import { FundAddressLimitGuard } from './fund-address-limit.guard';
 
 /**
  * INITE wallets: a person's own USDC on Base, held under their passkey in
@@ -27,7 +29,7 @@ import { KeySealBackfill } from './key-seal-backfill';
  * wallets of agents with their own identity, owned by their key (`/v1/agent-wallet`).
  */
 @Module({
-  imports: [AuthModule, AdaptersModule, CheckoutModule],
+  imports: [AuthModule, AdaptersModule, CheckoutModule, AccessModule],
   controllers: [
     WalletController,
     WalletMcpController,
@@ -43,6 +45,7 @@ import { KeySealBackfill } from './key-seal-backfill';
     AgentPaymentsService,
     WalletMerchantsService,
     AgentTokenGuard,
+    FundAddressLimitGuard,
     SelfAgentWalletService,
     SelfAgentGuard,
     TreasuryService,
