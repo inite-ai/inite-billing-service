@@ -43,6 +43,7 @@ import { AdminUsersService } from './services/admin-users.service';
 import { AdminAffiliatesService } from './services/admin-affiliates.service';
 import { AdminProvidersService } from './services/admin-providers.service';
 import { AdminStatsService } from './services/admin-stats.service';
+import { AdminCreditsService } from './services/admin-credits.service';
 import {
   AdminExportService,
   EXPORT_RESOURCES,
@@ -73,6 +74,7 @@ export class AdminController {
     private readonly promoCodesService: PromoCodesService,
     private readonly funnelService: FunnelService,
     private readonly creditsService: CreditsService,
+    private readonly adminCredits: AdminCreditsService,
   ) {}
 
   // ─── Services ──────────────────────────────────────────────
@@ -630,7 +632,7 @@ export class AdminController {
   async adjustCredits(@Body() body: AdminAdjustCreditsDto) {
     // The ledger row should always carry a justification; the operator's own
     // wording when they gave one.
-    return this.creditsService.adminAdjust({
+    return this.adminCredits.adjust({
       ...body,
       description: body.description || 'admin adjustment',
     });

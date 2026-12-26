@@ -64,6 +64,12 @@ export class CreditAdmin {
     serviceId?: string;
     amount: number;
     description: string;
+    /**
+     * Run inside the transaction, after the balance and the ledger row are
+     * written: for a row that must exist exactly when the adjustment does.
+     * Throwing rolls the adjustment back.
+     */
+    withinAdjustment?: (tx: Prisma.TransactionClient) => Promise<void>;
   }): Promise<CreditBalance> {
     const { amount } = data;
     // Checked here and not only in the DTOs: callers inside the service reach
@@ -121,6 +127,7 @@ export class CreditAdmin {
           ...(burnedGrants.length > 0 ? { metadata: { burnedGrants: [...burnedGrants] } } : {}),
         },
       });
+      if (data.withinAdjustment) await data.withinAdjustment(tx);
 
       this.logger.log(
         `Admin adjusted ${data.amount} credits for user ${data.userId} (service: ${data.serviceId ?? 'global'}): "${data.description}"`,

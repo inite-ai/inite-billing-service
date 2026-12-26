@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../common/services/prisma.service';
+import { SecurityEventsService } from '../../security-events/security-events.service';
 import { paginate } from '../../common/helpers/paginate';
 import { resolveOrderBy, SortWhitelist } from '../../common/helpers/sort';
 
@@ -26,7 +27,10 @@ export const PAYOUT_SORT: SortWhitelist = {
 
 @Injectable()
 export class AdminAffiliatesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly securityEvents: SecurityEventsService,
+  ) {}
 
   async getAffiliates(params: {
     status?: string;
@@ -96,9 +100,17 @@ export class AdminAffiliatesService {
       throw new BadRequestException(`Payout is not in pending status`);
     }
 
-    return this.prisma.affiliatePayout.update({
-      where: { id },
-      data: { status: 'paid', processedAt: new Date() },
+    // The payout marked paid and the record of who marked it commit together.
+    return this.prisma.$transaction(async (tx) => {
+      const paid = await tx.affiliatePayout.update({
+        where: { id },
+        data: { status: 'paid', processedAt: new Date() },
+      });
+      await this.securityEvents.recordChange(
+        { event: 'payout.processed_by_operator', targetId: id },
+        tx,
+      );
+      return paid;
     });
   }
 
@@ -166,7 +178,7 @@ export class AdminAffiliatesService {
         data: { totalPaid: { decrement: payout.totalAmount } },
       });
 
-      return tx.affiliatePayout.update({
+      const failed = await tx.affiliatePayout.update({
         where: { id },
         data: {
           status: 'failed',
@@ -174,6 +186,13 @@ export class AdminAffiliatesService {
           processedAt: new Date(),
         },
       });
+      // With the reversal above, in one transaction. Not the operator's own
+      // wording of the reason: that stays on the payout.
+      await this.securityEvents.recordChange(
+        { event: 'payout.failed_by_operator', targetId: id },
+        tx,
+      );
+      return failed;
     });
   }
 }
