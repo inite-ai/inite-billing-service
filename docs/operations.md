@@ -323,6 +323,33 @@ refuse is a runtime setting, changed on `/admin/access` (or
   admit more callers than it names. `test/access-policy.targets.json` lists
   those routes and only shrinks.
 
+## Metrics and request ids
+
+`GET /metrics` answers in the Prometheus text format. It has the door of
+`GET /health/backlog`: a scraper presents a service's `x-api-key`, a person has
+to be an operator. Nothing in a label names a person, an order, an amount or
+an address: a label is a route pattern, an event type, a rail or an outcome.
+
+| Metric | What it counts |
+|---|---|
+| `http_request_duration_seconds{method,route,status_class}` | Every HTTP request, timed under the pattern of its route (`/v1/orders/:id`). A path no route answers is `route="unmatched"`. |
+| `billing_events_total{event,outcome}` | A committed `billing.*` event the outbox is done with: `delivered` to its service, or `no_recipient` (no owning service, or one that is inactive or has no webhook URL). `billing.payment.succeeded`, `billing.payment.refunded`, `billing.credits.granted` and the rest are read here. |
+| `billing_event_delivery_failures_total{event,reason}` | One failed attempt to deliver an event: `http_status`, `no_answer`, `url_rejected` (the SSRF guard), `secret`. |
+| `billing_webhook_jobs_total{rail,outcome}` | Provider webhook jobs the queue `completed` or `failed` (each failed attempt counts). |
+| `security_events_total{event,outcome}`, `security_event_write_failures_total{event}` | Security events written, and those whose row could not be stored. |
+| `billing_backlog_items{queue,state}`, `billing_backlog_oldest_pending_seconds{queue}` | The counts of `/health/backlog`, read at the scrape. Left out when the database does not answer. |
+| `process_uptime_seconds`, `process_resident_memory_bytes`, `nodejs_heap_used_bytes`, `nodejs_eventloop_lag_p99_seconds` | The process. |
+
+The counters are per process and start at zero on a restart; `rate()` and
+`increase()` take care of that. With several API containers each is scraped on
+its own.
+
+Every response carries `X-Request-Id`, and the log lines of the request carry
+it as `[req:<id>]`. A provider webhook is processed by a queue worker after the
+request has been answered: the job takes the request's id along, so the
+worker's lines for that webhook carry the same id. A job the recovery sweep
+queued has none.
+
 ## Ops runbook notes
 
 - **Outreach spend**: worst case is bounded by processor concurrency (2) and
