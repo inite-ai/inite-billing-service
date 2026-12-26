@@ -22,9 +22,13 @@ concurrency:
 env:
   PROJECT_NAME: inite-billing-service
   DOMAIN: billing.inite.ai
+  # This repository's own packages. The build jobs write them, the host reads them.
+  API_IMAGE: ghcr.io/inite-ai/inite-billing-service
+  WEB_IMAGE: ghcr.io/inite-ai/inite-billing-frontend
 
-# The token only checks the repository out; images go to Docker Hub and the
-# deploy runs on our own runner, both with their own credentials.
+# The token checks the repository out. The images are this repository's
+# packages: a build job writes them and a deploy job reads them with its own
+# token, each saying so in its `packages:`; the host holds no registry login.
 permissions:
   contents: read
 
@@ -66,23 +70,25 @@ jobs:
     needs: [tests, changes]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.infra == 'true' || github.event.inputs.force_all == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
         context: .
         file: ./Dockerfile
         push: true
-        tags: |
-          ${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:latest
-          ${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:${{ github.sha }}
-        cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:buildcache
-        cache-to: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:buildcache,mode=max
+        tags: ${{ env.API_IMAGE }}:${{ github.sha }}
+        cache-from: type=registry,ref=${{ env.API_IMAGE }}:buildcache
+        cache-to: type=registry,ref=${{ env.API_IMAGE }}:buildcache,mode=max
         platforms: linux/amd64
 
   # ── Build frontend ─────────────────────────────────────────
@@ -90,13 +96,17 @@ jobs:
     needs: [tests, changes]
     if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.infra == 'true' || github.event.inputs.force_all == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
         context: ./frontend
@@ -107,11 +117,9 @@ jobs:
           NEXT_PUBLIC_AUTH_SERVICE_URL=https://auth.inite.ai
           NEXT_PUBLIC_OAUTH_CLIENT_ID=inite-billing
           DEPLOYMENT_VERSION=${{ github.sha }}
-        tags: |
-          ${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend:latest
-          ${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend:${{ github.sha }}
-        cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend:buildcache
-        cache-to: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend:buildcache,mode=max
+        tags: ${{ env.WEB_IMAGE }}:${{ github.sha }}
+        cache-from: type=registry,ref=${{ env.WEB_IMAGE }}:buildcache
+        cache-to: type=registry,ref=${{ env.WEB_IMAGE }}:buildcache,mode=max
         platforms: linux/amd64
 
   # ── Deploy backend (incremental fast-path) ─────────────────
@@ -126,6 +134,9 @@ jobs:
       && needs.changes.outputs.infra != 'true'
       && github.event.inputs.force_all != 'true'
     runs-on: [self-hosted, sfo]
+    permissions:
+      contents: read
+      packages: read
     # The two fast-path jobs of one run never swap at the same moment: they
     # share the host's .env, and a swap confirms itself in Traefik's access
     # log by its start second.
@@ -150,10 +161,14 @@ jobs:
     # For deploy/gapless-swap.sh (and, in the full deploy, the compose file).
     # Nothing is built on this runner: it pulls the images and swaps containers.
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+    # The one pull of the job, before anything on the host changes: this
+    # commit's image, read with the job's own token, which is kept in a Docker
+    # config of the step's own and removed with it. The host holds no
+    # registry login, and no step after this one asks the registry anything.
+    - name: Pull this commit's image
+      uses: inite-ai/family-ci/.github/actions/ghcr-pull@2205c8e5859bed6d0daf00bf3e952e617661226b # main, 26.12.2026
       with:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        images: ${{ env.API_IMAGE }}:${{ github.sha }}
     - name: Deploy backend
       run: |
         mkdir -p /opt/projects/${{ env.PROJECT_NAME }}
@@ -174,7 +189,6 @@ jobs:
             echo "REDIS_URL=redis://redis:6379"
             echo "OAUTH_CLIENT_SECRET=${{ secrets.BILLING_OAUTH_CLIENT_SECRET }}"
             echo "ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}"
-            echo "DOCKERHUB_USERNAME=${{ secrets.DOCKERHUB_USERNAME }}"
           } > .env
         fi
 
@@ -184,7 +198,7 @@ jobs:
           exit 1
         fi
 
-        IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service"
+        IMAGE="${{ env.API_IMAGE }}"
         NEW_TAG="${{ github.sha }}"
         # What is running right now, so a failed deploy has something to go back
         # to. Empty on the first deploy after immutable tags landed.
@@ -193,8 +207,8 @@ jobs:
         # Deploy the commit, not `:latest`. A mutable tag meant a container
         # recreated for any reason later — a host reboot, an unrelated compose
         # command — silently picked up whatever `latest` pointed at by then, and
-        # there was no way to name the version to go back to.
-        docker pull "$IMAGE:$NEW_TAG"
+        # there was no way to name the version to go back to. The image is
+        # on the host already (the step "Pull this commit's image").
         set_env BILLING_API_TAG "$NEW_TAG"
 
         # The container is replaced by deploy/gapless-swap.sh (the steps and
@@ -235,6 +249,9 @@ jobs:
       && needs.changes.outputs.infra != 'true'
       && github.event.inputs.force_all != 'true'
     runs-on: [self-hosted, sfo]
+    permissions:
+      contents: read
+      packages: read
     # The two fast-path jobs of one run never swap at the same moment: they
     # share the host's .env, and a swap confirms itself in Traefik's access
     # log by its start second.
@@ -259,10 +276,14 @@ jobs:
     # For deploy/gapless-swap.sh (and, in the full deploy, the compose file).
     # Nothing is built on this runner: it pulls the images and swaps containers.
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+    # The one pull of the job, before anything on the host changes: this
+    # commit's image, read with the job's own token, which is kept in a Docker
+    # config of the step's own and removed with it. The host holds no
+    # registry login, and no step after this one asks the registry anything.
+    - name: Pull this commit's image
+      uses: inite-ai/family-ci/.github/actions/ghcr-pull@2205c8e5859bed6d0daf00bf3e952e617661226b # main, 26.12.2026
       with:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        images: ${{ env.WEB_IMAGE }}:${{ github.sha }}
     - name: Deploy frontend
       run: |
         mkdir -p /opt/projects/${{ env.PROJECT_NAME }}
@@ -281,11 +302,10 @@ jobs:
           mv .env.next .env
         }
 
-        IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend"
+        IMAGE="${{ env.WEB_IMAGE }}"
         NEW_TAG="${{ github.sha }}"
         PREV_TAG="$(sed -n 's/^BILLING_WEB_TAG=//p' .env | tail -1)"
 
-        docker pull "$IMAGE:$NEW_TAG"
         set_env BILLING_WEB_TAG "$NEW_TAG"
 
         # Same swap as the backend, without a one-off step.
@@ -313,6 +333,9 @@ jobs:
     needs: [tests, changes, build-backend, build-frontend]
     if: needs.changes.outputs.infra == 'true' || github.event.inputs.force_all == 'true'
     runs-on: [self-hosted, sfo]
+    permissions:
+      contents: read
+      packages: read
     steps:
     - name: Confirm this runner is the billing origin host
       run: |
@@ -331,10 +354,16 @@ jobs:
     # For deploy/gapless-swap.sh (and, in the full deploy, the compose file).
     # Nothing is built on this runner: it pulls the images and swaps containers.
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+    # The one pull of the job, before anything on the host changes: this
+    # commit's image, read with the job's own token, which is kept in a Docker
+    # config of the step's own and removed with it. The host holds no
+    # registry login, and no step after this one asks the registry anything.
+    - name: Pull this commit's images
+      uses: inite-ai/family-ci/.github/actions/ghcr-pull@2205c8e5859bed6d0daf00bf3e952e617661226b # main, 26.12.2026
       with:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        images: |
+          ${{ env.API_IMAGE }}:${{ github.sha }}
+          ${{ env.WEB_IMAGE }}:${{ github.sha }}
     - name: Deploy full stack
       run: |
         mkdir -p /opt/projects/${{ env.PROJECT_NAME }}
@@ -358,7 +387,6 @@ jobs:
         set_env REDIS_URL "redis://redis:6379"
         set_env OAUTH_CLIENT_SECRET "${{ secrets.BILLING_OAUTH_CLIENT_SECRET }}"
         set_env ANTHROPIC_API_KEY "${{ secrets.ANTHROPIC_API_KEY }}"
-        set_env DOCKERHUB_USERNAME "${{ secrets.DOCKERHUB_USERNAME }}"
         # Seals the private keys billing keeps (src/common/key-seal.ts). Losing
         # it loses those keys, so it is never generated here: without it the
         # deploy stops rather than start a billing that cannot open them.
@@ -391,9 +419,6 @@ jobs:
         # container is running at that moment. `scripts/migrate.sh` now stops and
         # says what to resolve instead.
 
-        docker pull "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:${{ github.sha }}"
-        docker pull "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend:${{ github.sha }}"
-
         # Both containers are replaced by deploy/gapless-swap.sh, the API first
         # (see deploy-backend for the steps). This used to be `docker-compose
         # down` and `up -d`: the site was down from the stop of the old
@@ -410,7 +435,7 @@ jobs:
         }
 
         if ! "$SWAP" --service billing-service --name inite-billing-service \
-            --image "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service:${{ github.sha }}" \
+            --image "${{ env.API_IMAGE }}:${{ github.sha }}" \
             --pre 'sh scripts/migrate.sh' \
             --health-timeout 180 --stop-grace 30 \
             --traefik traefik-global \
@@ -421,7 +446,7 @@ jobs:
         fi
 
         if ! "$SWAP" --service billing-frontend --name inite-billing-frontend \
-            --image "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend:${{ github.sha }}" \
+            --image "${{ env.WEB_IMAGE }}:${{ github.sha }}" \
             --health-timeout 120 --stop-grace 30 \
             --traefik traefik-global \
             --probe-url "https://${{ env.DOMAIN }}/"; then
@@ -437,5 +462,5 @@ jobs:
         # an image a container uses cannot be removed. Never a host-wide prune:
         # the host is shared, and `docker system prune` deleted the stopped shared
         # postgres on 25.10 and 30.10.2026.
-        docker images "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-service" --format '{{if eq .Tag "<none>"}}{{.ID}}{{else}}{{.Repository}}:{{.Tag}}{{end}}' | tail -n +4 | xargs -r docker rmi 2>/dev/null || true
-        docker images "${{ secrets.DOCKERHUB_USERNAME }}/inite-billing-frontend" --format '{{if eq .Tag "<none>"}}{{.ID}}{{else}}{{.Repository}}:{{.Tag}}{{end}}' | tail -n +4 | xargs -r docker rmi 2>/dev/null || true
+        docker images "${{ env.API_IMAGE }}" --format '{{if eq .Tag "<none>"}}{{.ID}}{{else}}{{.Repository}}:{{.Tag}}{{end}}' | tail -n +4 | xargs -r docker rmi 2>/dev/null || true
+        docker images "${{ env.WEB_IMAGE }}" --format '{{if eq .Tag "<none>"}}{{.ID}}{{else}}{{.Repository}}:{{.Tag}}{{end}}' | tail -n +4 | xargs -r docker rmi 2>/dev/null || true
