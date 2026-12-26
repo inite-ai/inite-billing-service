@@ -32,11 +32,7 @@
       "reason": "The module of the admin route and its settings. Goes with the move above."
     }
   },
-  "adaptersToFeature": {
-    "adapters -> payment-orchestrator/operator-items": {
-      "reason": "The x402 settlements raise an item for the operator with `noteForOperator`, a helper with no imports that five folders use. Goes when operator-items.ts moves to src/common."
-    }
-  },
+  "adaptersToFeature": {},
   "controllerImports": {},
   "fileCycles": {},
   "moduleCycles": {},
@@ -66,26 +62,11 @@
     "checkout <-> commitments": {
       "reason": "The checkout reads the commitment product's policy (commitment-policy.ts) and commitments open checkout sessions. Goes when the policy is passed in by the caller or sits in common."
     },
-    "checkout <-> subscription-lifecycle": {
-      "reason": "rail-decision.ts reads renewals-config.ts. Goes when the renewals configuration is in common/config."
-    },
-    "checkout <-> wallet": {
-      "reason": "The checkout recognises the wallet top-up product by a constant in wallet/topup-product.ts, and the wallet opens checkout sessions. Goes when the constant is in common."
-    },
     "commitments <-> payment-orchestrator": {
       "reason": "The orchestrator holds and voids a commitment for an order (commitments/commitment-hold.ts), and commitment-refunds.ts calls the orchestrator. Goes when holding a commitment is a handler the commitments module registers with the orchestrator."
     },
     "common <-> security-events": {
       "reason": "src/common/problem records refusals and setting changes (see commonToFeature)."
-    },
-    "payment-orchestrator <-> wallet": {
-      "reason": "The orchestrator recognises the wallet top-up product by wallet/topup-product.ts, and the wallet raises operator items. Goes when the constant and operator-items.ts are in common."
-    },
-    "payment-orchestrator <-> workers": {
-      "reason": "The orchestrator checks a late payment's amount with workers/reconcile-amount.ts, a pure function. Goes when reconcile-amount.ts moves beside the orchestrator."
-    },
-    "subscription-lifecycle <-> subscriptions": {
-      "reason": "subscriptions.service.ts reads renewals-config.ts. Goes when the renewals configuration is in common/config."
     }
   }
 }

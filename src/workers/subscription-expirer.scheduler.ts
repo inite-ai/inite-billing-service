@@ -5,7 +5,7 @@ import { PaymentOrchestratorService } from '../payment-orchestrator/payment-orch
 import { DistributedLockService } from '../common/locks/distributed-lock.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { renewedByBilling } from '../payment-orchestrator/subscription-changes';
-import { renewalsEnabled } from '../subscription-lifecycle/renewals-config';
+import { renewalsEnabled } from '../common/config/renewals-config';
 
 /**
  * Closes the loop on subscriptions whose currentPeriodEnd has passed.

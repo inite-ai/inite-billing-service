@@ -42,12 +42,12 @@ const BASELINE = path.join(__dirname, 'dependency-direction.baseline.json');
 /** How many exceptions of each kind there are today. Never raise one. */
 const CEILING = {
   commonToFeature: 10,
-  adaptersToFeature: 1,
+  adaptersToFeature: 0,
   controllerImports: 0,
   fileCycles: 0,
   moduleCycles: 0,
   forwardRefs: 0,
-  folderPairs: 15,
+  folderPairs: 10,
 };
 
 type Kind = keyof typeof CEILING;
@@ -57,7 +57,7 @@ const baseline = JSON.parse(fs.readFileSync(BASELINE, 'utf8')) as Baseline;
 
 /**
  * A rail's import of a feature is listed by what it reaches, not by the file
- * that reaches: `adapters -> payment-orchestrator/operator-items`. The rule
+ * that reaches: `adapters -> checkout/checkout.service`. The rule
  * is about the layer, and a file of a rail may be split without the list
  * changing.
  */

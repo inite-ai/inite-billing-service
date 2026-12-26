@@ -14,7 +14,7 @@ import { moneyToNumber, roundMoney, toMoney } from '../../common/money';
 import { PrismaService } from '../../common/services/prisma.service';
 import { FunnelService } from '../../funnel/funnel.service';
 import { RiskService } from '../../risk/risk.service';
-import { isWalletTopupProduct, ownTopupAddress } from '../../wallet/topup-product';
+import { isWalletTopupProduct, ownTopupAddress } from '../../common/topup-product';
 import { newCheckoutLink } from '../checkout-link';
 import { CheckoutIdempotency } from './idempotency';
 import { CART_MAX_LINES, CART_MAX_QTY, CartSessionInput, checkoutPageUrl } from './types';

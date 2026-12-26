@@ -24,7 +24,7 @@ import {
 import { invoiceBase } from '../adapters/crypto/crypto.adapter';
 import { loadCryptoSettings } from '../adapters/crypto/crypto-config';
 import { FxRates } from '../adapters/crypto/fx';
-import { noteForOperator } from '../payment-orchestrator/operator-items';
+import { noteForOperator } from '../common/operator-items';
 import { Settlements } from '../adapters/crypto/x402/settlements';
 import { CHECKOUT_MAX_PAYMENT, usdc } from './agent-limits';
 import { AgentPaymentsService } from './agent-payments.service';

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { checkItem, itemKey, itemTemplate } from '../catalog/item-entitlements';
 import { holdCommitmentForOrder, voidCommitmentForOrder } from '../commitments/commitment-hold';
-import { isWalletTopupProduct } from '../wallet/topup-product';
+import { isWalletTopupProduct } from '../common/topup-product';
 import { changeDeps, type Fulfilment } from './fulfilment';
 import { extractEntitlementKeys } from './fulfilment-rules';
 import { handleCreditsGrant, handleCreditsRefund } from './order-credits';

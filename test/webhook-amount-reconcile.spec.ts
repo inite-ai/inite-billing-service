@@ -1,4 +1,4 @@
-import { reconcileAmount } from '../src/workers/reconcile-amount';
+import { reconcileAmount } from '../src/payment-orchestrator/reconcile-amount';
 import { StripeAdapter } from '../src/adapters/stripe/stripe.adapter';
 
 /**
