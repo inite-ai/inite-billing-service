@@ -63,6 +63,8 @@ const GUARD_ADMITS: Record<string, DoorKind[]> = {
   NoDemoGuard: [],
   McpResourceGuard: [],
   McpGatewayResourceGuard: [],
+  // Asks for no credential: it counts the starts for a wallet address.
+  FundAddressLimitGuard: ['public'],
 };
 
 function admitted(route: RouteRecord): Set<DoorKind> {

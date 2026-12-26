@@ -53,6 +53,7 @@ import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { FunnelService } from '../funnel/funnel.service';
 import { CreditsService } from '../credits/credits.service';
 import { Access, Operator } from '../common/access-policy';
+import { AdminActionSubject, plainValue } from '../security-events/admin-action.interceptor';
 
 @ApiTags('Admin')
 @Controller('v1/admin')
@@ -283,6 +284,12 @@ export class AdminController {
   }
 
   @Post('entitlements')
+  // No `:id`: the row of the action says who was granted access.
+  @AdminActionSubject(({ body }) => ({
+    targetType: 'user',
+    targetId: typeof body?.userId === 'string' ? body.userId : null,
+    details: { entitlement: plainValue(body?.key), expiresAt: plainValue(body?.expiresAt) },
+  }))
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create an entitlement manually' })
   async createEntitlement(@Body() body: CreateEntitlementDto) {
@@ -391,6 +398,18 @@ export class AdminController {
   }
 
   @Post('payouts/bulk')
+  // No `:id`: the row of the action says which payouts and what was asked.
+  @AdminActionSubject(({ body }) => {
+    const ids: unknown[] = Array.isArray(body?.ids) ? body.ids : [];
+    return {
+      targetType: 'payouts',
+      details: {
+        action: plainValue(body?.action),
+        count: ids.length,
+        ids: ids.filter((id): id is string => typeof id === 'string'),
+      },
+    };
+  })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Process or fail a selection of payouts, reporting each outcome' })
   async bulkPayouts(@Body() body: BulkPayoutDto) {
@@ -600,6 +619,12 @@ export class AdminController {
   }
 
   @Post('credits/adjust')
+  // No `:id`: the row of the action says whose credits, how many, and where.
+  @AdminActionSubject(({ body }) => ({
+    targetType: 'user',
+    targetId: typeof body?.userId === 'string' ? body.userId : null,
+    details: { amount: plainValue(body?.amount), serviceId: plainValue(body?.serviceId) },
+  }))
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Manual credit adjustment' })
   async adjustCredits(@Body() body: AdminAdjustCreditsDto) {
