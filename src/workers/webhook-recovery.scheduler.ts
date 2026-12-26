@@ -91,12 +91,26 @@ export class WebhookRecoveryScheduler {
 
     if (stranded.length === 0) return;
 
+    // Each row on its own: one that cannot be queued (Redis refused this add,
+    // an id the queue will not take) must not keep the rows after it from
+    // being queued. It is still stranded, so the next sweep takes it up again.
+    let lost = 0;
+    let failed = 0;
+    let notQueued = 0;
     for (const event of stranded) {
-      await this.queue.enqueue(event.rail, event.webhookId);
+      try {
+        await this.queue.enqueue(event.rail, event.webhookId);
+        if (event.status === 'failed') failed++;
+        else lost++;
+      } catch (error: any) {
+        notQueued++;
+        this.logger.error(
+          `Could not re-queue webhook ${event.rail}/${event.webhookId} (${event.status}): ${error?.message}`,
+          error?.stack,
+        );
+      }
     }
 
-    const failed = stranded.filter((event) => event.status === 'failed').length;
-    const lost = stranded.length - failed;
     if (lost > 0) {
       this.logger.warn(
         `Re-queued ${lost} stranded webhook(s) — the queue lost them after they were stored`,
@@ -104,6 +118,11 @@ export class WebhookRecoveryScheduler {
     }
     if (failed > 0) {
       this.logger.warn(`Re-queued ${failed} failed webhook(s) for another round of attempts`);
+    }
+    if (notQueued > 0) {
+      this.logger.error(
+        `${notQueued} of ${stranded.length} webhook(s) could not be re-queued in this sweep; the next one tries them again`,
+      );
     }
   }
 }

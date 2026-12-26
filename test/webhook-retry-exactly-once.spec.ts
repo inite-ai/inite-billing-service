@@ -136,11 +136,11 @@ describe('a provider webhook that fails is retried and fulfils once', () => {
   });
 
   /** A one-off purchase with credits, waiting for its provider's webhook. */
-  async function purchase() {
+  async function purchase(idPrefix = 'wh-') {
     const price = await makePlan(prisma, run);
     const order = await makeOrder(prisma, price, user, { mode: 'PAYMENT' });
     const intent = await makeIntent(prisma, order, { rail: RAIL });
-    const webhookId = `wh-${run}-${randomUUID().slice(0, 8)}`;
+    const webhookId = `${idPrefix}${run}-${randomUUID().slice(0, 8)}`;
     const deliver = () =>
       intake.storeWebhookEvent(RAIL, webhookId, 'payment.paid', intent.providerIntentId, {});
     const event = (): Promise<any> =>
@@ -260,6 +260,22 @@ describe('a provider webhook that fails is retried and fulfils once', () => {
     await Promise.all(Array.from({ length: 5 }, () => p.deliver()));
     await until(p.event, (e) => e.status === 'processed');
 
+    const after = await fulfilment(p);
+    expect(after).toMatchObject(once);
+    expect(after.granted - before).toBe(CREDITS);
+  });
+
+  it('queues and pays once an event whose provider id has colons in it', async () => {
+    // BullMQ refuses a custom job id with a colon in it; the id used to be
+    // `webhook:<rail>:<id>` as it stood, so this `add` threw at intake.
+    const p = await purchase('evt:urn:');
+    const before = (await fulfilment(p)).granted;
+    providerCalls = ['down'];
+
+    await Promise.all(Array.from({ length: 5 }, () => p.deliver()));
+    await until(p.event, (e) => e.status === 'processed');
+
+    expect(statusCalls).toBe(2);
     const after = await fulfilment(p);
     expect(after).toMatchObject(once);
     expect(after.granted - before).toBe(CREDITS);
