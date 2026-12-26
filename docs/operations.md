@@ -304,9 +304,24 @@ refuse is a runtime setting, changed on `/admin/access` (or
   billing's own OAuth resources (the MCP endpoint, a gateway slug, the wallet
   MCP, the agent wallet API) and a token that carries `act`, with the same 403
   `access_policy_denied`. Such a token works on the resource it was issued for.
+- A second rule does not depend on the mode either: the operator claim is
+  honoured on a person's token only. On a token whose subject is an OAuth
+  client acting as itself or an agent on its own identity it names nobody,
+  and the operator routes refuse it.
+- Whether such a token may use a route for a signed-in person is the mode's
+  to say, like any declared policy: in `observe` it goes through and is
+  counted with the reason `subject_not_person` (on `/mcp` and the gateway:
+  `subject_not_admitted`), in `enforce` it is refused.
 - The mode can be overridden per route group (the first path segment after
   `/v1`: `checkout`, `subscriptions`, `admin`, ...), so enforcement can be
   switched on one group at a time.
+- One limit is switched by the same setting without being a policy: top-ups
+  started for one wallet address on `POST /v1/public/fund/:address/pix|card`
+  (10 in the clock hour, 30 in the day, card and PIX together). Under the mode
+  of the group `public`: `off` counts nothing, `observe` lets the request
+  through and counts it as a would-deny with the reason `fund_address_limit`,
+  `enforce` answers 429 `rate_limited` with `Retry-After`. If the store cannot
+  be reached the request goes through.
 - `GET /v1/admin/access/would-deny?days=7` (operator only) returns the counts
   by route, kind of caller, client and reason. Read it before enforcing a
   group: it is the list of who would be refused.
@@ -319,9 +334,31 @@ refuse is a runtime setting, changed on `/admin/access` (or
   (route, step, error class; once a minute per case). In `observe` the request
   continues. In `enforce` it is answered 503 `access_policy_unavailable`,
   except on a route with a public door.
+- A policy with no marker is what the guards on the route hold, in every
+  mode, with one exception: whose token it is. A token whose subject is not
+  a person passes the guards of a route for a person and is held by the mode
+  of the route's group (counted as `subject_not_person`, on `/mcp`
+  `subject_not_admitted`; refused in `enforce`). Read those two reasons
+  before switching any group to `enforce`.
+  `test/access-policy-doors.spec.ts` asks every such route as every kind of
+  caller through its real guards and fails when the guards admit a caller
+  the policy does not name, or refuse one it does, that exception aside.
 - A policy marked `{ enforced: false }` is a target: the guards on that route
-  admit more callers than it names. `test/access-policy.targets.json` lists
-  those routes and only shrinks.
+  admit more callers than it names, and only the mode of its group decides
+  what happens to them. `test/access-policy.targets.json` lists those routes
+  and only shrinks. The targets, with the would-deny reason to read before
+  the group is switched to `enforce`:
+
+  | Group | Route | Caller the guards still admit | Reason counted |
+  |---|---|---|---|
+  | `affiliates` | `POST /v1/affiliates`, `POST /v1/affiliates/me/withdraw` | a person whose e-mail is not confirmed | `email_not_verified` |
+  | `subscriptions` | `POST /v1/subscriptions/trial` | a person whose e-mail is not confirmed | `email_not_verified` |
+  | `orders` | `POST /v1/orders/me/claim-guest-purchases` | a person whose e-mail is not confirmed (the handler moves nothing for them) | `email_not_verified` |
+  | `subscriptions` | `GET /v1/subscriptions/user/:userId` | a person's session (the handler answers for their own id only) | `service_credential_required` |
+  | `credits` | `GET /v1/credits/:userId` | the same | `service_credential_required` |
+  | `entitlements` | `GET /v1/entitlements/:userId` | the same | `service_credential_required` |
+  | `recommendations` | `GET /v1/recommendations/:userId` | the same | `service_credential_required` |
+  | `mcp` | `ALL /mcp/s/:slug` | a first-party session with no `act` | `audience_mismatch` |
 
 ## Ops runbook notes
 

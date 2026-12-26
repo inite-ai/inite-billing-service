@@ -59,7 +59,7 @@ export class CreditsController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all my credit balances' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyBalances(@User() user: RequestUser) {
     return this.creditsService.getUserBalances(user.userId);
   }
@@ -67,7 +67,7 @@ export class CreditsController {
   @Get('me/usage')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get my usage history' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyUsageHistory(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -86,7 +86,7 @@ export class CreditsController {
   @Get('me/usage/breakdown')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get my usage breakdown by feature/day' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyUsageBreakdown(
     @User() user: RequestUser,
     @Query('from') from?: string,
@@ -108,7 +108,7 @@ export class CreditsController {
   @Get('features')
   @UseGuards(JwtOrServiceGuard)
   @ApiOperation({ summary: 'List active metered features (codes and rates)' })
-  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }))
   async listFeatures() {
     return this.meteringService.listFeatures();
   }

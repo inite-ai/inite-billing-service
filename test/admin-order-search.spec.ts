@@ -1,5 +1,8 @@
 import { AdminOrdersService } from '../src/admin/services/admin-orders.service';
 
+/** The record of an operator's action is not what this suite is about. */
+const NO_RECORD = { recordChange: async () => undefined } as any;
+
 /**
  * The admin could only find an order by an exact `userId` — a UUID nobody has
  * when a customer writes in. These assert that what an operator actually holds
@@ -12,7 +15,7 @@ describe('AdminOrdersService.getOrders search', () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(0);
     const prisma = { order: { findMany, count } } as any;
-    const service = new AdminOrdersService(prisma, {} as any);
+    const service = new AdminOrdersService(prisma, {} as any, NO_RECORD);
     return { service, findMany };
   };
 

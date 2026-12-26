@@ -12,6 +12,7 @@ import {
 } from '../common/dto/affiliate.dto';
 import { ReferralLevelsService } from './referral-levels.service';
 import { resolveFrontendUrl } from '../common/config/frontend-url';
+import { MoneyInput } from '../common/money';
 import { currencyBalances } from './affiliate-ledger';
 import { AffiliateCommissions } from './affiliate-commissions';
 import {
@@ -339,7 +340,7 @@ export class AffiliatesService {
     return this.withdrawals.getBalance(affiliateId);
   }
 
-  async requestWithdrawal(affiliateId: string, amount?: number, currency?: string) {
+  async requestWithdrawal(affiliateId: string, amount?: MoneyInput | null, currency?: string) {
     return this.withdrawals.requestWithdrawal(affiliateId, amount, currency);
   }
 
@@ -350,7 +351,7 @@ export class AffiliatesService {
   async processMultiLevelCommissions(
     orderId: string,
     userId: string,
-    amount: number,
+    amount: MoneyInput | null | undefined,
     currency: string,
     serviceId?: string,
     tx?: any,

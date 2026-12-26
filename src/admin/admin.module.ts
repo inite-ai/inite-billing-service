@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AdminController } from './admin.controller';
+import { AdminCreditsService } from './services/admin-credits.service';
 import { MeteringAdminController } from './metering-admin.controller';
 import { ServiceWebhookSecretController } from './service-webhook-secret.controller';
 import { AdminService } from './admin.service';
@@ -46,6 +47,7 @@ import { RagModule } from '../rag/rag.module';
     AdminService,
     AdminCatalogService,
     AdminOrdersService,
+    AdminCreditsService,
     AdminUsersService,
     AdminAffiliatesService,
     AdminProvidersService,
