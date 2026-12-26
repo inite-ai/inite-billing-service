@@ -307,6 +307,13 @@ refuse is a runtime setting, changed on `/admin/access` (or
 - The mode can be overridden per route group (the first path segment after
   `/v1`: `checkout`, `subscriptions`, `admin`, ...), so enforcement can be
   switched on one group at a time.
+- One limit is switched by the same setting without being a policy: top-ups
+  started for one wallet address on `POST /v1/public/fund/:address/pix|card`
+  (10 in the clock hour, 30 in the day, card and PIX together). Under the mode
+  of the group `public`: `off` counts nothing, `observe` lets the request
+  through and counts it as a would-deny with the reason `fund_address_limit`,
+  `enforce` answers 429 `rate_limited` with `Retry-After`. If the store cannot
+  be reached the request goes through.
 - `GET /v1/admin/access/would-deny?days=7` (operator only) returns the counts
   by route, kind of caller, client and reason. Read it before enforcing a
   group: it is the list of who would be refused.

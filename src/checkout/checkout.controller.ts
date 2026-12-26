@@ -32,6 +32,9 @@ import {
 } from '../common/dto/checkout.dto';
 import { Access, Machine, Public, Session } from '../common/access-policy';
 
+/** How many times a minute one caller may check a promo code, on either route. */
+export const PROMO_CHECKS_PER_MINUTE = 10;
+
 @ApiTags('Checkout')
 @Controller('v1/checkout')
 export class CheckoutController {
@@ -165,7 +168,8 @@ export class CheckoutController {
 
   @Post('sessions/:id/validate-promo')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  // Ten tries a minute, the same on both routes that check a code.
+  @Throttle({ default: { limit: PROMO_CHECKS_PER_MINUTE, ttl: 60_000 } })
   @UseGuards(CheckoutLinkOrJwtGuard)
   @ApiOperation({ summary: 'Validate a promo code against this session’s price' })
   @ApiHeader({
@@ -200,6 +204,7 @@ export class CheckoutController {
 
   @Post('validate-promo')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: PROMO_CHECKS_PER_MINUTE, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Validate a promo code before checkout' })
   @Access(Session(), { enforced: false })
