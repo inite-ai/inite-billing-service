@@ -12,7 +12,7 @@ import { ReminderStep, accessEnds, reminderStep } from './renewal-reminders';
 import { WalletMerchantsService } from '../wallet/wallet-merchants.service';
 import { SessionLinksService } from '../service-api/session-links';
 import { RENEWAL_KEY, renewedByBilling } from '../payment-orchestrator/subscription-changes';
-import { renewalLeadDays, renewalsEnabled } from './renewals-config';
+import { renewalLeadDays, renewalsEnabled } from '../common/config/renewals-config';
 
 /** Wallet charges tried for one renewal before the person is asked to pay. */
 const MAX_TRIES = 3;
