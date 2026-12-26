@@ -10,6 +10,7 @@ import { WebhookRecoveryScheduler } from './webhook-recovery.scheduler';
 import { BacklogMonitorScheduler } from './backlog-monitor.scheduler';
 import { CryptoWatcherScheduler } from './crypto-watcher.scheduler';
 import { ProviderStatusScheduler } from './provider-status.scheduler';
+import { X402SendsSweeper } from './x402-sends.sweeper';
 import { WebhooksModule } from '../webhooks/webhooks.module';
 import { WebhookQueueModule } from '../webhooks/webhook-queue.module';
 import { PaymentOrchestratorModule } from '../payment-orchestrator/payment-orchestrator.module';
@@ -52,6 +53,7 @@ import { HealthModule } from '../health/health.module';
     BacklogMonitorScheduler,
     CryptoWatcherScheduler,
     ProviderStatusScheduler,
+    X402SendsSweeper,
   ],
   exports: [CryptoWatcherScheduler],
 })

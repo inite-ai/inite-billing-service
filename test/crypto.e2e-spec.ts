@@ -13,7 +13,7 @@ import {
 import { cleanupTestData } from './helpers/cleanup.helper';
 import { WebhookProcessor } from '../src/workers/webhook.processor';
 import { CryptoAdapter } from '../src/adapters/crypto/crypto.adapter';
-import { CHAINS } from '../src/adapters/crypto/chains';
+import { CHAINS, ChainId } from '../src/adapters/crypto/chains';
 
 /**
  * A crypto payment end to end, against a real database: the admin sets the
@@ -241,6 +241,26 @@ describe('Crypto payments E2E', () => {
       expect(crypto.options.map((o: any) => o.id)).toEqual(
         expect.arrayContaining(['BSC_USDT', 'BASE_USDC', 'ARBITRUM_USDT']),
       );
+
+      // Whatever is offered can be chosen. The request used to accept four
+      // network names written out in the DTO, and none of these six.
+      const offered = crypto.options.filter((o: any) => CHAINS[o.metadata.chain as ChainId].evm);
+      expect(new Set(offered.map((o: any) => o.metadata.chain)).size).toBe(7);
+      for (const option of offered) {
+        const paid = await pay(session, {
+          cryptoChain: option.metadata.chain,
+          cryptoToken: option.metadata.token,
+        }).expect(200);
+        expect(paid.body.payment).toMatchObject({
+          chain: option.metadata.chain,
+          token: option.metadata.token,
+          address: '0x1111111111111111111111111111111111111111',
+        });
+      }
+      // A network the rail does not have is still refused.
+      await pay(session, { cryptoChain: 'DOGE', cryptoToken: 'USDT' }).expect(400);
+      // Leave no EVM invoice open behind this case.
+      await pay(session, { cryptoChain: 'TRON', cryptoToken: 'USDT' }).expect(200);
 
       // Back to TRON/TON only, as the rest of this suite expects.
       asAdmin();
@@ -509,6 +529,94 @@ describe('Crypto payments E2E', () => {
         .post(`/v1/admin/crypto/transfers/${transfer.id}/assign`)
         .send({ invoiceId: invoice!.id })
         .expect(409);
+    });
+
+    it('keeps an admin’s assignment when the same transfer is seen again, deeper', async () => {
+      const session = await newSession();
+      const paid = await pay(session, { cryptoChain: 'TRON', cryptoToken: 'USDT' }).expect(200);
+      const intentId = paid.body.paymentIntentId;
+      const invoiceId = (await prisma.paymentIntent.findUnique({ where: { id: intentId } }))!
+        .providerIntentId!;
+
+      // The round price again, one cent short of nothing but not the invoiced
+      // amount, and reported before it is final.
+      const sighting = (confirmations: number, isFinal: boolean) =>
+        adapter.ingest(
+          {
+            chain: 'TRON',
+            txHash: `early-${session}`,
+            token: 'USDT',
+            from: 'TCustomerWallet',
+            to: TRON_WALLET,
+            amountRaw: '100000000',
+            decimals: 6,
+            confirmations,
+            isFinal,
+          },
+          'webhook',
+        );
+      const first = await sighting(1, false);
+      expect(first.transfer.status).toBe('unmatched');
+
+      asAdmin();
+      const invoice = await prisma.cryptoInvoice.findUnique({ where: { invoiceId } });
+      const assigned = await http()
+        .post(`/v1/admin/crypto/transfers/${first.transfer.id}/assign`)
+        .send({ invoiceId: invoice!.id, note: 'Round price; checked on tronscan' })
+        .expect(201);
+      // Not final yet: the order waits for depth, not for more money.
+      expect(assigned.body.paymentStatus).toBe('opened');
+
+      // The watcher sees the same transfer again, one block deeper and then
+      // final. Each sighting attaches it to the intent again.
+      await sighting(5, false);
+      let observed = (
+        (await prisma.paymentIntent.findUnique({ where: { id: intentId } }))!.snapshot as any
+      ).observedTransfer;
+      expect(observed).toMatchObject({ manual: true, confirmations: 5, isFinal: false });
+      expect(observed.resolvedBy).toBeTruthy();
+      expect((await adapter.getIntentStatus(invoiceId)).status).toBe('opened');
+
+      const last = await sighting(19, true);
+      expect(last.phase).toBe('final');
+      observed = (
+        (await prisma.paymentIntent.findUnique({ where: { id: intentId } }))!.snapshot as any
+      ).observedTransfer;
+      expect(observed).toMatchObject({ manual: true, isFinal: true });
+      // It used to answer `opened` for good here, reason `amount_too_low`.
+      expect((await adapter.getIntentStatus(invoiceId)).status).toBe('paid');
+    });
+
+    it('still checks the amount of a transfer nobody assigned, however often it is seen', async () => {
+      const session = await newSession();
+      const paid = await pay(session, { cryptoChain: 'TRON', cryptoToken: 'USDT' }).expect(200);
+      const invoiceId = (await prisma.paymentIntent.findUnique({
+        where: { id: paid.body.paymentIntentId },
+      }))!.providerIntentId!;
+      const sighting = (confirmations: number, isFinal: boolean) =>
+        adapter.ingest(
+          {
+            chain: 'TRON',
+            txHash: `exact-${session}`,
+            token: 'USDT',
+            from: 'TCustomerWallet',
+            to: TRON_WALLET,
+            amountRaw: paid.body.payment.amountRaw,
+            decimals: 6,
+            confirmations,
+            isFinal,
+          },
+          'webhook',
+        );
+      await sighting(1, false);
+      await sighting(19, true);
+      const observed = (
+        (await prisma.paymentIntent.findUnique({ where: { id: paid.body.paymentIntentId } }))!
+          .snapshot as any
+      ).observedTransfer;
+      expect(observed.manual).toBeUndefined();
+      expect(observed.resolvedBy).toBeUndefined();
+      expect((await adapter.getIntentStatus(invoiceId)).status).toBe('paid');
     });
 
     it('sets aside a transfer only with a reason', async () => {

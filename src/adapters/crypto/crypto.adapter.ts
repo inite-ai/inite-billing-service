@@ -76,6 +76,41 @@ export function invoiceBase(
   return { usd, markupPercent, baseAmountRaw };
 }
 
+/**
+ * A recorded transfer as it is put on its intent's snapshot.
+ *
+ * A transfer an admin assigned to its invoice (`resolvedBy`) is marked
+ * `manual`, and stays so however often it is attached again. The mark is what
+ * lets it pay an invoice it does not match by amount: the admin looked. It
+ * used to be set only by the assignment itself. The next sighting of the same
+ * transfer, one confirmation deeper or final, attached it again without the
+ * mark, the amount was checked after all, and an order an admin had settled
+ * by hand went back to waiting for a payment that had already come.
+ */
+export function observedTransferOf(transfer: {
+  chain: string;
+  txHash: string;
+  fromAddress: string | null;
+  toAddress: string;
+  token: string;
+  amountRaw: string;
+  confirmations: number;
+  isFinal: boolean;
+  resolvedBy: string | null;
+}): Record<string, any> {
+  return {
+    chain: transfer.chain,
+    txHash: transfer.txHash,
+    from: transfer.fromAddress,
+    to: transfer.toAddress,
+    token: transfer.token,
+    amount: transfer.amountRaw,
+    confirmations: transfer.confirmations,
+    isFinal: transfer.isFinal,
+    ...(transfer.resolvedBy ? { manual: true, resolvedBy: transfer.resolvedBy } : {}),
+  };
+}
+
 @RegisterConnector(RAILS.CRYPTO)
 @Injectable()
 export class CryptoAdapter implements Connector {
@@ -435,16 +470,7 @@ export class CryptoAdapter implements Connector {
   ): Promise<IngestResult> {
     const result = await this.ledger.ingest(observed, source);
     if (result.invoice && result.transfer.invoiceId === result.invoice.id) {
-      await this.attach(result.invoice, {
-        chain: result.transfer.chain,
-        txHash: result.transfer.txHash,
-        from: result.transfer.fromAddress,
-        to: result.transfer.toAddress,
-        token: result.transfer.token,
-        amount: result.transfer.amountRaw,
-        confirmations: result.transfer.confirmations,
-        isFinal: result.transfer.isFinal,
-      });
+      await this.attach(result.invoice, observedTransferOf(result.transfer));
     }
     return result;
   }

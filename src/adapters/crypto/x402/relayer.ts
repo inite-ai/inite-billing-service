@@ -154,8 +154,21 @@ export class Relayer {
    * cancelled nonce as used too, and logs something else), is older than
    * {@link LANDED_LOOKBACK_BLOCKS}, or the node did not answer.
    */
-  async landed(payment: DecodedPayment): Promise<Hex | null> {
-    const a = payment.authorization;
+  landed(payment: DecodedPayment): Promise<Hex | null> {
+    return this.landedTransfer(payment.authorization);
+  }
+
+  /**
+   * The same from the four facts of an authorization that the chain logs: who
+   * signed it, to whom, how much, and its nonce. A claim's row has these and
+   * no signature, so a claim can be looked up without the payment it was for.
+   */
+  async landedTransfer(a: {
+    from: `0x${string}`;
+    to: `0x${string}`;
+    value: bigint;
+    nonce: `0x${string}`;
+  }): Promise<Hex | null> {
     try {
       const tip = await this.client.getBlockNumber();
       const logs = await this.client.request({
