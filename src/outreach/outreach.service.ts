@@ -7,8 +7,10 @@ import { PrismaService } from '../common/services/prisma.service';
 import { NotificationsService, NotificationCategory } from '../notifications/notifications.service';
 import { UserContactService } from '../notifications/user-contact.service';
 import { FunnelService } from '../funnel/funnel.service';
-import { renderTemplate, TemplateLocale, TemplateParams } from '../notifications/templates';
-import { OutreachGeneratorService, OutreachContext } from './outreach-generator.service';
+import { renderTemplate, TemplateLocale } from '../notifications/templates';
+import { OutreachGeneratorService } from './outreach-generator.service';
+import { OutreachContextReader } from './outreach-context';
+import { OutreachState } from './outreach-state';
 import { resolveFrontendUrl } from '../common/config/frontend-url';
 
 const OUTCOME_WINDOW_DAYS = 14;
@@ -28,9 +30,17 @@ export function outreachJobId(triggerKey: string): string {
   return encodeURIComponent(triggerKey);
 }
 
+/**
+ * Outreach messages from trigger to outcome: queued once per trigger key,
+ * sent by `processOne`, attributed by the hourly sweep. Whether the reason
+ * to write still holds and how it ended is read by `outreach-state`; what the
+ * message may say is gathered by `outreach-context`.
+ */
 @Injectable()
 export class OutreachService {
   private readonly logger = new Logger(OutreachService.name);
+  private readonly state: OutreachState;
+  private readonly context: OutreachContextReader;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -40,7 +50,10 @@ export class OutreachService {
     private readonly funnelService: FunnelService,
     private readonly generator: OutreachGeneratorService,
     @InjectQueue('outreach') private readonly outreachQueue: Queue,
-  ) {}
+  ) {
+    this.state = new OutreachState(prisma);
+    this.context = new OutreachContextReader(prisma, () => this.frontendUrl());
+  }
 
   get enabled(): boolean {
     return this.config.get('OUTREACH_ENABLED') === 'true';
@@ -111,7 +124,7 @@ export class OutreachService {
     }
 
     // Re-validate the trigger is still unresolved
-    const stillRelevant = await this.isStillRelevant(outreach);
+    const stillRelevant = await this.state.isStillRelevant(outreach);
     if (!stillRelevant) {
       await this.skip(outreachId, 'resolved');
       return;
@@ -143,7 +156,7 @@ export class OutreachService {
       }
     }
 
-    const context = await this.gatherContext(outreach, locale);
+    const context = await this.context.gatherContext(outreach, locale);
 
     // Generate via Claude; fall back to the static template on any failure
     let subject: string;
@@ -237,141 +250,6 @@ export class OutreachService {
     });
   }
 
-  private async isStillRelevant(outreach: {
-    trigger: string;
-    orderId: string | null;
-    subscriptionId: string | null;
-  }): Promise<boolean> {
-    switch (outreach.trigger) {
-      case 'abandoned_checkout': {
-        if (!outreach.orderId) return false;
-        const order = await this.prisma.order.findUnique({
-          where: { id: outreach.orderId },
-        });
-        return order?.status === 'created';
-      }
-      case 'dunning': {
-        if (!outreach.subscriptionId) return false;
-        const sub = await this.prisma.subscription.findUnique({
-          where: { id: outreach.subscriptionId },
-        });
-        return sub?.status === 'past_due';
-      }
-      case 'winback': {
-        if (!outreach.subscriptionId) return false;
-        const sub = await this.prisma.subscription.findUnique({
-          where: { id: outreach.subscriptionId },
-        });
-        return !!sub && sub.cancelAtPeriodEnd && !['ended', 'canceled'].includes(sub.status);
-      }
-      case 'trial_ending': {
-        if (!outreach.subscriptionId) return false;
-        const sub = await this.prisma.subscription.findUnique({
-          where: { id: outreach.subscriptionId },
-        });
-        return sub?.status === 'trialing';
-      }
-      default:
-        return false;
-    }
-  }
-
-  private async gatherContext(
-    outreach: {
-      trigger: string;
-      orderId: string | null;
-      subscriptionId: string | null;
-      step: number;
-    },
-    locale: TemplateLocale,
-  ): Promise<{
-    ctaUrl: string;
-    templateParams: TemplateParams;
-    llmContext: OutreachContext;
-  }> {
-    let productName: string | undefined;
-    let serviceName: string | undefined;
-    let amount: string | undefined;
-    let currency: string | undefined;
-    let interval: string | undefined;
-    let daysOverdue: number | undefined;
-    let periodEnd: string | undefined;
-    let ctaUrl = `${this.frontendUrl()}/subscriptions`;
-
-    if (outreach.orderId) {
-      const order = await this.prisma.order.findUnique({
-        where: { id: outreach.orderId },
-        include: {
-          price: { include: { product: { include: { service: true } } } },
-        },
-      });
-      if (order) {
-        productName = order.price?.product?.name;
-        serviceName = order.price?.product?.service?.name;
-        amount = order.amount?.toString();
-        currency = order.currency;
-        ctaUrl = `${this.frontendUrl()}/checkout/${order.id}`;
-      }
-    }
-
-    if (outreach.subscriptionId) {
-      const sub = await this.prisma.subscription.findUnique({
-        where: { id: outreach.subscriptionId },
-        include: {
-          price: { include: { product: { include: { service: true } } } },
-        },
-      });
-      if (sub) {
-        productName = productName ?? sub.price?.product?.name;
-        serviceName = serviceName ?? sub.price?.product?.service?.name;
-        amount = amount ?? sub.price?.amount?.toString();
-        currency = currency ?? sub.price?.currency;
-        interval = sub.price?.interval ?? undefined;
-        periodEnd = sub.currentPeriodEnd.toISOString().slice(0, 10);
-        if (outreach.trigger === 'dunning') {
-          daysOverdue = Math.max(
-            0,
-            Math.floor((Date.now() - sub.currentPeriodEnd.getTime()) / 86_400_000),
-          );
-        }
-      }
-    }
-
-    const ctaLabels: Record<string, Record<TemplateLocale, string>> = {
-      abandoned_checkout: { en: 'Complete payment', ru: 'Завершить оплату' },
-      dunning: { en: 'Update payment', ru: 'Обновить оплату' },
-      winback: { en: 'Resume subscription', ru: 'Возобновить подписку' },
-      trial_ending: { en: 'Manage subscription', ru: 'Управлять подпиской' },
-    };
-    const ctaLabel = ctaLabels[outreach.trigger]?.[locale];
-
-    const templateParams: TemplateParams = {
-      productName,
-      serviceName,
-      amount,
-      currency,
-      daysOverdue,
-      periodEnd,
-      ctaUrl,
-      ctaLabel,
-    };
-
-    const llmContext: OutreachContext = {
-      trigger: outreach.trigger,
-      locale,
-      productName,
-      serviceName,
-      amount,
-      currency,
-      interval,
-      daysOverdue,
-      periodEnd,
-      ctaLabel,
-    };
-
-    return { ctaUrl, templateParams, llmContext };
-  }
-
   /** Hourly conversion/outcome attribution for sent outreach. */
   @Cron(CronExpression.EVERY_HOUR)
   async sweepOutcomes(): Promise<number> {
@@ -388,7 +266,7 @@ export class OutreachService {
 
     let updated = 0;
     for (const outreach of candidates) {
-      const outcome = await this.resolveOutcome(outreach);
+      const outcome = await this.state.resolveOutcome(outreach);
       if (outcome) {
         await this.prisma.outreachMessage.update({
           where: { id: outreach.id },
@@ -419,58 +297,5 @@ export class OutreachService {
       this.logger.log(`Outcome sweep: ${updated} attributed, ${expired.count} closed as none`);
     }
     return updated;
-  }
-
-  private async resolveOutcome(outreach: {
-    trigger: string;
-    orderId: string | null;
-    subscriptionId: string | null;
-  }): Promise<string | null> {
-    switch (outreach.trigger) {
-      case 'abandoned_checkout': {
-        if (!outreach.orderId) return 'none';
-        const order = await this.prisma.order.findUnique({
-          where: { id: outreach.orderId },
-        });
-        if (!order) return 'none';
-        if (['paid'].includes(order.status)) return 'converted';
-        if (['failed', 'expired'].includes(order.status)) return 'churned';
-        return null;
-      }
-      case 'dunning': {
-        if (!outreach.subscriptionId) return 'none';
-        const sub = await this.prisma.subscription.findUnique({
-          where: { id: outreach.subscriptionId },
-        });
-        if (!sub) return 'none';
-        if (sub.status === 'active') return 'resolved';
-        if (['ended', 'canceled'].includes(sub.status)) return 'churned';
-        return null;
-      }
-      case 'winback': {
-        if (!outreach.subscriptionId) return 'none';
-        const sub = await this.prisma.subscription.findUnique({
-          where: { id: outreach.subscriptionId },
-        });
-        if (!sub) return 'none';
-        if (!sub.cancelAtPeriodEnd && ['active', 'trialing'].includes(sub.status)) {
-          return 'converted';
-        }
-        if (['ended', 'canceled'].includes(sub.status)) return 'churned';
-        return null;
-      }
-      case 'trial_ending': {
-        if (!outreach.subscriptionId) return 'none';
-        const sub = await this.prisma.subscription.findUnique({
-          where: { id: outreach.subscriptionId },
-        });
-        if (!sub) return 'none';
-        if (sub.status === 'active') return 'converted';
-        if (['ended', 'canceled'].includes(sub.status)) return 'churned';
-        return null;
-      }
-      default:
-        return 'none';
-    }
   }
 }
