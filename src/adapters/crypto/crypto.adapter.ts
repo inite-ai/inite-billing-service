@@ -16,25 +16,23 @@ import {
   PaymentMethod,
   WebhookParseResult,
 } from '../../common/interfaces/payment-rail-adapter.interface';
-import { Decimal } from '@prisma/client/runtime/library';
 import { PrismaService } from '../../common/services/prisma.service';
-import { formatUnits, parseRawAmount } from './amount.util';
-import { FxRates, UsdQuote } from './fx';
-import {
-  CHAINS,
-  CHAIN_IDS,
-  ChainId,
-  isChainId,
-  paymentUri,
-  receiverKey,
-  txExplorerUrl,
-} from './chains';
+import { formatUnits } from './amount.util';
+import { FxRates } from './fx';
+import { CHAINS, CHAIN_IDS, ChainId, isChainId } from './chains';
 import { CryptoSettings, loadCryptoSettings, payable } from './crypto-config';
+import { describeInvoice, invoiceBase, invoiceSnapshot } from './crypto-invoice';
 import { CryptoLedger, IngestResult, Invoice, TransferSource } from './crypto-ledger';
+import {
+  observedTransferOf,
+  transferEvent,
+  transferOfWebhook,
+  validateObservedTransfer,
+} from './crypto-transfers';
 import { IncomingTransfer } from './watchers/types';
 
-/** The event a transfer nobody's invoice claims is filed under — recorded, not processed as a payment. */
-export const UNMATCHED_TRANSFER_EVENT = 'crypto.transfer.unmatched';
+export { invoiceBase } from './crypto-invoice';
+export { UNMATCHED_TRANSFER_EVENT, observedTransferOf } from './crypto-transfers';
 
 /**
  * Stablecoin payments straight to the merchant's own wallets — USDT/USDC on
@@ -56,61 +54,11 @@ export const UNMATCHED_TRANSFER_EVENT = 'crypto.transfer.unmatched';
  * Money that arrives without matching an open invoice — the round amount, a
  * payment after the grace period, a second payment — is recorded as an
  * unmatched transfer for an admin to assign, never dropped.
- */
-/**
- * What an invoice asks for before its unique tail. Up, never down: the
- * customer covers the last fraction of a cent, the shop is never short by it.
- */
-export function invoiceBase(
-  amount: string | number,
-  quote: UsdQuote,
-  fxMarkupPercent: number,
-  decimals: number,
-): { usd: Decimal; markupPercent: number; baseAmountRaw: string } {
-  const markupPercent = quote.source === 'par' ? 0 : fxMarkupPercent;
-  const usd = FxRates.toUsd(amount, quote, markupPercent);
-  const baseAmountRaw = usd
-    .mul(new Decimal(10).pow(decimals))
-    .toDecimalPlaces(0, Decimal.ROUND_CEIL)
-    .toFixed(0);
-  return { usd, markupPercent, baseAmountRaw };
-}
-
-/**
- * A recorded transfer as it is put on its intent's snapshot.
  *
- * A transfer an admin assigned to its invoice (`resolvedBy`) is marked
- * `manual`, and stays so however often it is attached again. The mark is what
- * lets it pay an invoice it does not match by amount: the admin looked. It
- * used to be set only by the assignment itself. The next sighting of the same
- * transfer, one confirmation deeper or final, attached it again without the
- * mark, the amount was checked after all, and an order an admin had settled
- * by hand went back to waiting for a payment that had already come.
+ * Pricing and showing an invoice are `crypto-invoice.ts`; reading, checking
+ * and reporting a transfer are `crypto-transfers.ts`. Both are without a
+ * database; the reads and writes are here and in the ledger.
  */
-export function observedTransferOf(transfer: {
-  chain: string;
-  txHash: string;
-  fromAddress: string | null;
-  toAddress: string;
-  token: string;
-  amountRaw: string;
-  confirmations: number;
-  isFinal: boolean;
-  resolvedBy: string | null;
-}): Record<string, any> {
-  return {
-    chain: transfer.chain,
-    txHash: transfer.txHash,
-    from: transfer.fromAddress,
-    to: transfer.toAddress,
-    token: transfer.token,
-    amount: transfer.amountRaw,
-    confirmations: transfer.confirmations,
-    isFinal: transfer.isFinal,
-    ...(transfer.resolvedBy ? { manual: true, resolvedBy: transfer.resolvedBy } : {}),
-  };
-}
-
 @RegisterConnector(RAILS.CRYPTO)
 @Injectable()
 export class CryptoAdapter implements Connector {
@@ -274,35 +222,21 @@ export class CryptoAdapter implements Connector {
       providerIntentId: invoiceId,
       checkoutUrl: undefined,
       expiresAt,
-      metadata: {
-        chain: chainId,
-        chainName: chain.name,
-        network: chain.network,
+      metadata: invoiceSnapshot({
+        input,
+        invoice,
+        chainId,
+        chain,
         token,
-        contractAddress: tokenInfo.contractAddress,
-        decimals: tokenInfo.decimals,
+        tokenInfo,
         receiverAddress,
         amount,
-        baseAmount: formatUnits(invoice.baseAmountRaw, tokenInfo.decimals),
-        onChainAmount: invoice.amountRaw,
         memo,
-        explorerUrl: chain.explorerUrl,
-        requiredConfirmations: chain.confirmations,
-        paymentUri: paymentUri(chainId, tokenInfo, receiverAddress, invoice.amountRaw, amount),
-        price: { amount: String(input.amount), currency: String(input.currency).toUpperCase() },
-        fx:
-          quote.source === 'par'
-            ? null
-            : {
-                perUsd: quote.perUsd.toString(),
-                source: quote.source,
-                publishedAt: quote.publishedAt?.toISOString() ?? null,
-                markupPercent,
-                usd: usd.toDecimalPlaces(6, Decimal.ROUND_CEIL).toString(),
-              },
-        order_id: input.metadata?.order_id ?? input.orderId,
-        expiresAt: expiresAt.toISOString(),
-      },
+        expiresAt,
+        quote,
+        markupPercent,
+        usd,
+      }),
     };
   }
 
@@ -349,36 +283,7 @@ export class CryptoAdapter implements Connector {
     const snapshot = (intent.snapshot as Record<string, any>) || {};
     const invoice = await this.ledger.findByInvoiceId(intent.providerIntentId);
     if (!invoice) return null;
-    const chainId = invoice.chain as ChainId;
-    const chain = CHAINS[chainId];
-    const tokenInfo = chain?.tokens[invoice.token as keyof typeof chain.tokens];
-    const amount = formatUnits(invoice.amountRaw, invoice.decimals);
-
-    return {
-      type: 'crypto',
-      invoiceId: invoice.invoiceId,
-      invoiceStatus: invoice.status,
-      chain: chainId,
-      chainName: chain?.name ?? chainId,
-      network: chain?.network ?? chainId,
-      token: invoice.token,
-      contractAddress: tokenInfo?.contractAddress ?? snapshot.contractAddress,
-      address: invoice.receiverAddress,
-      amount,
-      amountRaw: invoice.amountRaw,
-      baseAmount: formatUnits(invoice.baseAmountRaw, invoice.decimals),
-      memo: invoice.memo,
-      expiresAt: invoice.expiresAt.toISOString(),
-      paymentUri: tokenInfo
-        ? paymentUri(chainId, tokenInfo, invoice.receiverAddress, invoice.amountRaw, amount)
-        : invoice.receiverAddress,
-      confirmations: invoice.confirmations,
-      requiredConfirmations: chain?.confirmations ?? 1,
-      txHash: invoice.txHash,
-      txUrl: invoice.txHash && chain ? txExplorerUrl(chainId, invoice.txHash) : null,
-      price: snapshot.price ?? null,
-      fx: snapshot.fx ?? null,
-    };
+    return describeInvoice(invoice, snapshot);
   }
 
   // ─── Settlement ───────────────────────────────────────────────
@@ -403,7 +308,7 @@ export class CryptoAdapter implements Connector {
 
     const observed = snapshot.observedTransfer as Record<string, any> | undefined;
     if (observed) {
-      const check = this.validateObservedTransfer(snapshot, observed);
+      const check = validateObservedTransfer(snapshot, observed);
       if (!check.ok) {
         this.logger.warn(
           `Crypto tx ${observed.txHash} does not pay ${providerIntentId}: ${check.reason}`,
@@ -498,11 +403,8 @@ export class CryptoAdapter implements Connector {
   }
 
   /**
-   * A transfer reported by an external indexer.
-   *
-   * Expected payload:
-   * `{ chain, txHash, from?, to, token, amount, confirmations, memo?, blockNumber? }`,
-   * where `amount` is either in the token's smallest unit or a decimal.
+   * A transfer reported by an external indexer (the payload is read by
+   * `transferOfWebhook`).
    *
    * The event id carries the payment's phase — seen, final — so the report
    * that a transfer became final is a new event rather than a duplicate of the
@@ -510,119 +412,13 @@ export class CryptoAdapter implements Connector {
    * dropped as already handled and the order stayed open forever.
    */
   async handleWebhook(rawPayload: any): Promise<WebhookParseResult> {
-    const { chain, txHash, from, to, token, amount, confirmations, memo } = rawPayload ?? {};
-
-    if (!isChainId(chain) || !txHash || !to || !token) {
-      throw new BadRequestException(
-        'Invalid crypto webhook: chain, txHash, to and token are required',
-      );
-    }
-    const tokenSymbol = String(token).toUpperCase();
-    const tokenInfo =
-      CHAINS[chain].tokens[tokenSymbol as keyof (typeof CHAINS)[typeof chain]['tokens']];
-    if (!tokenInfo) {
-      throw new BadRequestException(
-        `Invalid crypto webhook: ${tokenSymbol} is not accepted on ${chain}`,
-      );
-    }
-    const amountRaw = parseRawAmount(amount, tokenInfo.decimals);
-    if (amountRaw === null) {
-      throw new BadRequestException('Invalid crypto webhook: unreadable amount');
-    }
-    const depth = Number(confirmations ?? 0);
-    const isFinal = depth >= CHAINS[chain].confirmations;
-
-    const result = await this.ingest(
-      {
-        chain,
-        txHash: String(txHash),
-        token: tokenSymbol,
-        from: from ?? null,
-        to: String(to),
-        amountRaw: amountRaw.toString(),
-        decimals: tokenInfo.decimals,
-        confirmations: depth,
-        isFinal,
-        memo: memo ? String(memo) : null,
-      },
-      'webhook',
-    );
+    const result = await this.ingest(transferOfWebhook(rawPayload), 'webhook');
 
     return this.eventFor(result);
   }
 
   /** The webhook event a recorded transfer turns into. */
   eventFor(result: IngestResult): WebhookParseResult {
-    const { transfer, invoice } = result;
-    const phase = result.phase ?? (transfer.isFinal ? 'final' : 'seen');
-    const payload = {
-      chain: transfer.chain,
-      txHash: transfer.txHash,
-      from: transfer.fromAddress,
-      to: transfer.toAddress,
-      token: transfer.token,
-      amount: transfer.amountRaw,
-      confirmations: transfer.confirmations,
-      confirmed: transfer.isFinal,
-      transferId: transfer.id,
-    };
-
-    if (!invoice || transfer.invoiceId !== invoice.id) {
-      return {
-        webhookId: `crypto_${transfer.chain}_${transfer.txHash}_unmatched`,
-        eventType: UNMATCHED_TRANSFER_EVENT,
-        entityId: transfer.id,
-        rail: RAILS.CRYPTO,
-        payload,
-      };
-    }
-    return {
-      webhookId: `crypto_${transfer.chain}_${transfer.txHash}_${phase}`,
-      eventType: phase === 'final' ? 'payment.paid' : 'payment.confirming',
-      entityId: invoice.invoiceId,
-      rail: RAILS.CRYPTO,
-      payload,
-    };
-  }
-
-  /**
-   * Check an observed transfer against the invoice it is attached to: same
-   * chain and token, our wallet, at least the invoiced amount. An admin's
-   * manual attribution is trusted on the amount — they looked.
-   */
-  private validateObservedTransfer(
-    snapshot: Record<string, any>,
-    observed: Record<string, any>,
-  ): { ok: boolean; reason?: string } {
-    if (snapshot.chain && observed.chain && snapshot.chain !== observed.chain) {
-      return { ok: false, reason: 'chain_mismatch' };
-    }
-    if (
-      snapshot.token &&
-      observed.token &&
-      String(snapshot.token).toUpperCase() !== String(observed.token).toUpperCase()
-    ) {
-      return { ok: false, reason: 'token_mismatch' };
-    }
-    if (snapshot.receiverAddress && observed.to && isChainId(snapshot.chain)) {
-      if (
-        receiverKey(snapshot.chain, snapshot.receiverAddress) !==
-        receiverKey(snapshot.chain, observed.to)
-      ) {
-        return { ok: false, reason: 'receiver_mismatch' };
-      }
-    }
-    if (observed.manual === true) return { ok: true };
-
-    const decimals = Number(snapshot.decimals ?? 0);
-    const expected = parseRawAmount(snapshot.onChainAmount, 0);
-    const got = parseRawAmount(observed.amount, decimals);
-    if (expected === null || got === null) {
-      return { ok: false, reason: 'unparseable_amount' };
-    }
-    if (got < expected) {
-      return { ok: false, reason: 'amount_too_low' };
-    }
-    return { ok: true };
+    return transferEvent(result);
   }
 }
