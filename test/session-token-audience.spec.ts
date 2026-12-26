@@ -234,7 +234,6 @@ describe('REST session routes and tokens issued for another resource', () => {
       expect.arrayContaining([
         'GET /v1/credits/me',
         'GET /v1/credits/features',
-        'POST /v1/credits/consume',
         'GET /v1/assistant/actions',
         'POST /v1/assistant/chat',
         'POST /v1/checkout/sessions',
@@ -305,7 +304,7 @@ describe('REST session routes and tokens issued for another resource', () => {
         (guard) => guard === 'JwtOrServiceGuard' || guard === 'CheckoutLinkOrJwtOrServiceGuard',
       ),
     );
-    expect(keyed.length).toBeGreaterThan(20);
+    expect(keyed.length).toBeGreaterThanOrEqual(20);
     const turnedAway: string[] = [];
     for (const route of keyed) {
       const withKey: Array<Record<string, string>> = [

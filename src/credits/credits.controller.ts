@@ -15,6 +15,7 @@ import {
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { JwtOrServiceGuard } from '../auth/guards/jwt-or-service.guard';
+import { ServiceAuthGuard } from '../auth/guards/service-auth.guard';
 import { User, RequestUser } from '../auth/decorators/user.decorator';
 import { CreditsService } from './credits.service';
 import { publicApiValidation } from '../common/pipes/public-api-validation.pipe';
@@ -113,24 +114,28 @@ export class CreditsController {
   }
 
   @Post('consume')
-  @UseGuards(JwtOrServiceGuard)
+  @UseGuards(ServiceAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Consume credits for a user (flat or metered)' })
-  @Access(Machine({ credential: 'key' }), { enforced: false })
+  @Access(Machine({ credential: 'key' }))
   async consumeCredits(
     @User() user: RequestUser,
     @Body(publicApiValidation()) body: ConsumeCreditsDto,
   ) {
-    // C3 fix: Force userId for non-service callers to prevent IDOR
-    const userId = user.isService ? body.userId : user.userId;
+    // A product charges its customer: the caller is a service key, never the
+    // person whose credits are spent. The guard refuses a session token; this
+    // is the same rule where the charge is made.
+    if (!user.isService) {
+      throw new ForbiddenException('Only service accounts can consume credits');
+    }
+    const userId = body.userId;
     if (!userId) {
-      throw new BadRequestException('userId is required (pass in body for service API key calls)');
+      throw new BadRequestException('userId is required');
     }
     // A service key may only ever act within its OWN service scope. Deriving the
     // scope from the authenticated key (never body.serviceId) stops one service
-    // from draining credits booked under another service's scope. A user caller
-    // operates on their own balances (optionally body-scoped to a service).
-    const serviceId = user.isService ? user.serviceId : body.serviceId;
+    // from draining credits booked under another service's scope.
+    const serviceId = user.serviceId;
     // `earlier` is the ledger's own record of a repeated key, for callers
     // inside billing. The HTTP answer stays what it was.
     const { earlier: _earlier, ...result } = await this.creditsService.consume({
@@ -155,14 +160,15 @@ export class CreditsController {
   }
 
   @Post('adjust')
-  @UseGuards(JwtOrServiceGuard)
+  @UseGuards(ServiceAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Adjust credits for a user (service-to-service)' })
-  @Access(Machine({ credential: 'key' }), { enforced: false })
+  @Access(Machine({ credential: 'key' }))
   async adjustCredits(
     @User() user: RequestUser,
     @Body(publicApiValidation()) body: AdjustCreditsDto,
   ) {
+    // The guard takes a service key only; the same rule where credits change.
     if (!user.isService) {
       throw new ForbiddenException('Only service accounts can adjust credits');
     }

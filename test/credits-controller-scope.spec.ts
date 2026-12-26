@@ -58,14 +58,13 @@ describe('CreditsController — service scope is authoritative (IDOR)', () => {
     expect(creditsService.adminAdjust).not.toHaveBeenCalled();
   });
 
-  it('consume: a user caller acts only on their own userId', async () => {
-    await controller.consumeCredits(jwtUser('user-1'), {
-      userId: 'user-2', // ignored — forced to the JWT subject
-      amount: 5,
-    });
-    expect(creditsService.consume).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'user-1' }),
-    );
+  it('consume: non-service callers are forbidden, whoever the body names', async () => {
+    for (const userId of ['user-1', 'user-2']) {
+      await expect(
+        controller.consumeCredits(jwtUser('user-1'), { userId, amount: 5 }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    expect(creditsService.consume).not.toHaveBeenCalled();
   });
 
   it('consume: a key that paid for something else is a 409 idempotency_key_reused, not a result', async () => {
