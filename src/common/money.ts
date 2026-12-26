@@ -61,6 +61,42 @@ export function moneyToNumber(value: MoneyInput): number {
   return roundMoney(value).toNumber();
 }
 
+/** A plain decimal at the stored scale: up to 15 integer digits, up to 4 fraction digits. */
+const DECIMAL_AMOUNT = /^\d{1,15}(\.\d{1,4})?$/;
+
+/** How many significant decimal digits a double always carries through unchanged. */
+const NUMBER_EXACT_DIGITS = 15;
+
+/**
+ * An amount from a request body, as the decimal text to do arithmetic on; null
+ * when it is not one.
+ *
+ * A string is taken as written: digits, optionally a point and one to four
+ * more digits. No sign, no exponent, no hex.
+ *
+ * A JSON number has already been parsed to a double when it gets here, so
+ * what the caller typed is gone. It is read through `String(n)`, the shortest
+ * decimal that parses back to the same double: for a literal of up to 15
+ * significant digits that is the literal itself, digit for digit, and such a
+ * number is accepted on the same terms as a string. A number with more
+ * significant digits may no longer be what the caller wrote, and is refused;
+ * an amount that large is sent as a string.
+ */
+export function parseDecimalAmount(value: unknown): string | null {
+  let text: string;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null;
+    text = String(value);
+    const significant = text.replace(/\D/g, '').replace(/^0+/, '');
+    if (significant.length > NUMBER_EXACT_DIGITS) return null;
+  } else if (typeof value === 'string') {
+    text = value.trim();
+  } else {
+    return null;
+  }
+  return DECIMAL_AMOUNT.test(text) ? text : null;
+}
+
 /** ISO 4217 currencies whose smallest unit is not a hundredth. */
 const MINOR_DIGITS: Record<string, number> = {
   BIF: 0,

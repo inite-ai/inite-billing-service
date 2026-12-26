@@ -1,7 +1,7 @@
 import { createHmac } from 'crypto';
 import { BadRequestException } from '@nestjs/common';
 import { HODLE_UNMATCHED_EVENT, HodleAdapter } from '../src/adapters/hodle/hodle.adapter';
-import { reconcileAmount } from '../src/workers/reconcile-amount';
+import { reconcileAmount } from '../src/payment-orchestrator/reconcile-amount';
 
 /**
  * Hodle, pinned against its published API (hodle.com.br/openapi.json) and the

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { JobsOptions, Queue } from 'bullmq';
+import { requestContext } from '../common/request-context';
 
 export const WEBHOOKS_QUEUE = 'webhooks';
 export const WEBHOOK_JOB = 'process-webhook';
@@ -28,6 +29,12 @@ export const WEBHOOK_JOB_OPTIONS: JobsOptions = {
 export interface WebhookJobData {
   rail: string;
   webhookId: string;
+  /**
+   * The id of the request that queued the job (the provider's delivery), so
+   * the worker's log lines can be found by it. Absent when the recovery sweep
+   * queued it.
+   */
+  requestId?: string;
 }
 
 /**
@@ -64,7 +71,12 @@ export class WebhookQueue {
   async enqueue(rail: string, webhookId: string): Promise<void> {
     const jobId = webhookJobId(rail, webhookId);
     await this.forgetGivenUp(jobId);
-    await this.queue.add(WEBHOOK_JOB, { rail, webhookId }, { jobId });
+    const requestId = requestContext.getRequestId();
+    await this.queue.add(
+      WEBHOOK_JOB,
+      requestId ? { rail, webhookId, requestId } : { rail, webhookId },
+      { jobId },
+    );
   }
 
   /**

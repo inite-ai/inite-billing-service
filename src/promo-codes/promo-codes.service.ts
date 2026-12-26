@@ -8,7 +8,7 @@ import {
   roundMoney,
   toMoney,
 } from '../common/money';
-import { isWalletTopupProduct } from '../wallet/topup-product';
+import { isWalletTopupProduct } from '../common/topup-product';
 
 @Injectable()
 export class PromoCodesService {

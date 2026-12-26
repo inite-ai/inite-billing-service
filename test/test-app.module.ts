@@ -28,6 +28,7 @@ import { SubscriptionLifecycleModule } from '../src/subscription-lifecycle/subsc
 import { CommitmentsModule } from '../src/commitments/commitments.module';
 import { AccessModule } from '../src/access/access.module';
 import { SecurityEventsModule } from '../src/security-events/security-events.module';
+import { MetricsModule } from '../src/metrics/metrics.module';
 import { ProblemDetailsFilter } from '../src/common/problem/problem.filter';
 import { bullConnectionFromUrl } from '../src/common/redis-connection';
 import { MockOneAdapter } from './mocks/one-adapter.mock';
@@ -80,6 +81,7 @@ import { OneAdapter } from '../src/adapters/one/one.adapter';
     AccessModule,
     // Global, as in AppModule: the admin services record their changes through it.
     SecurityEventsModule,
+    MetricsModule,
   ],
   providers: [
     // As in AppModule: every e2e suite also runs with errors as problem documents.

@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { Connector, RenewalEvidence } from '../common/connectors/connector.interface';
 import { subscriptionCompanyId } from '../credits/credit-company';
 import { FULFILMENT_TX_OPTIONS, type Fulfilment } from './fulfilment';
-import { noteForOperator } from './operator-items';
+import { noteForOperator } from '../common/operator-items';
 import { calculatePeriodEnd } from './period.util';
 import { serviceIdForSubscription } from './subscription-ending';
 import { bookedFor, chargeNamed } from './subscription-links';

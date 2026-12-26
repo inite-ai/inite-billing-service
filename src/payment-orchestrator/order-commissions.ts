@@ -83,8 +83,11 @@ export async function handleAffiliateCommission(
   // Determine serviceId from product
   const serviceId = order.price?.product?.serviceId || undefined;
 
-  // Commissions are calculated on the amount the user actually paid (after discount)
-  const commissionBasisAmount = Number(order.amount);
+  // Commissions are calculated on the amount the user actually paid (after
+  // discount). Handed on as the database returned it (a Decimal): the
+  // commission engine does its arithmetic in decimal, and a JS number in
+  // between would drop digits of a large amount.
+  const commissionBasisAmount = order.amount;
 
   // Deliberately not caught. The swallow that used to be here protected
   // nothing: a database-level failure poisons the surrounding transaction, so

@@ -1,6 +1,9 @@
 import 'reflect-metadata';
 import { AppModule } from '../src/app.module';
 import { AdminController } from '../src/admin/admin.controller';
+import { AdminAffiliatesController } from '../src/admin/admin-affiliates.controller';
+import { AdminCatalogController } from '../src/admin/admin-catalog.controller';
+import { AdminCustomersController } from '../src/admin/admin-customers.controller';
 import { CommitmentsAdminController } from '../src/commitments/commitments-public.controller';
 import {
   ADMIN_ACTION_SUBJECT_KEY,
@@ -15,9 +18,18 @@ import { routesOf } from './support/route-inventory';
  * (security-events-http.spec.ts); a route with an `:id` names its target by
  * it. These are the routes whose target is in the body.
  */
-const subjectOf = (handler: keyof AdminController) =>
-  Reflect.getMetadata(ADMIN_ACTION_SUBJECT_KEY, AdminController.prototype[handler]) as
+/** The operator routes of `/v1/admin` are spread over controllers by area. */
+const ADMIN_CONTROLLERS = [
+  AdminController,
+  AdminCatalogController,
+  AdminCustomersController,
+  AdminAffiliatesController,
+];
+const subjectOf = (handler: string) => {
+  const owner = ADMIN_CONTROLLERS.find((controller) => handler in controller.prototype);
+  return Reflect.getMetadata(ADMIN_ACTION_SUBJECT_KEY, (owner?.prototype as any)?.[handler]) as
     ((request: { body?: unknown }) => AdminActionSubjectOf) | undefined;
+};
 
 const PERSON = 'did:key:z6MkpersonAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const SERVICE = '11111111-1111-4111-8111-111111111111';

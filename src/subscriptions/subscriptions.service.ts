@@ -5,11 +5,9 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
-  Inject,
-  forwardRef,
 } from '@nestjs/common';
 import { renewedByBilling } from '../payment-orchestrator/subscription-changes';
-import { renewalsEnabled } from '../subscription-lifecycle/renewals-config';
+import { renewalsEnabled } from '../common/config/renewals-config';
 import { PrismaService } from '../common/services/prisma.service';
 import { SubscriptionResponseDto } from '../common/dto/subscription.dto';
 import { OutboxService } from '../outbox/outbox.service';
@@ -34,11 +32,8 @@ export class SubscriptionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly outboxService: OutboxService,
-    @Inject(forwardRef(() => CreditsService))
     private readonly creditsService: CreditsService,
-    @Inject(forwardRef(() => FunnelService))
     private readonly funnelService: FunnelService,
-    @Inject(forwardRef(() => PaymentOrchestratorService))
     private readonly orchestrator: PaymentOrchestratorService,
   ) {}
 

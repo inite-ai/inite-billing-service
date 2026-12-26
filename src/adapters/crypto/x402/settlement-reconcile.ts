@@ -1,7 +1,7 @@
 import type { Logger } from '@nestjs/common';
 import type { X402Payment } from '@prisma/client';
 import { PrismaService } from '../../../common/services/prisma.service';
-import { noteForOperator } from '../../../payment-orchestrator/operator-items';
+import { noteForOperator } from '../../../common/operator-items';
 import { X402_CHAIN } from './protocol';
 import type { Relayer } from './relayer';
 import { DAY_MS, STOPPED_MID_SEND, SubmitTiming } from './settlement-sends';

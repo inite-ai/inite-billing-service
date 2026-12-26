@@ -1,4 +1,4 @@
-import { Module, Global, forwardRef } from '@nestjs/common';
+import { Module, Global } from '@nestjs/common';
 import { PaymentOrchestratorService } from './payment-orchestrator.service';
 import { OutboxModule } from '../outbox/outbox.module';
 import { AffiliatesModule } from '../affiliates/affiliates.module';
@@ -8,13 +8,7 @@ import { ConnectorsModule } from '../common/connectors/connectors.module';
 
 @Global()
 @Module({
-  imports: [
-    OutboxModule,
-    ConnectorsModule,
-    forwardRef(() => AffiliatesModule),
-    forwardRef(() => FunnelModule),
-    forwardRef(() => CreditsModule),
-  ],
+  imports: [OutboxModule, ConnectorsModule, AffiliatesModule, FunnelModule, CreditsModule],
   providers: [PaymentOrchestratorService],
   exports: [PaymentOrchestratorService],
 })

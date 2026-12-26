@@ -1,0 +1,72 @@
+{
+  "about": "What test/dependency-direction.spec.ts lets through. Cut on 2026-12-25; entries are only ever removed.",
+  "commonToFeature": {
+    "common/dto/checkout.dto.ts -> adapters/crypto/chains": {
+      "reason": "The checkout request validates `chain` against the list of chains the crypto rail knows. Goes when the list of chain ids lives in src/common and the rail's table is typed by it."
+    },
+    "common/problem/problem-admin.controller.ts -> access/access-store": {
+      "reason": "The operator's switch for the old error members is a route of its own and keeps its value in the access store. Goes when the admin route and its settings move out of src/common/problem into a feature folder; the filter and the problem document stay."
+    },
+    "common/problem/problem-admin.controller.ts -> auth/decorators/roles.decorator": {
+      "reason": "Same route: it is guarded like every other operator route. Goes with the move above."
+    },
+    "common/problem/problem-admin.controller.ts -> auth/guards/jwt-auth.guard": {
+      "reason": "Same route. Goes with the move above."
+    },
+    "common/problem/problem-admin.controller.ts -> auth/guards/roles.guard": {
+      "reason": "Same route. Goes with the move above."
+    },
+    "common/problem/problem-settings.service.ts -> access/access-store": {
+      "reason": "The setting is kept where the access settings are kept. Goes with the move above."
+    },
+    "common/problem/problem-settings.service.ts -> security-events/security-events.service": {
+      "reason": "A change of the setting is recorded as a security event. Goes with the move above."
+    },
+    "common/problem/problem.filter.ts -> security-events/http-refusal": {
+      "reason": "The error filter records a 401 or 403 as a security event. Goes when the filter is given a reporter instead of importing one."
+    },
+    "common/problem/problem.module.ts -> access/access.module": {
+      "reason": "The module of the admin route and its settings. Goes with the move above."
+    },
+    "common/problem/problem.module.ts -> auth/auth.module": {
+      "reason": "The module of the admin route and its settings. Goes with the move above."
+    }
+  },
+  "adaptersToFeature": {},
+  "controllerImports": {},
+  "fileCycles": {},
+  "moduleCycles": {},
+  "forwardRefs": {},
+  "folderPairs": {
+    "access <-> common": {
+      "reason": "src/common/problem holds an admin route and its settings (see commonToFeature). Goes with that move."
+    },
+    "access <-> security-events": {
+      "reason": "A change of the access mode is recorded as a security event, and the security events module reads the access store for its own settings. Goes when the settings store is below both."
+    },
+    "adapters <-> common": {
+      "reason": "common/dto/checkout.dto.ts reads the crypto rail's chain list (see commonToFeature)."
+    },
+    "admin <-> catalog": {
+      "reason": "The product-side catalog routes (service-catalog.controller.ts) take the admin DTOs for prices and products, and AdminModule imports CatalogModule. Goes when those DTOs are in the catalog or in common/dto."
+    },
+    "auth <-> common": {
+      "reason": "src/common/problem's admin route is guarded by the auth guards (see commonToFeature)."
+    },
+    "auth <-> security-events": {
+      "reason": "The service-key lookup records a rejected key, and the security events routes are guarded by the auth guards. Goes when the emitter (emit, catalogue, scrub) is below auth, in common."
+    },
+    "catalog <-> checkout": {
+      "reason": "PayabilityService is in src/checkout and is provided by CatalogModule, which the checkout imports. Goes when payability.service.ts moves to src/catalog."
+    },
+    "checkout <-> commitments": {
+      "reason": "The checkout reads the commitment product's policy (commitment-policy.ts) and commitments open checkout sessions. Goes when the policy is passed in by the caller or sits in common."
+    },
+    "commitments <-> payment-orchestrator": {
+      "reason": "The orchestrator holds and voids a commitment for an order (commitments/commitment-hold.ts), and commitment-refunds.ts calls the orchestrator. Goes when holding a commitment is a handler the commitments module registers with the orchestrator."
+    },
+    "common <-> security-events": {
+      "reason": "src/common/problem records refusals and setting changes (see commonToFeature)."
+    }
+  }
+}

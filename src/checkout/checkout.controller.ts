@@ -48,7 +48,7 @@ export class CheckoutController {
   @Get('payment-methods')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'List active payment providers for checkout' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getPaymentMethods() {
     return this.checkoutService.getPaymentMethods();
   }
@@ -64,7 +64,7 @@ export class CheckoutController {
     description: 'Idempotency key for request deduplication',
   })
   @ApiResponse({ status: 201, type: CheckoutSessionResponseDto })
-  @Access(Session(), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session(), Machine({ credential: 'key' }))
   async createCheckoutSession(
     @Req() req: any,
     @Body() dto: CreateCheckoutSessionDto,
@@ -104,9 +104,7 @@ export class CheckoutController {
     required: false,
     description: 'Token from the checkout link',
   })
-  @Access(Session({ demo: 'read' }), Public({ proof: 'link' }), Machine({ credential: 'key' }), {
-    enforced: false,
-  })
+  @Access(Session({ demo: 'read' }), Public({ proof: 'link' }), Machine({ credential: 'key' }))
   async getCheckoutSession(@Param('id') id: string, @Req() req: any) {
     // The checkout link opens its own order, signed in or not.
     if (req.checkoutLinkToken) {
@@ -134,7 +132,7 @@ export class CheckoutController {
     description: 'Token from the checkout link',
   })
   @ApiResponse({ status: 200, type: PaySessionResponseDto })
-  @Access(Session(), Public({ proof: 'link' }), { enforced: false })
+  @Access(Session(), Public({ proof: 'link' }))
   async paySession(
     @Param('id') id: string,
     @Req() req: any,
@@ -158,7 +156,7 @@ export class CheckoutController {
     required: false,
     description: 'Token from the checkout link',
   })
-  @Access(Session(), Public({ proof: 'link' }), { enforced: false })
+  @Access(Session(), Public({ proof: 'link' }))
   async refreshPayment(@Param('id') id: string, @Req() req: any) {
     if (req.checkoutLinkToken) {
       return this.checkoutService.refreshPayment(id, undefined, req.checkoutLinkToken);
@@ -177,7 +175,7 @@ export class CheckoutController {
     required: false,
     description: 'Token from the checkout link',
   })
-  @Access(Session(), Public({ proof: 'link' }), { enforced: false })
+  @Access(Session(), Public({ proof: 'link' }))
   async validateSessionPromo(
     @Param('id') id: string,
     @Req() req: any,
@@ -207,7 +205,7 @@ export class CheckoutController {
   @Throttle({ default: { limit: PROMO_CHECKS_PER_MINUTE, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Validate a promo code before checkout' })
-  @Access(Session(), { enforced: false })
+  @Access(Session())
   async validatePromoCode(@User() user: RequestUser, @Body() body: ValidatePromoCodeDto) {
     const price = await this.catalogService.getPriceByCode(body.priceCode);
     const result = await this.promoCodesService.validatePromoCode(
