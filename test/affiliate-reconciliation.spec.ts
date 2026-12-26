@@ -3,6 +3,9 @@ import { Decimal } from '@prisma/client/runtime/library';
 import { AffiliatesService } from '../src/affiliates/affiliates.service';
 import { AdminAffiliatesService } from '../src/admin/services/admin-affiliates.service';
 
+/** The record of an operator's action is not what this suite is about. */
+const NO_RECORD = { recordChange: async () => undefined } as any;
+
 /**
  * Affiliate payout reconciliation (fixes the double-pay).
  *
@@ -164,7 +167,7 @@ describe('Affiliate payout reconciliation', () => {
       });
       tx.affiliatePayout.update.mockResolvedValue({ id: 'payout-1', status: 'failed' });
 
-      const svc = new AdminAffiliatesService(prismaWith(tx));
+      const svc = new AdminAffiliatesService(prismaWith(tx), NO_RECORD);
       await svc.failPayout('payout-1', 'bank rejected');
 
       // Commissions released back to withdrawable state.
@@ -189,7 +192,7 @@ describe('Affiliate payout reconciliation', () => {
         totalAmount: new Decimal(15),
       });
 
-      const svc = new AdminAffiliatesService(prismaWith(tx));
+      const svc = new AdminAffiliatesService(prismaWith(tx), NO_RECORD);
       await svc.failPayout('payout-1');
 
       expect(tx.affiliateCommission.updateMany).not.toHaveBeenCalled();
@@ -205,7 +208,7 @@ describe('Affiliate payout reconciliation', () => {
         totalAmount: new Decimal(15),
       });
 
-      const svc = new AdminAffiliatesService(prismaWith(tx));
+      const svc = new AdminAffiliatesService(prismaWith(tx), NO_RECORD);
       await expect(svc.failPayout('payout-1')).rejects.toBeInstanceOf(BadRequestException);
       expect(tx.affiliate.update).not.toHaveBeenCalled();
     });

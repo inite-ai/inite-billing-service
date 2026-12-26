@@ -1,12 +1,5 @@
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  Inject,
-  forwardRef,
-  Optional,
-  OnModuleInit,
-} from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { Injectable, Logger, NotFoundException, Optional, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../common/services/prisma.service';
 import {
   IntentStatusResult,
@@ -62,11 +55,8 @@ export class PaymentOrchestratorService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly outboxService: OutboxService,
-    @Inject(forwardRef(() => AffiliatesService))
     private readonly affiliatesService: AffiliatesService,
-    @Inject(forwardRef(() => FunnelService))
     private readonly funnelService: FunnelService,
-    @Inject(forwardRef(() => CreditsService))
     private readonly creditsService: CreditsService,
     @Optional() private readonly connectorRegistry?: ConnectorRegistry,
   ) {}
@@ -188,6 +178,13 @@ export class PaymentOrchestratorService implements OnModuleInit {
     paymentIntentId: string,
     newStatus: IntentStatus,
     providerData?: Record<string, any>,
+    /**
+     * Run inside the transaction, once the intent has changed state: for a
+     * row that must exist exactly when the transition does (an operator's
+     * refund is recorded this way). Not run when the intent was already in
+     * the state asked for. Throwing rolls the transition back.
+     */
+    withinTransition?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<void> {
     return this.prisma.$transaction(async (tx) => {
       // Serialize transitions on this intent before reading it. The idempotency
@@ -234,6 +231,7 @@ export class PaymentOrchestratorService implements OnModuleInit {
           updatedAt: new Date(),
         },
       });
+      if (withinTransition) await withinTransition(tx);
 
       await applyAttemptToOrder(this.fulfilment(), tx, intent, newStatus, providerData);
 

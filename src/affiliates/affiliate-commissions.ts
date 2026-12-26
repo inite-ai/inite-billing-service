@@ -1,6 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { Decimal } from '@prisma/client/runtime/library';
+import { MoneyInput, toMoney } from '../common/money';
 import { PrismaService } from '../common/services/prisma.service';
+import { commissionFor } from './affiliate-money';
 import { AffiliateQualification } from './affiliate-qualification';
 
 /**
@@ -33,11 +35,15 @@ export class AffiliateCommissions {
    *   If Me is disqualified:
    *     Friend buys → Wife gets L1 (15% = $3), You gets L2 (1% = $0.20)
    *     Me gets nothing, levels compress.
+   *
+   * `amount` is the order's amount as the database holds it (a `Decimal`); a
+   * string or a number is read by its decimal text. How a commission is
+   * computed and rounded: `affiliate-money.ts`.
    */
   async processMultiLevelCommissions(
     orderId: string,
     userId: string,
-    amount: number,
+    amount: MoneyInput | null | undefined,
     currency: string,
     serviceId?: string,
     tx?: any,
@@ -127,23 +133,20 @@ export class AffiliateCommissions {
       }
 
       // Get commission rate
-      let commissionRate: number | null = null;
+      let commissionRate: Decimal | null = null;
 
       if (levelConfig) {
-        commissionRate = Number(levelConfig.commissionRate);
+        commissionRate = toMoney(levelConfig.commissionRate);
       } else if (currentLevel === 1) {
         // Fallback for level 1 if no service levels configured
-        commissionRate = Number(currentAffiliate.commissionRate);
+        commissionRate = toMoney(currentAffiliate.commissionRate);
       } else {
         break; // No rate for this level
       }
 
-      const commissionAmount = new Decimal(amount)
-        .mul(new Decimal(commissionRate))
-        .toDecimalPlaces(4)
-        .toNumber();
+      const commissionAmount = commissionFor(amount, commissionRate);
 
-      if (commissionAmount > 0) {
+      if (commissionAmount.gt(0)) {
         // Commission starts as 'pending' — becomes 'earned' after settlement period
         await db.affiliateCommission.create({
           data: {

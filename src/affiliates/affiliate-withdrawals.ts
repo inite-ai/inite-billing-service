@@ -2,7 +2,9 @@ import { Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
 import { PrismaService } from '../common/services/prisma.service';
+import { MoneyInput } from '../common/money';
 import { availableIn, currencyBalances } from './affiliate-ledger';
+import { minWithdrawalOf, requestedAmount } from './affiliate-money';
 import { mapPayoutToDto } from './affiliate-mappers';
 
 /**
@@ -38,9 +40,7 @@ export class AffiliateWithdrawals {
     if (!affiliate) throw new NotFoundException(`Affiliate not found: ${affiliateId}`);
 
     const balances = await currencyBalances(this.prisma, affiliateId);
-    const minWithdrawal = new Decimal(
-      (affiliate.service?.metadata as any)?.minWithdrawalAmount ?? 10,
-    );
+    const minWithdrawal = minWithdrawalOf(affiliate.service);
 
     const available = balances.reduce(
       (sum, balance) => sum.plus(balance.available),
@@ -57,7 +57,12 @@ export class AffiliateWithdrawals {
     };
   }
 
-  async requestWithdrawal(affiliateId: string, amount?: number, currency?: string) {
+  /**
+   * `amount` absent: everything available in the currency. Given, it is a
+   * decimal (a string from the HTTP route) compared with the balance as one:
+   * the exact balance passes, one ten-thousandth more does not.
+   */
+  async requestWithdrawal(affiliateId: string, amount?: MoneyInput | null, currency?: string) {
     const payoutCurrency = (currency || 'USD').toUpperCase();
 
     // The whole request runs in one transaction with the affiliate row locked so
@@ -94,11 +99,9 @@ export class AffiliateWithdrawals {
       // would fund it — not from `totalEarned - totalPaid`, which adds every
       // currency together and still counts commissions voided by a refund.
       const available = await availableIn(tx, affiliateId, payoutCurrency);
-      const minWithdrawal = new Decimal(
-        (affiliate.service?.metadata as any)?.minWithdrawalAmount ?? 10,
-      );
+      const minWithdrawal = minWithdrawalOf(affiliate.service);
 
-      const target = amount != null ? new Decimal(amount) : available;
+      const target = amount != null ? requestedAmount(amount) : available;
       if (target.lte(0)) {
         throw new BadRequestException(`Nothing to withdraw in ${payoutCurrency}`);
       }

@@ -25,32 +25,12 @@ import {
   WebhookParseResult,
 } from '../../common/interfaces/payment-rail-adapter.interface';
 import { PrismaService } from '../../common/services/prisma.service';
+import { HODLE_CURRENCIES, HODLE_WALLET_TOPUP_PREFIX, HodleApi } from './hodle-api';
+import { HodleWebhooks } from './hodle-webhooks';
 
-interface HodleProviderConfig {
-  apiBaseUrl: string;
-  apiKey: string;
-  /** The asset a paid PIX is converted into: BRS (Hodle's digital real, kept on the account) by default. */
-  asset: string;
-  network?: string;
-  /** Destination for assets that need one (USDT/USDC); omitted for BRS. */
-  address?: string;
-}
+export { HODLE_CURRENCIES, HODLE_WALLET_TOPUP_PREFIX } from './hodle-api';
+export { HODLE_UNMATCHED_EVENT } from './hodle-webhooks';
 
-/** The only currency a PIX is in. */
-export const HODLE_CURRENCIES = ['BRL'];
-
-/** Events that are recorded, not processed as a payment — nothing here to settle. */
-export const HODLE_UNMATCHED_EVENT = 'hodle.event.unmatched';
-
-/**
- * Deposits that top up a person's INITE wallet carry this externalId prefix.
- * They are not sales: the USDC goes to the person's own address, so their
- * webhooks are only recorded.
- */
-export const HODLE_WALLET_TOPUP_PREFIX = 'wallet-';
-
-const ALLOWED_HOSTS = ['api.hodle.com.br', 'sandbox-api.hodle.com.br'];
-const FETCH_TIMEOUT_MS = 20_000;
 /** Hodle's own guidance: refuse deliveries signed more than five minutes away from now. */
 const WEBHOOK_TOLERANCE_SECONDS = 300;
 
@@ -81,68 +61,22 @@ const STATUS: Record<string, IntentStatusResult['status']> = {
  * Settlement arrives as a `DEPOSIT_PIX_CONFIRMED` webhook, signed with the
  * webhook's own secret; open deposits are also polled, since the sandbox sends
  * no webhooks at all.
+ *
+ * The adapter is the rail as the rest of the service calls it; two parts are
+ * built here and share its logger: `hodle-api` (the provider row and the HTTP
+ * client) and `hodle-webhooks` (webhook parsing and Pix contestations).
  */
 @RegisterConnector(RAILS.HODLE)
 @Injectable()
 export class HodleAdapter implements Connector {
   private readonly logger = new Logger(HodleAdapter.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly api: HodleApi;
+  private readonly webhooks: HodleWebhooks;
 
-  private async getConfig(): Promise<HodleProviderConfig> {
-    const provider = await this.prisma.paymentProvider.findUnique({
-      where: { code: RAILS.HODLE },
-    });
-    if (!provider || !provider.isActive) {
-      throw new Error('HODLE payment provider is not configured or inactive');
-    }
-    const config = (provider.config as Record<string, any>) || {};
-    const url = new URL(config.apiBaseUrl || 'https://api.hodle.com.br');
-    // SSRF protection: only Hodle's own hosts.
-    if (!ALLOWED_HOSTS.includes(url.hostname)) {
-      throw new Error(`HODLE adapter: untrusted API host: ${url.hostname}`);
-    }
-    return {
-      apiBaseUrl: url.origin,
-      apiKey: config.apiKey || '',
-      asset: String(config.asset || 'BRS').toUpperCase(),
-      network: config.network ? String(config.network) : undefined,
-      address: config.address ? String(config.address) : undefined,
-    };
-  }
-
-  private async call(
-    config: HodleProviderConfig,
-    path: string,
-    init: { method?: string; body?: unknown } = {},
-  ): Promise<any> {
-    if (!config.apiKey) throw new Error('HODLE adapter: no API key configured');
-    const response = await fetch(`${config.apiBaseUrl}${path}`, {
-      method: init.method ?? 'GET',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${config.apiKey}`,
-        ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      let message = text;
-      try {
-        const parsed = JSON.parse(text);
-        message = [parsed.errorCode, parsed.error].filter(Boolean).join(': ') || text;
-      } catch {
-        // not JSON; keep the text
-      }
-      const error = new Error(`Hodle ${response.status}: ${message}`) as Error & {
-        status?: number;
-      };
-      error.status = response.status;
-      throw error;
-    }
-    return response.json();
+  constructor(private readonly prisma: PrismaService) {
+    this.api = new HodleApi(prisma);
+    this.webhooks = new HodleWebhooks(prisma, this.logger);
   }
 
   rail(): string {
@@ -221,7 +155,7 @@ export class HodleAdapter implements Connector {
       throw new BadRequestException('PIX through Hodle needs at least R$1.00');
     }
 
-    const config = await this.getConfig();
+    const config = await this.api.getConfig();
     // Each attempt is its own deposit: an expired QR code is replaced, never revived.
     const externalId = `${input.orderId}-${Date.now().toString(36)}`;
     const body: Record<string, any> = {
@@ -234,7 +168,7 @@ export class HodleAdapter implements Connector {
 
     let deposit: any;
     try {
-      deposit = await this.call(config, '/api/deposit/asset', { method: 'POST', body });
+      deposit = await this.api.call(config, '/api/deposit/asset', { method: 'POST', body });
     } catch (error: any) {
       if (error.status && error.status >= 400 && error.status < 500 && error.status !== 401) {
         throw new BadRequestException(
@@ -279,10 +213,10 @@ export class HodleAdapter implements Connector {
     if (!Number.isInteger(input.value) || input.value < 100) {
       throw new BadRequestException('PIX through Hodle needs at least R$1.00');
     }
-    const config = await this.getConfig();
+    const config = await this.api.getConfig();
     let deposit: any;
     try {
-      deposit = await this.call(config, '/api/deposit/asset', {
+      deposit = await this.api.call(config, '/api/deposit/asset', {
         method: 'POST',
         body: {
           value: input.value,
@@ -310,8 +244,8 @@ export class HodleAdapter implements Connector {
 
   /** Hodle's status for a deposit, by our externalId (`PENDING`, `FIAT_PAID`, `COMPLETED`, …). */
   async depositStatus(externalId: string): Promise<string> {
-    const config = await this.getConfig();
-    const res = await this.call(config, `/api/deposit/asset/${encodeURIComponent(externalId)}`);
+    const config = await this.api.getConfig();
+    const res = await this.api.call(config, `/api/deposit/asset/${encodeURIComponent(externalId)}`);
     return String(res?.data?.status ?? '').toUpperCase();
   }
 
@@ -338,8 +272,8 @@ export class HodleAdapter implements Connector {
       };
     }
 
-    const config = await this.getConfig();
-    const res = await this.call(
+    const config = await this.api.getConfig();
+    const res = await this.api.call(
       config,
       `/api/deposit/asset/${encodeURIComponent(providerIntentId)}`,
     );
@@ -400,108 +334,9 @@ export class HodleAdapter implements Connector {
     };
   }
 
-  /**
-   * A Hodle webhook: `{ event, data }`, with our deposit id in `data.externalId`
-   * (in `data.walletCharge.externalId` for a dispute). The PIX settling is the
-   * sale; a full refund, or a dispute the payer's bank won, takes it back. A
-   * failed delivery, a partial refund, and a dispute opened, rejected or
-   * cancelled change nothing on our side and are only recorded.
-   */
+  /** A Hodle webhook as the event and entity the processor works on (hodle-webhooks). */
   async handleWebhook(rawPayload: any): Promise<WebhookParseResult> {
-    const event = rawPayload?.event;
-    const data = rawPayload?.data ?? {};
-    if (event === 'WEBHOOK_TEST') {
-      return {
-        webhookId: `hodle_test_${data.eventId ?? Date.now()}`,
-        eventType: HODLE_UNMATCHED_EVENT,
-        entityId: 'test',
-        rail: RAILS.HODLE,
-        payload: rawPayload,
-      };
-    }
-    if (typeof event === 'string' && event.startsWith('DISPUTE_')) {
-      return this.handleDispute(event, rawPayload);
-    }
-    const externalId = data.externalId;
-    if (!event || !externalId) {
-      throw new BadRequestException('Invalid Hodle webhook: missing event or data.externalId');
-    }
-
-    let eventType = HODLE_UNMATCHED_EVENT;
-    if (String(externalId).startsWith(HODLE_WALLET_TOPUP_PREFIX)) {
-      // A wallet top-up: nothing of ours to settle.
-    } else if (event === 'DEPOSIT_PIX_CONFIRMED' || event === 'DEPOSIT_ASSET_SUCCESS') {
-      eventType = 'payment.paid';
-    } else if (event === 'DEPOSIT_ASSET_REFUNDED' && data.status === 'REFUNDED') {
-      eventType = 'payment.refunded';
-    } else if (event.startsWith('DEPOSIT_')) {
-      this.logger.warn(`Hodle ${event} for deposit ${externalId}: ${data.errorCode ?? ''}`);
-    }
-
-    return {
-      webhookId: `hodle_${data.eventId ?? `${externalId}_${event}`}`,
-      eventType,
-      entityId: String(externalId),
-      rail: RAILS.HODLE,
-      payload: rawPayload,
-    };
-  }
-
-  /**
-   * A Pix contestation (MED): the payer's bank reports the transfer as fraud.
-   * Opened, the amount is frozen; accepted, it goes back to the payer, and the
-   * access it paid for goes with it; rejected or cancelled, it stays ours.
-   */
-  private async handleDispute(event: string, rawPayload: any): Promise<WebhookParseResult> {
-    const data = rawPayload?.data ?? {};
-    const externalId = data.walletCharge?.externalId;
-    const disputeId = data.disputeId ?? data.endToEndId ?? 'unknown';
-    const record = (entityId: string): WebhookParseResult => ({
-      webhookId: `hodle_${data.eventId ?? `${disputeId}_${event}`}`,
-      eventType: HODLE_UNMATCHED_EVENT,
-      entityId,
-      rail: RAILS.HODLE,
-      payload: rawPayload,
-    });
-
-    if (!externalId) {
-      this.logger.warn(`Hodle ${event} ${disputeId} names no deposit`);
-      return record(String(disputeId));
-    }
-    if (event === 'DISPUTE_CREATED') {
-      this.logger.warn(`Hodle Pix contested (MED ${disputeId}) for deposit ${externalId}`);
-    }
-    if (event !== 'DISPUTE_ACCEPTED') return record(String(externalId));
-
-    const intent = await this.prisma.paymentIntent.findFirst({
-      where: { providerIntentId: String(externalId), rail: RAILS.HODLE },
-    });
-    if (!intent) {
-      this.logger.warn(`Hodle MED ${disputeId} accepted for unknown deposit ${externalId}`);
-      return record(String(externalId));
-    }
-    // A MED can return part of a Pix; only the whole amount takes the purchase back.
-    const owed = Math.round(Number(intent.amount) * 100);
-    const value = Number(data.value);
-    const full = !Number.isFinite(value) || value >= owed;
-    const snapshot = (intent.snapshot as Record<string, any>) || {};
-    await this.prisma.paymentIntent.update({
-      where: { id: intent.id },
-      data: {
-        snapshot: {
-          ...snapshot,
-          hodleDispute: { status: 'ACCEPTED', disputeId, value, full, reason: data.reason ?? null },
-        },
-      },
-    });
-    if (!full) return record(String(externalId));
-    return {
-      webhookId: `hodle_${data.eventId ?? `${disputeId}_${event}`}`,
-      eventType: 'payment.refunded',
-      entityId: String(externalId),
-      rail: RAILS.HODLE,
-      payload: rawPayload,
-    };
+    return this.webhooks.handleWebhook(rawPayload);
   }
 }
 

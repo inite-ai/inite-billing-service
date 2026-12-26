@@ -34,7 +34,7 @@ export class OrdersController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get current user orders' })
   @ApiResponse({ status: 200, type: [OrderResponseDto] })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyOrders(
     @User() user: RequestUser,
     @Query() query: GetOrdersQueryDto,
@@ -79,7 +79,7 @@ export class OrdersController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get payment intent by ID' })
   @ApiResponse({ status: 200, type: PaymentIntentResponseDto })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getPaymentIntent(
     @User() user: RequestUser,
     @Param('id') id: string,
@@ -96,7 +96,7 @@ export class OrdersController {
       "A user sees their own order; a service API key sees orders for its own service's products.",
   })
   @ApiResponse({ status: 200, type: OrderResponseDto })
-  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }))
   async getOrder(@Req() req: any, @Param('id') id: string): Promise<OrderResponseDto> {
     // A service selling to guests reconciles by order id, and the order's
     // user may have changed at checkout (a guest order claimed by the buyer's

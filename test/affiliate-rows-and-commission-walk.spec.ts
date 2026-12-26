@@ -271,8 +271,8 @@ describe('the commission walk up the chain', () => {
     db.affiliateCommission.create.mock.calls.map(([{ data }]: any) => ({
       affiliateId: data.affiliateId,
       level: data.level,
-      amount: data.amount,
-      commissionRate: data.commissionRate,
+      amount: data.amount.toString(),
+      commissionRate: data.commissionRate.toString(),
     }));
 
   it('no referral: nothing is read further or written', async () => {
@@ -318,8 +318,8 @@ describe('the commission walk up the chain', () => {
         referralId: 'ref-1',
         orderId: 'o-1',
         level: 1,
-        amount: 10,
-        commissionRate: 0.5,
+        amount: new Decimal('10'),
+        commissionRate: new Decimal('0.5'),
         currency: 'USD',
         status: 'pending',
       },
@@ -341,8 +341,8 @@ describe('the commission walk up the chain', () => {
       orderBy: { level: 'asc' },
     });
     expect(created(db)).toEqual([
-      { affiliateId: 'l1', level: 1, amount: 3, commissionRate: 0.15 },
-      { affiliateId: 'l2', level: 2, amount: 0.2, commissionRate: 0.01 },
+      { affiliateId: 'l1', level: 1, amount: '3', commissionRate: '0.15' },
+      { affiliateId: 'l2', level: 2, amount: '0.2', commissionRate: '0.01' },
     ]);
   });
 
@@ -366,8 +366,8 @@ describe('the commission walk up the chain', () => {
     await service.processMultiLevelCommissions('o-1', 'buyer', 20, 'USD', 's-1');
 
     expect(created(db)).toEqual([
-      { affiliateId: 'l2', level: 1, amount: 3, commissionRate: 0.15 },
-      { affiliateId: 'l3', level: 2, amount: 0.2, commissionRate: 0.01 },
+      { affiliateId: 'l2', level: 1, amount: '3', commissionRate: '0.15' },
+      { affiliateId: 'l3', level: 2, amount: '0.2', commissionRate: '0.01' },
     ]);
   });
 
@@ -398,7 +398,7 @@ describe('the commission walk up the chain', () => {
     await service.processMultiLevelCommissions('o-1', 'buyer', 20, 'USD', 's-1');
 
     expect(created(db)).toEqual([
-      { affiliateId: 'l2', level: 2, amount: 0.2, commissionRate: 0.01 },
+      { affiliateId: 'l2', level: 2, amount: '0.2', commissionRate: '0.01' },
     ]);
   });
 
@@ -410,7 +410,7 @@ describe('the commission walk up the chain', () => {
     await service.processMultiLevelCommissions('o-1', 'buyer', 0.3333, 'USD', 's-1');
 
     expect(created(db)).toEqual([
-      { affiliateId: 'l1', level: 1, amount: 0.05, commissionRate: 0.15 },
+      { affiliateId: 'l1', level: 1, amount: '0.05', commissionRate: '0.15' },
     ]);
   });
 
@@ -436,7 +436,7 @@ describe('the commission walk up the chain', () => {
       _sum: { amount: true },
     });
     expect(created(enough.db)).toEqual([
-      { affiliateId: 'l1', level: 1, amount: 3, commissionRate: 0.15 },
+      { affiliateId: 'l1', level: 1, amount: '3', commissionRate: '0.15' },
     ]);
     expect(created(short.db)).toEqual([]);
     expect(created(none.db)).toEqual([]);

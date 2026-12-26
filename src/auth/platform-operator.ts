@@ -12,9 +12,19 @@
  * nobody else: `platform_role: "superadmin"` (set from the user's record,
  * never from a membership). A demo token is never an operator, whatever else
  * it carries. Absent, misspelt or of another type: not an operator.
+ *
+ * An operator is a person. The claim on a token whose subject is an OAuth
+ * client acting as itself or an agent on its own identity (token-subject.ts)
+ * is not honoured: the identity provider sets it from a user's record, so no
+ * such token is issued, and one that appeared would open every operator
+ * route to a credential nobody signed in with. This holds in every
+ * access-policy mode. It is read where the token is (the strategy keeps
+ * neither `platformRole` nor a platform role for such a token), so every
+ * reader of the request's user sees the same answer.
  */
 
 import { isDemoSession, isDemoToken } from './demo-session';
+import { tokenSubjectKind } from './token-subject';
 
 /** The value of `platform_role` that names a platform operator. */
 export const PLATFORM_OPERATOR_ROLE = 'superadmin';
@@ -23,6 +33,7 @@ export const PLATFORM_OPERATOR_ROLE = 'superadmin';
 export const PLATFORM_ROLES: readonly string[] = ['admin'];
 
 interface OperatorClaims {
+  sub?: unknown;
   platform_role?: unknown;
   demo?: unknown;
   org_id?: unknown;
@@ -33,7 +44,11 @@ export { isDemoToken };
 
 /** Whether verified token claims name a platform operator. */
 export function isPlatformOperatorToken(claims: OperatorClaims): boolean {
-  return claims.platform_role === PLATFORM_OPERATOR_ROLE && !isDemoToken(claims);
+  return (
+    claims.platform_role === PLATFORM_OPERATOR_ROLE &&
+    tokenSubjectKind(claims.sub) === 'person' &&
+    !isDemoToken(claims)
+  );
 }
 
 /**

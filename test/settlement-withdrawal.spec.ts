@@ -10,6 +10,9 @@ import { RolesGuard } from '../src/auth/guards/roles.guard';
 import { MockJwtAuthGuard } from './mocks/auth.mock';
 import { cleanupTestData } from './helpers/cleanup.helper';
 
+/** The record of an operator's action is not what this suite is about. */
+const NO_RECORD = { recordChange: async () => undefined } as any;
+
 describe('Settlement & Withdrawal', () => {
   let app: INestApplication;
   let prisma: PrismaService;
@@ -216,7 +219,7 @@ describe('Settlement & Withdrawal', () => {
     expect(pending).toBeTruthy();
 
     // AdminAffiliatesService only depends on Prisma — instantiate directly.
-    const admin = new AdminAffiliatesService(prisma);
+    const admin = new AdminAffiliatesService(prisma, NO_RECORD);
     await admin.failPayout(pending!.id, 'integration test reversal');
 
     // Balance is restored...
@@ -233,7 +236,7 @@ describe('Settlement & Withdrawal', () => {
     const failed = await prisma.affiliatePayout.findFirst({
       where: { affiliateId, status: 'failed' },
     });
-    const admin = new AdminAffiliatesService(prisma);
+    const admin = new AdminAffiliatesService(prisma, NO_RECORD);
     await admin.failPayout(failed!.id);
 
     const balance = await affiliatesService.getBalance(affiliateId);

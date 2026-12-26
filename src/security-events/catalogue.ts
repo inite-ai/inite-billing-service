@@ -86,6 +86,14 @@ export type SecurityEvent =
   | (Common & { event: 'service_key.revealed'; targetId: string })
   /** An operator replaced a service's API key. */
   | (Common & { event: 'service_key.rotated'; targetId: string })
+  /**
+   * An operator moved money or credits by hand. Each is written in the same
+   * transaction as the change it tells of: neither happens without the other.
+   */
+  | (Common & { event: 'order.refunded_by_operator'; targetId: string })
+  | (Common & { event: 'credits.adjusted_by_operator'; targetId: string })
+  | (Common & { event: 'payout.processed_by_operator'; targetId: string })
+  | (Common & { event: 'payout.failed_by_operator'; targetId: string })
   /** A runtime setting was written. */
   | (Common & { event: 'setting.changed'; key: string; old: SettingValue; new: SettingValue })
   /** A provider webhook whose signature or secret did not verify. */
@@ -124,6 +132,10 @@ export const SECURITY_EVENTS = {
   'service_key.revealed': { class: 'change', outcome: 'success', transactional: true },
   'service_key.rotated': { class: 'change', outcome: 'success', transactional: true },
   'setting.changed': { class: 'change', outcome: 'success', transactional: true },
+  'order.refunded_by_operator': { class: 'change', outcome: 'success', transactional: true },
+  'credits.adjusted_by_operator': { class: 'change', outcome: 'success', transactional: true },
+  'payout.processed_by_operator': { class: 'change', outcome: 'success', transactional: true },
+  'payout.failed_by_operator': { class: 'change', outcome: 'success', transactional: true },
 } as const satisfies Record<SecurityEventName, Meta>;
 
 export const SECURITY_EVENT_NAMES = Object.keys(SECURITY_EVENTS) as SecurityEventName[];

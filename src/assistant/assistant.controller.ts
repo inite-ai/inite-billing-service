@@ -41,7 +41,7 @@ export class AssistantController {
 
   @Post('chat')
   @ApiOperation({ summary: 'Chat with AI assistant (SSE streaming)' })
-  @Access(Session(), { enforced: false })
+  @Access(Session())
   async chat(
     @User() user: RequestUser,
     @Req() req: Request,

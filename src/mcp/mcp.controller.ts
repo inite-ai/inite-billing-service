@@ -40,7 +40,6 @@ export class McpController {
   @Access(
     Token({ audience: 'mcp', scope: 'billing:account', subject: ['person', 'agent-for-person'] }),
     Machine({ credential: 'key' }),
-    { enforced: false },
   )
   async handle(
     @User() user: RequestUser,

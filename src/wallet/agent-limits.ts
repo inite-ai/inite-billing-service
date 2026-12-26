@@ -31,8 +31,9 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 /** Turnkey evaluates the list on every signature; keep it short. */
 const MAX_PAYEES = 10;
 
-export const WALLET_SCOPE = 'wallet:pay';
-export const WALLET_GRANT_TYPE = 'inite_wallet';
+import { WALLET_GRANT_TYPE, WALLET_SCOPE } from '../access/wallet-grant';
+
+export { WALLET_GRANT_TYPE, WALLET_SCOPE };
 
 /** USDC base units of a dollar amount. */
 export const usdc = (dollars: string) => parseUnits(dollars, 6);
