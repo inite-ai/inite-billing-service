@@ -22,6 +22,7 @@ import { CommitmentsService } from './commitments.service';
 import { CommitmentCatalogService } from './commitment-catalog.service';
 import { CharityDto, CharityPayoutDto, CharityPayoutSentDto, OverrideDto } from './commitments.dto';
 import { Access, Operator, Public, Session } from '../common/access-policy';
+import { AdminActionSubject, plainValue } from '../security-events/admin-action.interceptor';
 
 /**
  * What anyone may read: each charity, what it was given and the batches that
@@ -95,6 +96,12 @@ export class CommitmentsAdminController {
   }
 
   @Post('payouts')
+  // No `:id`: the row of the action says which charity and up to when.
+  @AdminActionSubject(({ body }) => ({
+    targetType: 'charity',
+    targetId: typeof body?.charityCode === 'string' ? body.charityCode.slice(0, 200) : null,
+    details: { periodTo: plainValue(body?.periodTo) },
+  }))
   createPayout(@User() user: RequestUser, @Body() dto: CharityPayoutDto) {
     return this.charities.createPayout(dto.charityCode, new Date(dto.periodTo), user.userId);
   }
