@@ -1,11 +1,16 @@
 /**
- * What `paid-calls.ts` and `mcp-x402-calls.ts` export, and the canonical text
- * their hashes are taken over, pinned before the two files are split into
- * parts: everything else imports from these two paths, and the hashes are
- * signed and stored.
+ * `paid-calls.ts` and `mcp-x402-calls.ts` were split into parts. Everything
+ * else imports from those two paths, so what they export must stay exactly
+ * what it was: a name that went missing would break an importer, and a helper
+ * of a part that leaked out would become something others start to rely on.
+ *
+ * The two files each had a `canonical` with the same text. It is one function
+ * now. The hashes taken over it are signed and stored, so its text for the
+ * shapes both callers pass is pinned here as well.
  */
 import * as paid from '../src/mcp/paid-calls';
 import * as x402 from '../src/mcp/mcp-x402-calls';
+import * as hash from '../src/mcp/paid-calls-hash';
 
 describe('the paid-calls files after the split', () => {
   it('paid-calls exports the names it exported before, and no others', () => {
@@ -67,9 +72,9 @@ describe('the paid-calls files after the split', () => {
     );
   });
 
-  it('both paths give the same canonical text', () => {
-    const value = { b: [2, { d: 1, c: null }], a: 'x' };
-    expect(x402.canonical(value)).toBe(paid.canonical(value));
+  it('both paths give the one canonical function', () => {
+    expect(x402.canonical).toBe(paid.canonical);
+    expect(paid.canonical).toBe(hash.canonical);
   });
 
   it('canonical text: keys by code unit, undefined members dropped, null for a hole', () => {

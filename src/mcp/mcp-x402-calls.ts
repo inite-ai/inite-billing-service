@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { X402Payment } from '@prisma/client';
@@ -6,7 +5,6 @@ import { getAddress } from 'viem';
 import { PrismaService } from '../common/services/prisma.service';
 import { loadCryptoSettings } from '../adapters/crypto/crypto-config';
 import {
-  DecodedPayment,
   USDC_DOMAIN,
   X402Error,
   X402_NETWORK,
@@ -15,18 +13,29 @@ import {
   settlementResponse,
   usdcAddress,
 } from '../adapters/crypto/x402/protocol';
-import { Relayer } from '../adapters/crypto/x402/relayer';
 import {
   EIP2612_GAS_SPONSORING,
-  UptoPayment,
   checkUpto,
   isUpto,
   parseUptoPayment,
   sponsoringOffer,
-  uptoNonce,
 } from '../adapters/crypto/x402/upto';
 import { Settlements } from '../adapters/crypto/x402/settlements';
 import { gatewayResource } from './mcp-gateway-resource';
+import {
+  Begun,
+  CALL_TIMEOUT_SECONDS,
+  Identity,
+  MIN_CALL_VALIDITY_SECONDS,
+  Offer,
+  PAYMENT_IDENTIFIER,
+  Paid,
+  Settled,
+  callFingerprint,
+  identifier,
+  identity,
+  usdcUnit,
+} from './mcp-x402-call-terms';
 
 /**
  * One tool call of a proxied MCP server, paid directly by x402: the `x402`
@@ -45,129 +54,17 @@ import { gatewayResource } from './mcp-gateway-resource';
  * that failed costs nothing. Nothing here touches the credit ledger.
  */
 
-export const X402_PAYMENT = 'x402/payment';
-export const X402_PAYMENT_RESPONSE = 'x402/payment-response';
-const PAYMENT_IDENTIFIER = 'payment-identifier';
-
-/**
- * How long a payment has to stay valid: the call (30 s at most), the wait for
- * the transaction (20 s), and room for clocks. Short on purpose: until it
- * expires, a signed authorization nobody settled is still out there.
- */
-export const CALL_TIMEOUT_SECONDS = 120;
-/** What must be left of a payment's validity when its call starts: the call, the queue, the block. */
-export const MIN_CALL_VALIDITY_SECONDS = 60;
-
-/** USDC on Base as a CAIP-19 asset: the unit of an x402 ceiling. */
-export function usdcUnit(): string {
-  return `${X402_NETWORK}/erc20:${usdcAddress().toLowerCase()}`;
-}
-
-/** x402's payment-identifier: 16 to 128 of letters, digits, hyphens, underscores. */
-export const validCallKey = (key: string) => /^[A-Za-z0-9_-]{16,128}$/.test(key);
-
-export interface Offer {
-  payTo: `0x${string}`;
-  /** USDC smallest units for one credit. */
-  perCredit: bigint;
-  relayer: Relayer;
-  /**
-   * `exact` for a server whose prices are exact. `upto` for one whose prices
-   * are ceilings: the payer signs the ceiling and what the call used is settled.
-   */
-  scheme: 'exact' | 'upto';
-}
-
-/** A checked payment of either scheme. */
-export type Paid =
-  { scheme: 'exact'; payment: DecodedPayment } | { scheme: 'upto'; payment: UptoPayment };
-
-/** What makes an authorization single-use, whatever its scheme. */
-interface Identity {
-  payer: string;
-  nonce: string;
-  valueRaw: string;
-  validBefore: bigint;
-}
-
-function identity(paid: Paid): Identity {
-  if (paid.scheme === 'upto') {
-    const p = paid.payment;
-    return {
-      payer: p.from.toLowerCase(),
-      nonce: uptoNonce(p),
-      valueRaw: p.max.toString(),
-      validBefore: p.deadline,
-    };
-  }
-  const a = paid.payment.authorization;
-  return {
-    payer: a.from.toLowerCase(),
-    nonce: a.nonce,
-    valueRaw: a.value.toString(),
-    validBefore: a.validBefore,
-  };
-}
-
-export type Begun =
-  /** The payment does not pay this call: answer with the terms and why. */
-  | { kind: 'required'; error: string; reason: string }
-  /** The request itself is wrong: the key, or what it is bound to. */
-  | { kind: 'invalid'; detail: string }
-  /** This key already paid for this very call. It does not open the call again. */
-  | { kind: 'used'; row: X402Payment }
-  | {
-      kind: 'claimed';
-      paid: Paid;
-      payer: string;
-      row: X402Payment;
-      /** The transaction that already spent this payment, sent by somebody else. */
-      landed?: `0x${string}`;
-    };
-
-export type Settled =
-  | { ok: true; transaction: string; confirmed: boolean }
-  | { ok: false; reason: string; transaction?: string };
-
-/** RFC 8785 for the values JSON-RPC carries: keys sorted, no whitespace. */
-export function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map((v) => canonical(v ?? null)).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
-  }
-  return JSON.stringify(value ?? null);
-}
-
-const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
-
-/**
- * What a paid call is, in one digest: the same key with another tool, other
- * arguments or other terms is another call, and is refused.
- */
-export function callFingerprint(call: {
-  server: string;
-  tool: string;
-  arguments: unknown;
-  payTo: string;
-  asset: string;
-  max: string;
-  operationKey: string;
-}): string {
-  return sha256(
-    canonical({
-      server: call.server,
-      tool: call.tool,
-      arguments: `sha256:${sha256(canonical(call.arguments ?? {}))}`,
-      payTo: call.payTo.toLowerCase(),
-      asset: call.asset,
-      max: call.max,
-      operationKey: call.operationKey,
-    }),
-  );
-}
+export {
+  X402_PAYMENT,
+  X402_PAYMENT_RESPONSE,
+  CALL_TIMEOUT_SECONDS,
+  MIN_CALL_VALIDITY_SECONDS,
+  usdcUnit,
+  validCallKey,
+  canonical,
+  callFingerprint,
+} from './mcp-x402-call-terms';
+export type { Offer, Paid, Begun, Settled } from './mcp-x402-call-terms';
 
 @Injectable()
 export class McpX402Calls {
@@ -583,10 +480,4 @@ export class McpX402Calls {
   }) {
     return settlementResponse({ ...input, version: 2 });
   }
-}
-
-/** `extensions["payment-identifier"].info.id` of a PaymentPayload, when it is there. */
-function identifier(raw: unknown): string | undefined {
-  const info = (raw as any)?.extensions?.[PAYMENT_IDENTIFIER]?.info;
-  return typeof info?.id === 'string' ? info.id : undefined;
 }
