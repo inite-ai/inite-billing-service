@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { randomUUID } from 'crypto';
-import { ArgumentMetadata, BadRequestException } from '@nestjs/common';
+import { ArgumentMetadata, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { RequestUser } from '../src/auth/decorators/user.decorator';
 import { publicApiValidation } from '../src/common/pipes/public-api-validation.pipe';
@@ -214,17 +214,21 @@ describe('POST /v1/credits/consume: one charge per idempotencyKey (integration)'
     expect(await state()).toEqual({ total: 90, granted: 100, used: 10 });
   });
 
-  it("a person's token and a service key do not share keys on the same balance", async () => {
+  it("a person's token charges nothing, with a service's key or without one", async () => {
     await pack(100);
     await consume({ amount: 10, idempotencyKey: 'call-1' });
 
-    const own = await consume({ amount: 10, idempotencyKey: 'call-1', serviceId }, person());
-    expect(own).toEqual({ success: true, remainingBalance: 80 });
+    for (const body of [
+      { amount: 10, idempotencyKey: 'call-1', serviceId },
+      { amount: 10, serviceId },
+      { amount: 10 },
+    ]) {
+      await expect(consume(body, person())).rejects.toBeInstanceOf(ForbiddenException);
+    }
     expect((await charges()).map((r) => r.idempotencyKey)).toEqual([
       `consume:svc:${serviceId}:call-1`,
-      `consume:usr:${serviceId}:call-1`,
     ]);
-    expect(await state()).toEqual({ total: 80, granted: 100, used: 20 });
+    expect(await state()).toEqual({ total: 90, granted: 100, used: 10 });
   });
 
   it("a key shaped like a hold's, a grant's or a gateway's cannot reach that row", async () => {

@@ -29,8 +29,6 @@
   "POST /v1/conversations/:id/messages/:messageId/feedback",
   "POST /v1/conversations/:id/resolve",
   "GET /v1/credits/:userId",
-  "POST /v1/credits/adjust",
-  "POST /v1/credits/consume",
   "GET /v1/credits/features",
   "GET /v1/credits/me",
   "GET /v1/credits/me/usage",
