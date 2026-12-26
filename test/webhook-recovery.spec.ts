@@ -150,10 +150,15 @@ describe('WebhookRecoveryScheduler', () => {
     const before = Date.now();
 
     await scheduler.sweep();
+    const after = Date.now();
 
     const where = prisma.webhookEvent.findMany.mock.calls[0][0].where;
     const failed = where.OR.find((c: any) => c.status === 'failed');
-    expect(before - failed.processedAt.lt.getTime()).toBeGreaterThanOrEqual(30 * 60 * 1000);
+    // The sweep reads the clock after `before`, so its cut-off is measured
+    // from a reading taken after it: against `before` this failed whenever a
+    // millisecond passed in between (29 min 59.999 s).
+    expect(after - failed.processedAt.lt.getTime()).toBeGreaterThanOrEqual(30 * 60 * 1000);
+    expect(before - failed.processedAt.lt.getTime()).toBeLessThanOrEqual(30 * 60 * 1000);
     // Bounded by age: an old failure is not run again by every sweep for ever.
     expect(before - failed.receivedAt.gt.getTime()).toBeLessThanOrEqual(6 * 60 * 60 * 1000 + 1000);
   });
