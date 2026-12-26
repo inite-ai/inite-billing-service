@@ -1,8 +1,43 @@
-import { expiryByGrant, heldFromPeriod, heldInPeriod, periodRecorded } from './arithmetic';
+import {
+  expiryByGrant,
+  grantedBeforeHold,
+  heldFromPeriod,
+  heldInPeriod,
+  periodRecorded,
+} from './arithmetic';
 import { burnedByGrant } from './burns';
 import { EXPIRY_ROWS, TURNOVER_ROW } from './rows';
 
 export { TURNOVER_ROW, HOLD_EXPIRY_ROW, EXPIRY_ROWS } from './rows';
+
+/** The hold whose credits are being placed: when it was taken, and in which period if it recorded one. */
+export interface HoldTaken {
+  at: Date;
+  inPeriod: number | null;
+}
+
+/**
+ * The period-bucket grants of a balance, newest first. With `hold`, only the
+ * grants made before that hold was taken (see `grantedBeforeHold`): a hold's
+ * credits cannot have come from a grant made after it.
+ */
+async function periodGrants(
+  db: any,
+  balanceId: string,
+  hold?: HoldTaken,
+): Promise<Array<{ id: string; amount: number }>> {
+  const grants: Array<{ id: string; amount: number; createdAt: Date; metadata: unknown }> =
+    await db.creditUsage.findMany({
+      where: {
+        creditBalanceId: balanceId,
+        type: 'grant',
+        metadata: { path: ['bucket'], equals: 'period' },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, amount: true, createdAt: true, metadata: true },
+    });
+  return hold ? grants.filter((grant) => grantedBeforeHold(grant, hold)) : grants;
+}
 
 /**
  * Which grants `expired` period credits belonged to, behind the balance lock.
@@ -10,27 +45,17 @@ export { TURNOVER_ROW, HOLD_EXPIRY_ROW, EXPIRY_ROWS } from './rows';
  * The period-bucket grants of the balance, newest first, each with the room
  * it has left: its amount less what expiry rows already name it for and what
  * an operator burned of it. A grant that was revoked has given its credits
- * back already and takes none. With
- * `before`, only grants made before that moment: a hold's credits cannot have
- * come from a grant made after the hold.
+ * back already and takes none. With `hold`, only grants made before that
+ * hold was taken.
  */
 export async function expiredGrants(
   db: any,
   balanceId: string,
   expired: number,
-  before?: Date,
+  hold?: HoldTaken,
 ): Promise<Array<{ grantId: string | null; amount: number }>> {
   if (expired <= 0) return [];
-  const grants: Array<{ id: string; amount: number }> = await db.creditUsage.findMany({
-    where: {
-      creditBalanceId: balanceId,
-      type: 'grant',
-      metadata: { path: ['bucket'], equals: 'period' },
-      ...(before ? { createdAt: { lt: before } } : {}),
-    },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true, amount: true },
-  });
+  const grants = await periodGrants(db, balanceId, hold);
   if (grants.length === 0) return [{ grantId: null, amount: expired }];
   const ids = grants.map((g) => g.id);
   const expiries: Array<{ amount: number; metadata: unknown }> = await db.creditUsage.findMany({
@@ -163,7 +188,7 @@ export async function expiredOfHold(
   db: any,
   balanceId: string,
   expired: number,
-  before: Date,
+  hold: HoldTaken,
 ): Promise<{ parts: Array<{ grantId: string | null; amount: number }>; returned: number }> {
   if (expired <= 0) return { parts: [], returned: 0 };
   const reversals: Array<{ createdAt: Date; metadata: unknown }> = await db.creditUsage.findMany({
@@ -182,16 +207,7 @@ export async function expiredOfHold(
   }
   let returned = 0;
   if (revokedAt.size > 0) {
-    const grants: Array<{ id: string; amount: number }> = await db.creditUsage.findMany({
-      where: {
-        creditBalanceId: balanceId,
-        type: 'grant',
-        metadata: { path: ['bucket'], equals: 'period' },
-        createdAt: { lt: before },
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, amount: true },
-    });
+    const grants = await periodGrants(db, balanceId, hold);
     const gone = await burnedByGrant(db, balanceId);
     const turnovers: Array<{
       id: string;
@@ -240,5 +256,5 @@ export async function expiredOfHold(
       }
     }
   }
-  return { parts: await expiredGrants(db, balanceId, expired - returned, before), returned };
+  return { parts: await expiredGrants(db, balanceId, expired - returned, hold), returned };
 }

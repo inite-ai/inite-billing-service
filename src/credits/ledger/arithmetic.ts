@@ -44,6 +44,46 @@ export function heldInPeriod(metadata: unknown): number | null {
 }
 
 /**
+ * The period a grant was made in, as its row recorded it: the balance's
+ * `periodSeq` for a grant into a running period, and the number of the period
+ * it opens for the grant of a turnover. Null for a row that recorded none (a
+ * grant written before grants recorded one).
+ */
+export function grantedInPeriod(metadata: unknown): number | null {
+  return periodRecorded(metadata, 'grantedInPeriod');
+}
+
+/**
+ * Whether a period grant can be where a hold's credits came from: whether it
+ * was made before the hold was taken.
+ *
+ * By count when both rows recorded their period. Both numbers were read
+ * behind the balance's row lock, so a grant of an earlier period was made
+ * before the hold and a grant of a later period after it, whatever the two
+ * clocks said. Within one period the times decide, and a grant written in the
+ * hold's own millisecond counts as made before it.
+ *
+ * Told by time alone (`created_at` earlier than the hold's), the grant a hold
+ * was taken from was left out whenever the two were written in the same
+ * millisecond: the hold's time is read cut to the millisecond and the grant's
+ * is not, so the grant never compared as earlier. What the hold then let
+ * expire was named for a grant of the period before, or for none, and a
+ * refund of the real grant took those credits a second time.
+ *
+ * A grant that recorded no period, or a hold that recorded none, is told by
+ * time as it was.
+ */
+export function grantedBeforeHold(
+  grant: { createdAt: Date; metadata: unknown },
+  hold: { at: Date; inPeriod: number | null },
+): boolean {
+  const granted = grantedInPeriod(grant.metadata);
+  if (granted === null || hold.inPeriod === null) return grant.createdAt < hold.at;
+  if (granted !== hold.inPeriod) return granted < hold.inPeriod;
+  return grant.createdAt.getTime() <= hold.at.getTime();
+}
+
+/**
  * A period's number as a row recorded it under `field`: the balance's
  * `periodSeq` when the row was written. Null for a row that recorded none
  * readable (one written before the counter existed).
