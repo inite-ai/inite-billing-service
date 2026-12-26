@@ -86,7 +86,7 @@ only; from a person's token it is dropped.
 | `POST /v1/checkout/sessions` | JWT or service | Create session; `idempotency-key` header supported |
 | `GET /v1/checkout/sessions/:id` | JWT or service | Session details incl. payment methods |
 | `POST /v1/checkout/sessions/:id/pay` | JWT or service | Pay (promo applied inside this transaction) |
-| `POST /v1/checkout/validate-promo` | JWT or service | Dry-run promo validation |
+| `POST /v1/checkout/validate-promo` | JWT | Dry-run promo validation; 10 a minute, as on `POST /v1/checkout/sessions/:id/validate-promo` |
 | `POST /v1/service-checkout/sessions` | service token (`billing:checkout`) | One price, a cart of `{priceCode, quantity}` lines, or one open line `{productCode, amount, currency, title, ref, quantity}` — see [open-product.md](open-product.md) |
 | `GET /v1/service-checkout/sessions/:id` | service token | Status; an open line's `title`, `ref`, `entitlementKey` |
 | `POST /v1/service/invoices` | service key (`x-api-key`) | An invoice: one open line (`productCode`, `amount`, `currency`, `description`, `ref`) with `metadata.invoice`; `idempotency-key` required — see [open-product.md](open-product.md#invoices) |
@@ -153,7 +153,7 @@ https origin listed in the service's `metadata.allowedOrigins`.
 | `GET /v1/credits/me`, `GET /v1/credits/me/usage` | JWT | Balances, ledger history |
 | `GET /v1/credits/me/usage/breakdown?groupBy=feature\|day` | JWT | Metered usage analytics |
 | `GET /v1/credits/features` | JWT or service | Active feature registry (codes, units, rates) |
-| `POST /v1/credits/consume` | JWT or service | **Two modes**: flat `{userId, amount}` (legacy, unchanged) or metered `{userId, featureCode, units, modelTier?}` — quota-enforced, returns `creditsCharged`; hard cap → `200 {success:false, error:"Quota exceeded", quota:{...}}`. Optional `idempotencyKey`: one charge per key, a retry answers `replayed: true`, other terms → `409 idempotency_key_reused` — see [Retrying a consume](#retrying-a-consume) |
+| `POST /v1/credits/consume` | service only (`x-api-key`) | **Two modes**: flat `{userId, amount}` (legacy, unchanged) or metered `{userId, featureCode, units, modelTier?}` — quota-enforced, returns `creditsCharged`; hard cap → `200 {success:false, error:"Quota exceeded", quota:{...}}`. Optional `idempotencyKey`: one charge per key, a retry answers `replayed: true`, other terms → `409 idempotency_key_reused` — see [Retrying a consume](#retrying-a-consume) |
 | `POST /v1/credits/adjust` | service only | Signed adjustment |
 | `GET /v1/credits/:userId` | service | Balance lookup |
 | `POST /v1/credits/holds` | service (key or `billing:checkout` token) | Reserve before an LLM call: `{userId, featureCode+units \| amount, modelTier?, idempotencyKey, ttlSeconds?, metadata?}` → `201 {holdId, amount, expiresAt, balanceAfterHold}`; `402 INSUFFICIENT_CREDITS`, `403 QUOTA_EXCEEDED`. See docs/ai-features.md#reserve-before-an-llm-call-holds |
@@ -290,11 +290,10 @@ curl -X POST http://localhost:3000/v1/credits/consume \
   ([problems](problems.md)); nothing moves. Use a new key for a new charge.
 - **A call that charged nothing keeps no key.** `200 {success:false}` for insufficient credits or a
   quota is not stored: the same key sent again after a top-up is charged then.
-- **Whose key it is.** A key is kept per customer, per caller and per balance: the calling
-  service's own (from its `x-api-key`), or for a person's token that person's balance with the
-  `serviceId` of the body. The same string from another service, from a person's token, or as the
-  key of a hold (`POST /v1/credits/holds`) is a different key: it replays nothing and is told
-  nothing about the other charge.
+- **Whose key it is.** A key is kept per customer and per calling service (from its `x-api-key`).
+  The same string from another service, or as the key of a hold (`POST /v1/credits/holds`), is a
+  different key: it replays nothing and is told nothing about the other charge.
+- **Who may call.** A service, with its `x-api-key`. A person's token is not accepted: `401`.
 - **Without a key** the call is charged every time it arrives, as before.
 
 ## Contract stability

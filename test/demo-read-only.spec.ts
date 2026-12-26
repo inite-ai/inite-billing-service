@@ -261,7 +261,6 @@ describe('routes that take a person’s token', () => {
         'post /v1/subscriptions/trial',
         'post /v1/subscriptions/cancel',
         'post /v1/subscriptions/resume',
-        'post /v1/credits/consume',
         'post /v1/assistant/chat',
         'post /v1/wallet',
         'post /v1/wallet/topups/pix',
