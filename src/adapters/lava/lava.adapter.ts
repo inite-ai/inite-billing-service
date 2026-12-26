@@ -762,8 +762,8 @@ export class LavaAdapter implements Connector {
     if (!intent?.providerIntentId) {
       this.logger.warn(
         matches.length > 1
-          ? `lava.top ${rawPayload.event_type} ${eventId} matches ${matches.length} paid orders (${email}, ${amount}); left for review`
-          : `lava.top ${rawPayload.event_type} ${eventId} matches no paid order (${email}, ${amount})`,
+          ? `lava.top ${rawPayload.event_type} ${eventId} matches ${matches.length} paid orders (${amount}); left for review`
+          : `lava.top ${rawPayload.event_type} ${eventId} matches no paid order (${amount})`,
       );
       return {
         webhookId: `lava_${eventId}_${rawPayload.event_type}`,
