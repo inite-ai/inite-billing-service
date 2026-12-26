@@ -31,31 +31,16 @@ const maxLines = (max) => ['error', { max, skipBlankLines: true, skipComments: t
  * none is added.
  */
 const OVER_BUDGET = {
-  // Split in open pull requests (the number is the PR). Delete the entry when it is merged.
-  'src/payment-orchestrator/payment-orchestrator.service.ts': 1454, // #424
-  'src/checkout/checkout.service.ts': 1383, // #430
-  'src/assistant/assistant.service.ts': 770, // #431
-  'src/wallet/agent-payments.service.ts': 688, // #428
-  'src/affiliates/affiliates.service.ts': 634, // #432
-  'src/adapters/lava/lava.adapter.ts': 611, // #433
-  'src/adapters/crypto/x402/settlements.ts': 602, // #426
-  'src/crypto/crypto-admin.service.ts': 588, // #432
-  'src/wallet/self-agent-wallet.service.ts': 547, // #428
-  'src/mcp/paid-calls.ts': 540, // #423
-  'src/funnel/funnel.service.ts': 505, // #431
-  'src/adapters/crypto/crypto.adapter.ts': 471, // #426
-  'src/wallet/treasury.service.ts': 457, // #428
-  'src/mcp/mcp-x402-calls.ts': 445, // #423
-  'src/credits/metering.service.ts': 424, // #432
-  'src/adapters/crypto/x402/relayer.ts': 424, // #426
-  'src/wallet/wallet.service.ts': 418, // #428
-  'src/outreach/outreach.service.ts': 417, // #431
-  'src/adapters/stripe/stripe.adapter.ts': 413, // #433
-  'src/adapters/hodle/hodle.adapter.ts': 401, // #433
-  // Controllers, not split here: the access work is editing every controller.
+  // Split in #433. Delete the three entries when it is merged.
+  'src/adapters/lava/lava.adapter.ts': 611,
+  'src/adapters/stripe/stripe.adapter.ts': 413,
+  'src/adapters/hodle/hodle.adapter.ts': 401,
+  // Controllers, not split yet: the access work is editing every controller.
   // One class for every admin resource; AGENTS.md already sends new admin
-  // routes to their own controller. Goes when it is split by resource.
-  'src/admin/admin.controller.ts': 579,
+  // routes to their own controller. 579 lines today; #429 and #440, open
+  // beside this, add to it, so the allowance is 610 until they are in and is
+  // then lowered to the size it has. Goes when it is split by resource.
+  'src/admin/admin.controller.ts': 610,
   // Builds two MCP servers and holds their tool handlers. Goes when the tool
   // definitions move to a service beside it.
   'src/wallet/wallet-mcp.controller.ts': 440,
