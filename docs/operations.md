@@ -304,6 +304,14 @@ refuse is a runtime setting, changed on `/admin/access` (or
   billing's own OAuth resources (the MCP endpoint, a gateway slug, the wallet
   MCP, the agent wallet API) and a token that carries `act`, with the same 403
   `access_policy_denied`. Such a token works on the resource it was issued for.
+- A second rule does not depend on the mode either: the operator claim is
+  honoured on a person's token only. On a token whose subject is an OAuth
+  client acting as itself or an agent on its own identity it names nobody,
+  and the operator routes refuse it.
+- Whether such a token may use a route for a signed-in person is the mode's
+  to say, like any declared policy: in `observe` it goes through and is
+  counted with the reason `subject_not_person` (on `/mcp` and the gateway:
+  `subject_not_admitted`), in `enforce` it is refused.
 - The mode can be overridden per route group (the first path segment after
   `/v1`: `checkout`, `subscriptions`, `admin`, ...), so enforcement can be
   switched on one group at a time.
