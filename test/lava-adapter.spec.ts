@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { LAVA_UNMATCHED_EVENT, LavaAdapter } from '../src/adapters/lava/lava.adapter';
-import { reconcileAmount } from '../src/workers/reconcile-amount';
+import { reconcileAmount } from '../src/payment-orchestrator/reconcile-amount';
 
 /**
  * lava.top, pinned against the shapes in its published API

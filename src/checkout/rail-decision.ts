@@ -2,7 +2,7 @@ import { Connector } from '../common/connectors/connector.interface';
 import { RAILS } from '../common/connectors/rail';
 import { Quote, QuoteInput, QuoteProvider, refuse } from '../common/connectors/rail-contract';
 import { toMoney } from '../common/money';
-import { renewalsEnabled } from '../subscription-lifecycle/renewals-config';
+import { renewalsEnabled } from '../common/config/renewals-config';
 
 /** An order, or a price that could become one, as rails are asked about it. */
 export function quoteInput(order: {

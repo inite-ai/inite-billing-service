@@ -16,7 +16,7 @@ import { X402_NETWORK } from '../adapters/crypto/x402/protocol';
 import { Settlements } from '../adapters/crypto/x402/settlements';
 import { CheckoutService } from '../checkout/checkout.service';
 import { CheckoutMode } from '../common/dto/checkout.dto';
-import { ownTopupAddress } from './topup-product';
+import { ownTopupAddress } from '../common/topup-product';
 import { DAY_MS, TreasuryPayouts } from './treasury-payouts';
 import { provisionTreasury } from './treasury-setup';
 import { TurnkeyWallets } from './turnkey-wallets';

@@ -9,7 +9,7 @@ import { ConnectorRegistry } from '../common/connectors/connector-registry.servi
 import { Connector } from '../common/connectors/connector.interface';
 import { lockPaymentPath } from './lock-order';
 import { subscriptionOfOrder } from './subscription-links';
-import { reconcileAmount } from '../workers/reconcile-amount';
+import { reconcileAmount } from './reconcile-amount';
 import { isValidTransition, IntentStatus } from '../common/types/payment-state.types';
 import { OutboxService } from '../outbox/outbox.service';
 import { AffiliatesService } from '../affiliates/affiliates.service';

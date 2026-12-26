@@ -57,7 +57,7 @@ https://github.com/inite-ai/inite-triad/blob/main/docs/compatibility.md
 | `prisma/schema.prisma`, `prisma/migrations/` | Schema; raw-SQL partial unique indexes that keep money correct | **red** |
 | `src/payment-orchestrator/` | The order/payment state machine and its side effects | **red** |
 | `src/adapters/`, `src/common/connectors/`, `src/common/interfaces/` | Payment-rail adapters, webhook signature verification | **red** |
-| `src/webhooks/`, `src/workers/webhook*.ts`, `src/workers/reconcile-amount.ts` | Provider webhook intake, processing, amount reconciliation | **red** |
+| `src/webhooks/`, `src/workers/webhook*.ts`, `src/payment-orchestrator/reconcile-amount.ts` | Provider webhook intake, processing, amount reconciliation | **red** |
 | `src/wallet/` (treasury, payouts, agent wallets, `x402-client.ts`), `src/common/key-seal.ts` | Wallet balances, treasury payouts, sealed private keys | **red** |
 | `src/auth/` (`token-contract.ts`, strategies, guards) | Token verification — governed by the Triad contract | **red** |
 | `src/checkout/`, `src/credits/`, `src/subscriptions/`, `src/entitlements/`, `src/affiliates/`, `src/crypto/`, `src/workers/` (other), `src/outbox/` | Money-adjacent flows | yellow |
