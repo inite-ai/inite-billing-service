@@ -22,7 +22,7 @@ export class AssistantActionsController {
 
   @Get()
   @ApiOperation({ summary: 'List my assistant action proposals' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async list(
     @User() user: RequestUser,
     @Query('conversationId') conversationId?: string,
@@ -34,7 +34,7 @@ export class AssistantActionsController {
   @Post(':id/confirm')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Confirm and execute a proposed action' })
-  @Access(Session(), { enforced: false })
+  @Access(Session())
   async confirm(@User() user: RequestUser, @Param('id') id: string) {
     return this.actionsService.confirm(id, user);
   }
@@ -42,7 +42,7 @@ export class AssistantActionsController {
   @Post(':id/reject')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reject a proposed action' })
-  @Access(Session(), { enforced: false })
+  @Access(Session())
   async reject(@User() user: RequestUser, @Param('id') id: string) {
     return this.actionsService.reject(id, user);
   }

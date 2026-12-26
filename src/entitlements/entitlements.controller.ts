@@ -25,7 +25,7 @@ export class EntitlementsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get current user entitlements' })
   @ApiResponse({ status: 200, type: [EntitlementResponseDto] })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyEntitlements(@User() user: RequestUser): Promise<EntitlementResponseDto[]> {
     return this.entitlementsService.getUserEntitlements(user.userId);
   }

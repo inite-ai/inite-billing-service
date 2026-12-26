@@ -173,7 +173,7 @@ describe('access policy, observe mode: every declared route, every kind of calle
       route: 'POST /v1/subscriptions/cancel',
       group: 'subscriptions',
       policy: 'session',
-      policy_enforced_by_guards: false,
+      policy_enforced_by_guards: true,
       principal: 'agent-for-person',
       audience: 'mcp',
       client_id: 'dcr_0123456789abcdef0123456789abcdef',
