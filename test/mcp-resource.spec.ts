@@ -13,6 +13,8 @@ import {
  */
 const config = { get: (k: string) => ({ JWT_ISSUER: 'https://auth-api.inite.ai' })[k] } as any;
 const RESOURCE = 'https://billing.inite.ai/mcp';
+const CLIENT = 'dcr_0123456789abcdef0123456789abcdef';
+const AGENT = `did:web:auth-api.inite.ai:agents:${CLIENT}`;
 
 const ctx = (user: unknown) => ({ switchToHttp: () => ({ getRequest: () => ({ user }) }) }) as any;
 
@@ -38,6 +40,47 @@ describe('McpResourceGuard', () => {
       guard.canActivate(
         ctx({ userId: 'did:key:a', audience: ['https://brain.inite.ai/mcp'], scopes: [] }),
       ),
+    ).toThrow(UnauthorizedException);
+  });
+
+  it('lets in a token an application holds for a person', () => {
+    expect(
+      guard.canActivate(
+        ctx({
+          userId: 'did:key:a',
+          actor: AGENT,
+          actorClientId: CLIENT,
+          audience: [RESOURCE],
+          scopes: ['billing:account'],
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    ['an agent on its own identity', AGENT],
+    ['an OAuth client acting as itself', CLIENT],
+    ['a company id', 'co_acme'],
+  ])('refuses %s as the subject, with the audience and the scope', (_label, userId) => {
+    const refusal = (() => {
+      try {
+        guard.canActivate(ctx({ userId, audience: [RESOURCE], scopes: ['billing:account'] }));
+        return null;
+      } catch (error) {
+        return error as ForbiddenException;
+      }
+    })();
+    expect(refusal).toBeInstanceOf(ForbiddenException);
+    expect(refusal!.getStatus()).toBe(403);
+    expect(refusal!.getResponse()).toMatchObject({
+      error: 'access_policy_denied',
+      reason: 'subject_not_admitted',
+    });
+  });
+
+  it('asks a machine client for the audience and the scope before it tells it is not a person', () => {
+    expect(() =>
+      guard.canActivate(ctx({ userId: CLIENT, audience: [CLIENT], scopes: ['billing:account'] })),
     ).toThrow(UnauthorizedException);
   });
 

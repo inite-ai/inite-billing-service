@@ -373,4 +373,36 @@ describe('REST session routes and tokens issued for another resource', () => {
     }
     expect(gateway.guards).toEqual(['JwtOrServiceGuard', 'McpGatewayResourceGuard']);
   });
+
+  it('the gateway refuses a first-party token held by an application, and asks for one of its own', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/mcp/s/search')
+      .set({ authorization: bearer('firstPartyApp') })
+      .send({});
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toContain(
+      `resource_metadata="${BASE}/.well-known/oauth-protected-resource/mcp/s/search"`,
+    );
+  });
+
+  it.each(['/mcp', '/mcp/s/search'])(
+    '%s refuses a token whose subject is a machine client or an agent on its own',
+    async (path) => {
+      for (const sub of [CLIENT, `did:web:auth.test:agents:${CLIENT}`]) {
+        const token = sign({ sub, aud: `${BASE}/mcp`, scope: 'billing:account' }, SECRET, {
+          algorithm: 'HS256',
+          expiresIn: '5m',
+        });
+        const res = await request(app.getHttpServer())
+          .post(path)
+          .set({ authorization: `Bearer ${token}` })
+          .send({});
+        expect(res.status).toBe(403);
+        expect(res.body).toMatchObject({
+          error: ACCESS_POLICY_DENIED,
+          reason: 'subject_not_admitted',
+        });
+      }
+    },
+  );
 });

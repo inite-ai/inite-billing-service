@@ -18,7 +18,8 @@ import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { RequestUser } from '../auth/decorators/user.decorator';
 import { primaryIssuer } from '../auth/token-contract';
-import { BILLING_ACCOUNT_SCOPE, billingMcpResource } from './mcp-resource';
+import { actsForSubject } from '../auth/token-subject';
+import { BILLING_ACCOUNT_SCOPE, billingMcpResource, mcpSubjectRefusal } from './mcp-resource';
 import { Access, Public } from '../common/access-policy';
 
 /**
@@ -34,6 +35,14 @@ import { Access, Public } from '../common/access-policy';
  * audience (`dcr_…`, minted when no `resource` was sent) names no server, so
  * it is refused here: billing a person's credits needs a token they gave this
  * gateway.
+ *
+ * Two more rules, the same as on billing's `/mcp`:
+ *  - a token an application or agent holds for a person (`act`) is taken only
+ *    when it was issued for this gateway or for `/mcp`. One issued for a
+ *    first-party client is a session of that client, not a grant to bill
+ *    through the gateway;
+ *  - the subject is a person: an agent on its own identity or an OAuth client
+ *    acting as itself is refused (`mcpSubjectRefusal`).
  */
 
 /** A slug the registry could hold (RegisterMcpServerDto: a string of at most 64). */
@@ -53,7 +62,7 @@ export function gatewayMetadataUrl(config: ConfigService, slug: string): string 
 export function gatewayAudienceRefusal(
   config: ConfigService,
   slug: string,
-  user: Pick<RequestUser, 'audience' | 'scopes' | 'isService'>,
+  user: Pick<RequestUser, 'audience' | 'scopes' | 'isService' | 'actor'>,
 ): string | null {
   if (user.isService) return null;
   const audience = user.audience ?? [];
@@ -68,6 +77,9 @@ export function gatewayAudienceRefusal(
   }
   if (audience.some((a) => a.startsWith('dcr_'))) {
     return 'This token names no resource: connect to this gateway URL so the token is issued for it';
+  }
+  if (actsForSubject(user)) {
+    return 'This token is held for a person by an application and was not issued for this gateway: connect to this gateway URL so the token is issued for it';
   }
   return null;
 }
@@ -84,6 +96,10 @@ export class McpGatewayResourceGuard implements CanActivate {
     if (!user) return true; // JwtOrServiceGuard already refused anonymous callers
     const refusal = gatewayAudienceRefusal(this.config, req.params?.slug ?? '', user);
     if (refusal) throw new UnauthorizedException(refusal);
+    if (!user.isService) {
+      const subject = mcpSubjectRefusal(user);
+      if (subject) throw subject;
+    }
     return true;
   }
 }

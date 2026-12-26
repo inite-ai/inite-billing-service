@@ -39,8 +39,9 @@ export class MockJwtOrServiceGuard extends MockJwtAuthGuard {}
 
 /**
  * Stand-in for `JwtOrServiceGuard` that injects what an MCP connector holds: a
- * token issued for billing's /mcp (RFC 8707) with `billing:account`. The
- * endpoint's McpResourceGuard requires both on every user token.
+ * token issued for billing's /mcp (RFC 8707) with `billing:account`, held for
+ * the person (`act`). The endpoint's McpResourceGuard requires the audience
+ * and the scope on every user token, and a subject that is a person.
  */
 @Injectable()
 export class MockMcpConnectorGuard extends MockJwtAuthGuard {
@@ -48,7 +49,14 @@ export class MockMcpConnectorGuard extends MockJwtAuthGuard {
     super.canActivate(context);
     const request = context.switchToHttp().getRequest();
     const base = (process.env.FRONTEND_URL || 'https://billing.inite.ai').replace(/\/$/, '');
-    request.user = { ...request.user, audience: [`${base}/mcp`], scopes: ['billing:account'] };
+    request.user = {
+      ...request.user,
+      audience: [`${base}/mcp`],
+      scopes: ['billing:account'],
+      // A connector holds the token for the person: it carries `act`.
+      actor: MockJwtAuthGuard.testActor ?? 'did:web:auth.test:agents:dcr_e2e_connector',
+      actorClientId: 'dcr_e2e_connector',
+    };
     return true;
   }
 }
