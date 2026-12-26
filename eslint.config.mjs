@@ -35,15 +35,6 @@ const OVER_BUDGET = {
   'src/adapters/lava/lava.adapter.ts': 611,
   'src/adapters/stripe/stripe.adapter.ts': 413,
   'src/adapters/hodle/hodle.adapter.ts': 401,
-  // Controllers, not split yet: the access work is editing every controller.
-  // One class for every admin resource; AGENTS.md already sends new admin
-  // routes to their own controller. 579 lines today; #429 and #440, open
-  // beside this, add to it, so the allowance is 610 until they are in and is
-  // then lowered to the size it has. Goes when it is split by resource.
-  'src/admin/admin.controller.ts': 610,
-  // Builds two MCP servers and holds their tool handlers. Goes when the tool
-  // definitions move to a service beside it.
-  'src/wallet/wallet-mcp.controller.ts': 440,
 };
 
 export default tseslint.config(
