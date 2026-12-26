@@ -70,19 +70,6 @@ function admitted(route: RouteRecord): Set<DoorKind> {
   return new Set(route.guards.flatMap((g) => GUARD_ADMITS[g] ?? []));
 }
 
-/**
- * Guards that let in any token the identity provider signed for any accepted
- * audience. A policy beside one of them names fewer callers than it admits,
- * unless the route is an operator's (RolesGuard narrows it to the claim) or a
- * service key's or an operator's (ServiceOrOperatorGuard does).
- */
-const ADMITS_ANY_TOKEN = [
-  'JwtAuthGuard',
-  'JwtOrServiceGuard',
-  'CheckoutLinkOrJwtGuard',
-  'CheckoutLinkOrJwtOrServiceGuard',
-];
-
 const operatorOnly = (route: RouteRecord) =>
   route.guards.includes('RolesGuard') && route.roles.includes('admin');
 
@@ -229,13 +216,9 @@ describe('access policy', () => {
     expect(wrong).toEqual([]);
   });
 
-  it('marks as a target every policy beside a guard that admits any token', () => {
-    const unmarked = routes
-      .filter((r) => r.policy && r.enforced !== false && !operatorOnly(r) && !keyOrOperator(r))
-      .filter((r) => r.guards.some((g) => ADMITS_ANY_TOKEN.includes(g)))
-      .map((r) => `${r.key}: [${r.guards.join(', ')}] admits more than the policy names`);
-    expect(unmarked).toEqual([]);
-  });
+  // Whether a policy that is not a target is what its guards hold is asked of
+  // the guards themselves, route by route and caller by caller:
+  // access-policy-doors.spec.ts.
 
   it('lists every target policy, and the list only shrinks', () => {
     const listed = new Set(targets);

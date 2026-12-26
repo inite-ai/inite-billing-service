@@ -27,7 +27,7 @@ export class ConversationsController {
   @Post()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get or create active conversation' })
-  @Access(Session(), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session(), Machine({ credential: 'key' }))
   async getOrCreate(
     @User() user: RequestUser,
     @Body(publicApiValidation()) body: GetOrCreateConversationDto,
@@ -41,7 +41,7 @@ export class ConversationsController {
   @Get()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List user conversations' })
-  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }))
   async listConversations(@User() user: RequestUser, @Query('userId') queryUserId?: string) {
     const userId = user.isService && queryUserId ? queryUserId : user.userId;
     return this.conversationsService.listConversations(userId, user);
@@ -50,7 +50,7 @@ export class ConversationsController {
   @Post(':id/messages')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Add a message to conversation' })
-  @Access(Session(), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session(), Machine({ credential: 'key' }))
   async addMessage(
     @User() user: RequestUser,
     @Param('id') conversationId: string,
@@ -75,7 +75,7 @@ export class ConversationsController {
   @Get(':id/messages')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get conversation messages' })
-  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }))
   async getMessages(
     @User() user: RequestUser,
     @Param('id') conversationId: string,
@@ -94,7 +94,7 @@ export class ConversationsController {
   @Post(':id/resolve')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Resolve (close) a conversation' })
-  @Access(Session(), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session(), Machine({ credential: 'key' }))
   async resolveConversation(@User() user: RequestUser, @Param('id') conversationId: string) {
     return this.conversationsService.resolveConversation(conversationId, user);
   }
@@ -102,7 +102,7 @@ export class ConversationsController {
   @Post(':id/messages/:messageId/feedback')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Leave feedback on an assistant message' })
-  @Access(Session(), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session(), Machine({ credential: 'key' }))
   async setFeedback(
     @User() user: RequestUser,
     @Param('id') conversationId: string,

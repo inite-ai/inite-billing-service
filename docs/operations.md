@@ -327,9 +327,31 @@ refuse is a runtime setting, changed on `/admin/access` (or
   (route, step, error class; once a minute per case). In `observe` the request
   continues. In `enforce` it is answered 503 `access_policy_unavailable`,
   except on a route with a public door.
+- A policy with no marker is what the guards on the route hold, in every
+  mode, with one exception: whose token it is. A token whose subject is not
+  a person passes the guards of a route for a person and is held by the mode
+  of the route's group (counted as `subject_not_person`, on `/mcp`
+  `subject_not_admitted`; refused in `enforce`). Read those two reasons
+  before switching any group to `enforce`.
+  `test/access-policy-doors.spec.ts` asks every such route as every kind of
+  caller through its real guards and fails when the guards admit a caller
+  the policy does not name, or refuse one it does, that exception aside.
 - A policy marked `{ enforced: false }` is a target: the guards on that route
-  admit more callers than it names. `test/access-policy.targets.json` lists
-  those routes and only shrinks.
+  admit more callers than it names, and only the mode of its group decides
+  what happens to them. `test/access-policy.targets.json` lists those routes
+  and only shrinks. The targets, with the would-deny reason to read before
+  the group is switched to `enforce`:
+
+  | Group | Route | Caller the guards still admit | Reason counted |
+  |---|---|---|---|
+  | `affiliates` | `POST /v1/affiliates`, `POST /v1/affiliates/me/withdraw` | a person whose e-mail is not confirmed | `email_not_verified` |
+  | `subscriptions` | `POST /v1/subscriptions/trial` | a person whose e-mail is not confirmed | `email_not_verified` |
+  | `orders` | `POST /v1/orders/me/claim-guest-purchases` | a person whose e-mail is not confirmed (the handler moves nothing for them) | `email_not_verified` |
+  | `subscriptions` | `GET /v1/subscriptions/user/:userId` | a person's session (the handler answers for their own id only) | `service_credential_required` |
+  | `credits` | `GET /v1/credits/:userId` | the same | `service_credential_required` |
+  | `entitlements` | `GET /v1/entitlements/:userId` | the same | `service_credential_required` |
+  | `recommendations` | `GET /v1/recommendations/:userId` | the same | `service_credential_required` |
+  | `mcp` | `ALL /mcp/s/:slug` | a first-party session with no `act` | `audience_mismatch` |
 
 ## Ops runbook notes
 

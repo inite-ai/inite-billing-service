@@ -47,7 +47,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get current user affiliate account' })
   @ApiResponse({ status: 200, type: AffiliateResponseDto })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyAffiliate(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -60,7 +60,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get affiliate statistics' })
   @ApiResponse({ status: 200, type: AffiliateStatsDto })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyStats(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -74,7 +74,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get my referrals' })
   @ApiResponse({ status: 200, type: [ReferralResponseDto] })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyReferrals(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -88,7 +88,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get my commissions' })
   @ApiResponse({ status: 200, type: [CommissionResponseDto] })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyCommissions(
     @User() user: RequestUser,
     @Query('status') status?: string,
@@ -103,7 +103,7 @@ export class AffiliatesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get my payouts' })
   @ApiResponse({ status: 200, type: [PayoutResponseDto] })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyPayouts(
     @User() user: RequestUser,
     @Query('serviceId') serviceId?: string,
@@ -116,7 +116,7 @@ export class AffiliatesController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get available balance for withdrawal' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyBalance(@User() user: RequestUser, @Query('serviceId') serviceId?: string) {
     const affiliate = await this.affiliatesService.getAffiliateByUserId(user.userId, serviceId);
     return this.affiliatesService.getBalance(affiliate.id);
@@ -140,7 +140,7 @@ export class AffiliatesController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get my referral tree' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async getMyTree(@User() user: RequestUser, @Query('serviceId') serviceId?: string) {
     const affiliate = await this.affiliatesService.getAffiliateByUserId(user.userId, serviceId);
     return this.affiliatesService.getAffiliateTree(affiliate.id);

@@ -26,7 +26,7 @@ export class RecommendationsController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Next-best-offer recommendations for the current user' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async forMe(
     @User() user: RequestUser,
     @Query('surface') surface?: string,
@@ -47,7 +47,7 @@ export class RecommendationsController {
   @ApiOperation({ summary: 'Session-relative recommendations for a checkout' })
   // Billing's own checkout page asks this as the signed-in buyer
   // (frontend/components/dashboard/RecommendedOffers.tsx), so the session door stays.
-  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session({ demo: 'read' }), Machine({ credential: 'key' }))
   async forCheckout(
     @User() user: RequestUser,
     @Param('sessionId') sessionId: string,

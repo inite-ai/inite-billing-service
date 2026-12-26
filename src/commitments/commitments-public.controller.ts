@@ -54,7 +54,7 @@ export class CommitmentsPublicController {
   /** A person's own stakes, from their own token. */
   @Get('mine')
   @UseGuards(JwtAuthGuard)
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   mine(@User() user: RequestUser) {
     return this.commitments.mine(user.userId);
   }
