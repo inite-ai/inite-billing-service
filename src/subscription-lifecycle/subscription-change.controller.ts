@@ -44,7 +44,7 @@ export class SubscriptionChangeController {
   @ApiOperation({
     summary: 'Change the plan of a subscription (upgrade now, downgrade at period end)',
   })
-  @Access(Session(), Machine({ credential: 'key' }), { enforced: false })
+  @Access(Session(), Machine({ credential: 'key' }))
   async change(
     @Req() req: any,
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -68,7 +68,7 @@ export class SubscriptionChangeController {
   @Get('portal')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'The customer page for one service, with a validated return link' })
-  @Access(Session({ demo: 'read' }), { enforced: false })
+  @Access(Session({ demo: 'read' }))
   async portal(
     @User() _user: RequestUser,
     @Query('service') code?: string,

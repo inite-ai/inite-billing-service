@@ -85,7 +85,7 @@ class ConfirmWithdrawalDto {
 @ApiTags('Wallet')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, NoDemoGuard)
-@Access(Session(), { enforced: false })
+@Access(Session())
 @Controller('v1/wallet')
 export class WalletController {
   constructor(
