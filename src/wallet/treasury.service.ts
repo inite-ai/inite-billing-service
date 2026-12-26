@@ -1,7 +1,5 @@
-import { randomBytes, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -13,26 +11,17 @@ import type { Treasury } from '@prisma/client';
 import { formatUnits, getAddress, isAddress, parseUnits } from 'viem';
 import { PrismaService } from '../common/services/prisma.service';
 import { loadCryptoSettings } from '../adapters/crypto/crypto-config';
-import { RelayerKeys, newTurnkeyApiKey } from '../adapters/crypto/x402/relayer-key';
-import { USDC_ABI, baseClient } from '../adapters/crypto/x402/relayer';
-import {
-  Authorization,
-  DecodedPayment,
-  X402_CHAIN,
-  X402_NETWORK,
-  typedDataPayload,
-  usdcAddress,
-} from '../adapters/crypto/x402/protocol';
+import { RelayerKeys } from '../adapters/crypto/x402/relayer-key';
+import { X402_NETWORK } from '../adapters/crypto/x402/protocol';
 import { Settlements } from '../adapters/crypto/x402/settlements';
 import { CheckoutService } from '../checkout/checkout.service';
 import { CheckoutMode } from '../common/dto/checkout.dto';
-import { agentPolicy } from './agent-limits';
 import { ownTopupAddress } from './topup-product';
+import { DAY_MS, TreasuryPayouts } from './treasury-payouts';
+import { provisionTreasury } from './treasury-setup';
 import { TurnkeyWallets } from './turnkey-wallets';
-import { joinSignature } from './wallet.service';
+import { usdcBalanceOf } from './wallet-chain';
 
-const SIGN_RAW_PAYLOAD_PATH = '/public/v1/submit/sign_raw_payload';
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** The product a card top-up is an order for; one price per amount. */
 export const TOPUP_PRODUCT = 'inite-wallet-topup';
 
@@ -78,6 +67,7 @@ export class TreasuryService {
   private readonly turnkey = new TurnkeyWallets();
   private readonly keys: RelayerKeys;
   private readonly settlements: Settlements;
+  private readonly payouts: TreasuryPayouts;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -86,6 +76,7 @@ export class TreasuryService {
   ) {
     this.keys = new RelayerKeys(prisma);
     this.settlements = new Settlements(prisma);
+    this.payouts = new TreasuryPayouts(prisma, this.settlements, this.turnkey, this.logger);
   }
 
   current(): Promise<Treasury | null> {
@@ -97,7 +88,7 @@ export class TreasuryService {
     if (!t) return { treasury: null };
     const [balance, sent, recent] = await Promise.all([
       this.balance(t.address as `0x${string}`).catch(() => null),
-      this.sentSince(t.id, new Date(Date.now() - DAY_MS)),
+      this.payouts.sentSince(t.id, new Date(Date.now() - DAY_MS)),
       this.prisma.treasuryPayout.findMany({
         where: { treasuryId: t.id },
         orderBy: { createdAt: 'desc' },
@@ -139,56 +130,11 @@ export class TreasuryService {
     const perTransfer = amount(input.perTransfer ?? '500');
     const dailyLimit = amount(input.dailyLimit ?? '500');
 
-    // A root key for setup only: it never leaves this function.
-    const root = newTurnkeyApiKey();
-    const signer = newTurnkeyApiKey();
-    const opened = await this.turnkey.open(organizationId, billingKey, {
-      name: `inite-treasury-${randomUUID()}`,
-      ownerKey: root.publicKey,
-    });
-    const users = await this.turnkey.submitWithKey(
-      '/public/v1/submit/create_users',
-      JSON.stringify({
-        type: 'ACTIVITY_TYPE_CREATE_USERS_V4',
-        timestampMs: String(Date.now()),
-        organizationId: opened.subOrganizationId,
-        parameters: {
-          users: [
-            {
-              userName: 'INITE billing treasury signer',
-              apiKeys: [
-                {
-                  apiKeyName: 'INITE billing',
-                  publicKey: signer.publicKey,
-                  curveType: 'API_KEY_CURVE_P256',
-                },
-              ],
-              authenticators: [],
-              oauthProviders: [],
-              userTags: [],
-            },
-          ],
-        },
-      }),
-      root,
-    );
-    const turnkeyUserId: string | undefined = (users.createUsersResult ?? users.createUsersResultV4)
-      ?.userIds?.[0];
-    if (!turnkeyUserId) throw new ServiceUnavailableException('Turnkey made no signer');
-    const policy = agentPolicy({ turnkeyUserId, perPayment: perTransfer, name: 'treasury' });
-    await this.turnkey.submitWithKey(
-      '/public/v1/submit/create_policy',
-      JSON.stringify({
-        type: 'ACTIVITY_TYPE_CREATE_POLICY_V3',
-        timestampMs: String(Date.now()),
-        organizationId: opened.subOrganizationId,
-        parameters: {
-          ...policy,
-          policyName: 'INITE treasury: USDC on Base only',
-          notes: `Card top-ups of INITE wallets. At most ${perTransfer} USDC a transfer. The root key was discarded after setup.`,
-        },
-      }),
-      root,
+    const { opened, turnkeyUserId, signer } = await provisionTreasury(
+      this.turnkey,
+      organizationId,
+      billingKey,
+      perTransfer,
     );
     await this.prisma.treasury.create({
       data: {
@@ -281,13 +227,13 @@ export class TreasuryService {
   async payOut(): Promise<void> {
     const t = await this.current();
     if (!t) return;
-    await this.reconcile(t);
+    await this.payouts.reconcile(t);
     // Payouts made but never attempted (no relayer at the time).
     for (const p of await this.prisma.treasuryPayout.findMany({
       where: { treasuryId: t.id, status: 'signing', nonce: null },
       take: 20,
     })) {
-      await this.attempt(t, p.id);
+      await this.payouts.attempt(t, p.id);
     }
     const paid = await this.prisma.order.findMany({
       where: {
@@ -318,8 +264,8 @@ export class TreasuryService {
       // lowered after it was priced must not be paid out in full.
       const value = payoutValue(order);
       if (value <= 0n) continue;
-      const payout = await this.open(t, order.id, to, value);
-      if (payout?.status === 'signing') await this.attempt(t, payout.id);
+      const payout = await this.payouts.open(t, order.id, to, value);
+      if (payout?.status === 'signing') await this.payouts.attempt(t, payout.id);
     }
   }
 
@@ -336,193 +282,18 @@ export class TreasuryService {
     if (!isAddress(address, { strict: false })) throw new BadRequestException('Not an address');
     const existing = await this.prisma.treasuryPayout.findUnique({ where: { orderId } });
     if (existing) return existing;
-    const payout = await this.open(t, orderId, getAddress(address), parseUnits(amountUsd, 6));
-    if (payout?.status === 'signing') await this.attempt(t, payout.id);
+    const payout = await this.payouts.open(
+      t,
+      orderId,
+      getAddress(address),
+      parseUnits(amountUsd, 6),
+    );
+    if (payout?.status === 'signing') await this.payouts.attempt(t, payout.id);
     return this.prisma.treasuryPayout.findUnique({ where: { orderId } });
   }
 
-  /** The payout row for an order, made once, under the treasury lock (daily limit). */
-  private async open(t: Treasury, orderId: string, to: `0x${string}`, value: bigint) {
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${t.id}))`;
-        const existing = await tx.treasuryPayout.findUnique({ where: { orderId } });
-        if (existing) return null;
-        const sent = await this.sentSince(t.id, new Date(Date.now() - DAY_MS), tx);
-        const over =
-          value > parseUnits(t.perTransfer, 6) || sent + value > parseUnits(t.dailyLimit, 6);
-        return tx.treasuryPayout.create({
-          data: {
-            treasuryId: t.id,
-            orderId,
-            to,
-            valueRaw: value.toString(),
-            status: over ? 'held' : 'signing',
-            ...(over ? { error: 'Over the treasury limit; an admin sends it by hand' } : {}),
-          },
-        });
-      });
-    } catch (error: any) {
-      if (error?.code === 'P2002') return null;
-      throw error;
-    }
-  }
-
-  /** One attempt: a fresh nonce saved first, then sign, relay, record. */
-  private async attempt(t: Treasury, payoutId: string): Promise<void> {
-    const relayer = await this.settlements.relayer();
-    if (!relayer) return; // stays "signing" with no nonce: tried next minute
-    const now = Math.floor(Date.now() / 1000);
-    const nonce = `0x${randomBytes(32).toString('hex')}` as `0x${string}`;
-    const validBefore = now + 600;
-    // Take the attempt: only a payout with no live attempt gets a nonce.
-    const taken = await this.prisma.treasuryPayout.updateMany({
-      where: { id: payoutId, status: 'signing', nonce: null },
-      data: { nonce, validBefore: new Date(validBefore * 1000), attempts: { increment: 1 } },
-    });
-    if (taken.count === 0) return;
-    const payout = await this.prisma.treasuryPayout.findUniqueOrThrow({ where: { id: payoutId } });
-    const mark = (data: Record<string, unknown>) =>
-      this.prisma.treasuryPayout.update({ where: { id: payoutId }, data });
-    const authorization: Authorization = {
-      from: t.address as `0x${string}`,
-      to: payout.to as `0x${string}`,
-      value: BigInt(payout.valueRaw),
-      validAfter: 0n,
-      validBefore: BigInt(validBefore),
-      nonce,
-    };
-    let hash: `0x${string}` | null = null;
-    let claimId: string | null = null;
-    try {
-      const result = await this.turnkey.submitWithKey(
-        SIGN_RAW_PAYLOAD_PATH,
-        JSON.stringify({
-          type: 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2',
-          timestampMs: String(Date.now()),
-          organizationId: t.subOrganizationId,
-          parameters: {
-            signWith: t.address,
-            payload: typedDataPayload(authorization),
-            encoding: 'PAYLOAD_ENCODING_EIP712',
-            hashFunction: 'HASH_FUNCTION_NO_OP',
-          },
-        }),
-        { publicKey: t.signerPublicKey, privateKey: t.signerPrivateKey },
-      );
-      const payment: DecodedPayment = {
-        version: 2,
-        scheme: 'exact',
-        network: X402_NETWORK,
-        asset: usdcAddress(),
-        authorization,
-        signature: joinSignature(result.signRawPayloadResult),
-      };
-      await relayer.verify(payment);
-      const claim = await this.settlements.claim(payment, {
-        orderId: payout.orderId,
-        invoiceId: `treasury:${payout.id}:${payout.attempts}`,
-      });
-      if (!claim.claimed) throw new ConflictException('This authorization is already under way');
-      claimId = claim.row.id;
-      hash = await this.settlements.submit(relayer, payment, claimId);
-      await mark({ status: 'submitted', txHash: hash, error: null });
-    } catch (error: any) {
-      // Never overwrite a submitted attempt: the reconcile reads the chain.
-      if (!hash)
-        await mark({ status: 'failed', error: String(error?.message ?? error).slice(0, 500) });
-      this.logger.warn(`Top-up payout ${payoutId} attempt failed: ${error?.message}`);
-      return;
-    }
-    try {
-      const mined = await this.settlements.confirm(relayer, hash, claimId!);
-      if (mined !== null)
-        await mark(mined ? { status: 'mined' } : { error: 'Transaction reverted' });
-      this.logger.log(
-        `Top-up ${payout.orderId}: ${formatUnits(BigInt(payout.valueRaw), 6)} USDC to ${payout.to}, tx ${hash}`,
-      );
-    } catch (error: any) {
-      this.logger.warn(
-        `Top-up payout ${payoutId} sent (${hash}), not confirmed yet: ${error?.message}`,
-      );
-    }
-  }
-
-  /**
-   * Settle attempts that are not known to be done, from the chain: a used
-   * nonce is paid; an unused one whose authorization expired can never be
-   * used, so the payout gets a fresh attempt.
-   */
-  private async reconcile(t: Treasury): Promise<void> {
-    const open = await this.prisma.treasuryPayout.findMany({
-      where: {
-        treasuryId: t.id,
-        status: { in: ['signing', 'submitted', 'failed'] },
-        nonce: { not: null },
-      },
-      take: 20,
-    });
-    if (open.length === 0) return;
-    const settings = await loadCryptoSettings(this.prisma);
-    const client = baseClient(settings?.rpcUrls[X402_CHAIN]);
-    for (const p of open) {
-      const used = await client
-        .readContract({
-          address: usdcAddress(),
-          abi: USDC_ABI,
-          functionName: 'authorizationState',
-          args: [t.address as `0x${string}`, p.nonce as `0x${string}`],
-        })
-        .catch(() => null);
-      if (used === null) continue; // can't tell: leave it
-      if (used) {
-        await this.prisma.treasuryPayout.update({
-          where: { id: p.id },
-          data: { status: 'mined', error: null },
-        });
-        continue;
-      }
-      // Unused, and past its expiry (with a margin for block time): dead for good.
-      if (p.validBefore && p.validBefore.getTime() < Date.now() - 120_000) {
-        if (p.attempts >= 5) {
-          await this.prisma.treasuryPayout.update({
-            where: { id: p.id },
-            data: {
-              status: 'held',
-              error: `Not paid after ${p.attempts} attempts; an admin looks at it`,
-            },
-          });
-          continue;
-        }
-        const reset = await this.prisma.treasuryPayout.updateMany({
-          where: { id: p.id, nonce: p.nonce },
-          data: { status: 'signing', nonce: null, validBefore: null, txHash: null },
-        });
-        if (reset.count === 1) await this.attempt(t, p.id);
-      }
-    }
-  }
-
-  private async sentSince(treasuryId: string, since: Date, db: any = this.prisma): Promise<bigint> {
-    const rows = await db.treasuryPayout.findMany({
-      where: {
-        treasuryId,
-        createdAt: { gte: since },
-        status: { in: ['signing', 'submitted', 'mined', 'failed'] },
-      },
-      select: { valueRaw: true },
-    });
-    return rows.reduce((sum: bigint, r: { valueRaw: string }) => sum + BigInt(r.valueRaw), 0n);
-  }
-
   private async balance(address: `0x${string}`): Promise<bigint> {
-    const settings = await loadCryptoSettings(this.prisma);
-    return baseClient(settings?.rpcUrls[X402_CHAIN]).readContract({
-      address: usdcAddress(),
-      abi: USDC_ABI,
-      functionName: 'balanceOf',
-      args: [address],
-    });
+    return usdcBalanceOf(this.prisma, address);
   }
 }
 

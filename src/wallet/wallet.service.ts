@@ -7,17 +7,15 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import type { Wallet, WalletTopup, WalletWithdrawal } from '@prisma/client';
-import { formatUnits, getAddress, isAddress, parseUnits } from 'viem';
+import type { Wallet } from '@prisma/client';
+import { formatUnits } from 'viem';
 import { PrismaService } from '../common/services/prisma.service';
 import { loadCryptoSettings } from '../adapters/crypto/crypto-config';
 import { RelayerKeys } from '../adapters/crypto/x402/relayer-key';
-import { USDC_ABI, baseClient } from '../adapters/crypto/x402/relayer';
 import {
   Authorization,
   DecodedPayment,
   X402Error,
-  X402_CHAIN,
   X402_NETWORK,
   typedDataPayload,
   usdcAddress,
@@ -26,29 +24,21 @@ import { Settlements } from '../adapters/crypto/x402/settlements';
 import { HODLE_WALLET_TOPUP_PREFIX, HodleAdapter } from '../adapters/hodle/hodle.adapter';
 import { PasskeyAttestation, TurnkeyRequestError, TurnkeyWallets } from './turnkey-wallets';
 import { SelfAgentError, checkKeyStamp } from './self-agent';
+import { SIGN_RAW_PAYLOAD_PATH, joinSignature, signRawPayloadRequest } from './turnkey-sign';
+import { usdcBalanceOf } from './wallet-chain';
+import { TOPUP_STATUS, describeTopup, describeWithdrawal } from './wallet-history';
+import { USDC_DECIMALS, amountRaw, checkStamp, recipient } from './withdrawal-input';
 
-const USDC_DECIMALS = 6;
+export { joinSignature } from './turnkey-sign';
+
 /** How long the person has to approve a withdrawal with their passkey. */
 const WITHDRAWAL_WINDOW_SECONDS = 15 * 60;
 /** Withdrawals cost us network fees; a person gets this many a day. */
 const WITHDRAWALS_PER_DAY = 10;
-const MIN_WITHDRAWAL = parseUnits('0.01', USDC_DECIMALS);
 /** PIX top-ups, in reais. */
 const PIX_MIN = 5;
 const PIX_MAX = 5_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-const SIGN_RAW_PAYLOAD_PATH = '/public/v1/submit/sign_raw_payload';
-
-const TOPUP_STATUS: Record<string, string> = {
-  PENDING: 'pending',
-  FIAT_PAID: 'paid',
-  PROCESSING: 'paid',
-  COMPLETED: 'completed',
-  EXPIRED: 'expired',
-  FAILED: 'failed',
-  REFUNDED: 'refunded',
-};
 
 /**
  * INITE wallets: a person's own USDC on Base.
@@ -251,16 +241,10 @@ export class WalletService {
       validBefore: BigInt(now + WITHDRAWAL_WINDOW_SECONDS),
       nonce: `0x${randomBytes(32).toString('hex')}`,
     };
-    const request = JSON.stringify({
-      type: 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2',
-      timestampMs: String(Date.now()),
+    const request = signRawPayloadRequest({
       organizationId: wallet.subOrganizationId,
-      parameters: {
-        signWith: wallet.address,
-        payload: typedDataPayload(authorization),
-        encoding: 'PAYLOAD_ENCODING_EIP712',
-        hashFunction: 'HASH_FUNCTION_NO_OP',
-      },
+      signWith: wallet.address,
+      payload: typedDataPayload(authorization),
     });
     const withdrawal = await this.prisma.walletWithdrawal.create({
       data: {
@@ -411,87 +395,6 @@ export class WalletService {
   }
 
   private async balance(address: `0x${string}`): Promise<bigint> {
-    const settings = await loadCryptoSettings(this.prisma);
-    return baseClient(settings?.rpcUrls[X402_CHAIN]).readContract({
-      address: usdcAddress(),
-      abi: USDC_ABI,
-      functionName: 'balanceOf',
-      args: [address],
-    });
+    return usdcBalanceOf(this.prisma, address);
   }
-}
-
-/** A recipient that can receive USDC: an address, not the wallet itself, not the token contract. */
-function recipient(input: string, own: string): `0x${string}` {
-  const text = String(input ?? '').trim();
-  if (!isAddress(text, { strict: false })) {
-    throw new BadRequestException('The recipient is not a Base address (0x…)');
-  }
-  const to = getAddress(text);
-  if (BigInt(to) === 0n || to === getAddress(usdcAddress())) {
-    throw new BadRequestException('USDC sent to this address would be lost');
-  }
-  if (to === getAddress(own)) throw new BadRequestException('This is the wallet’s own address');
-  return to;
-}
-
-function amountRaw(input: string): bigint {
-  const text = String(input ?? '').trim();
-  if (!/^\d{1,9}(\.\d{1,6})?$/.test(text)) {
-    throw new BadRequestException('The amount is in USDC, up to six decimals');
-  }
-  const value = parseUnits(text, USDC_DECIMALS);
-  if (value < MIN_WITHDRAWAL) throw new BadRequestException('The least to withdraw is 0.01 USDC');
-  return value;
-}
-
-/** A passkey stamp as Turnkey's WebauthnStamper makes it: JSON with four base64url fields. */
-function checkStamp(stamp: string): void {
-  let parsed: any;
-  try {
-    parsed = typeof stamp === 'string' && stamp.length < 8_192 ? JSON.parse(stamp) : null;
-  } catch {
-    parsed = null;
-  }
-  const fields = ['credentialId', 'authenticatorData', 'clientDataJson', 'signature'];
-  if (!parsed || !fields.every((f) => typeof parsed[f] === 'string' && parsed[f].length > 0)) {
-    throw new BadRequestException('A passkey stamp is required');
-  }
-}
-
-/** Turnkey's r, s and v (yParity) as one 65-byte signature. */
-export function joinSignature(result: { r?: string; s?: string; v?: string } | undefined) {
-  const hex = (x: string | undefined) => (x ?? '').replace(/^0x/, '').padStart(64, '0');
-  if (!result?.r || !result?.s || result.v === undefined) {
-    throw new Error('Turnkey returned no signature');
-  }
-  const v = Number.parseInt(result.v, 16);
-  const recovery = v === 0 || v === 27 ? '1b' : '1c';
-  return `0x${hex(result.r)}${hex(result.s)}${recovery}` as `0x${string}`;
-}
-
-function describeTopup(topup: WalletTopup) {
-  return {
-    kind: 'topup' as const,
-    id: topup.id,
-    rail: topup.rail,
-    amount: (topup.value / 100).toFixed(2),
-    currency: topup.currency,
-    status: topup.status,
-    createdAt: topup.createdAt,
-  };
-}
-
-function describeWithdrawal(withdrawal: WalletWithdrawal) {
-  return {
-    kind: 'withdrawal' as const,
-    id: withdrawal.id,
-    to: withdrawal.to,
-    amount: formatUnits(BigInt(withdrawal.valueRaw), USDC_DECIMALS),
-    currency: 'USDC',
-    status: withdrawal.status,
-    txHash: withdrawal.txHash,
-    expiresAt: withdrawal.validBefore,
-    createdAt: withdrawal.createdAt,
-  };
 }
