@@ -1,13 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  Inject,
-  forwardRef,
-  Optional,
-  OnModuleInit,
-} from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../common/services/prisma.service';
 import {
   IntentStatusResult,
@@ -63,11 +55,8 @@ export class PaymentOrchestratorService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly outboxService: OutboxService,
-    @Inject(forwardRef(() => AffiliatesService))
     private readonly affiliatesService: AffiliatesService,
-    @Inject(forwardRef(() => FunnelService))
     private readonly funnelService: FunnelService,
-    @Inject(forwardRef(() => CreditsService))
     private readonly creditsService: CreditsService,
     @Optional() private readonly connectorRegistry?: ConnectorRegistry,
   ) {}

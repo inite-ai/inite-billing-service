@@ -2,7 +2,7 @@ import { isDemoSession } from '../auth/demo-session';
 import { isPlatformOperator } from '../auth/platform-operator';
 import { audienceKind, type AudienceKind, type AudienceMap } from '../auth/token-audience';
 import { actsForSubject, tokenSubjectKind } from '../auth/token-subject';
-import { WALLET_GRANT_TYPE, WALLET_SCOPE } from '../wallet/agent-limits';
+import { WALLET_GRANT_TYPE, WALLET_SCOPE } from './wallet-grant';
 
 /**
  * Who a request comes from, told once from what the route's guards left on
