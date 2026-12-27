@@ -90,13 +90,17 @@ describe('agent wallet: preparing and confirming a payment', () => {
     ...over,
   });
 
-  const build = (over: { earlier?: any; payment?: any } = {}) => {
+  const build = (over: { earlier?: any; payment?: any; otherTerms?: boolean } = {}) => {
     const prisma: any = {
       wallet: { findUnique: jest.fn(async () => wallet) },
       walletPayment: {
-        findFirst: jest.fn(async ({ where }: any) =>
-          where.id ? (over.payment ?? null) : (over.earlier ?? null),
-        ),
+        // A repeat derives the same nonce, so the earlier row is found by it;
+        // `otherTerms` keeps the row's own nonce: found by the key alone.
+        findFirst: jest.fn(async ({ where }: any) => {
+          if (where.id) return over.payment ?? null;
+          if (!over.earlier) return null;
+          return over.otherTerms ? over.earlier : { ...over.earlier, nonce: where.OR[0].nonce };
+        }),
         updateMany: jest.fn(async () => ({ count: 1 })),
         update: jest.fn(async ({ where, data }: any) => ({ ...prepared(), ...where, ...data })),
         create: jest.fn(async ({ data }: any) => ({ ...prepared(), id: 'p-new', ...data })),
@@ -277,6 +281,40 @@ describe('agent wallet: preparing and confirming a payment', () => {
       expect(result.payment.confirm).toBe(
         'POST /v1/agent-wallet/payments/p-new/confirm { "stamp": "<X-Stamp value>" }',
       );
+    });
+
+    it('the same key on other terms is 409 operation_conflict, whatever became of the first, and nothing is written', async () => {
+      for (const status of ['paid', 'signing', 'refused', 'expired', 'prepared']) {
+        const { service, prisma } = build({ earlier: prepared({ status }), otherTerms: true });
+
+        const error: any = await service.prepare(DID, input()).then(
+          () => null,
+          (e) => e,
+        );
+
+        expect(error.getStatus()).toBe(409);
+        expect(error.getResponse()).toMatchObject({ code: 'operation_conflict' });
+        expect(prisma.walletPayment.findFirst.mock.calls[0][0].where.OR[1]).toEqual({
+          operationHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        });
+        expect(prisma.walletPayment.updateMany).not.toHaveBeenCalled();
+        expect(prisma.walletPayment.update).not.toHaveBeenCalled();
+        expect(prisma.walletPayment.create).not.toHaveBeenCalled();
+      }
+    });
+
+    it('two requests under one key at once: the one the index refuses is 409 operation_conflict', async () => {
+      const { service, prisma } = build();
+      prisma.walletPayment.create.mockRejectedValueOnce(
+        Object.assign(new Error('unique'), { code: 'P2002' }),
+      );
+
+      const error: any = await service.prepare(DID, input()).then(
+        () => null,
+        (e) => e,
+      );
+
+      expect(error.getResponse()).toMatchObject({ code: 'operation_conflict' });
     });
 
     it('a payment under the same key that was never made is prepared again in its own row', async () => {

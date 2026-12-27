@@ -1471,6 +1471,8 @@ model WalletPayment {
   validBefore DateTime @map("valid_before") @db.Timestamptz(6)
   /// The exact Turnkey request body the agent's key stamps.
   request     String   @db.Text
+  /// SHA-256 of the wallet id and the operation key: one key, one payment. Absent on rows from before it.
+  operationHash String? @unique @map("operation_hash") @db.VarChar(64)
   /// prepared | signing | paid | refused | failed | expired
   status      String   @default("prepared") @db.VarChar(20)
   httpStatus  Int?     @map("http_status")
@@ -1529,7 +1531,7 @@ model WalletAgent {
 /// A payment an agent made from the wallet: the x402 authorization billing
 /// signed for it, where it went and how the seller answered.
 model WalletAgentPayment {
-  /// SHA-256 of the wallet id and MCP operation key. Absent on HTTP and pre-migration rows.
+  /// SHA-256 of the wallet id and the operation key: one key, one payment. Absent on rows from before it.
   operationHash String? @unique @map("operation_hash") @db.VarChar(64)
   id          String      @id @default(uuid()) @db.Uuid
   agentId     String      @map("agent_id") @db.Uuid

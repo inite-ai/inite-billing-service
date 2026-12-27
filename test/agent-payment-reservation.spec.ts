@@ -26,6 +26,7 @@ jest.mock('../src/adapters/crypto/crypto-config', () => ({
 }));
 
 import { getAddress } from 'viem';
+import { operationHash } from '../src/wallet/payment-binding';
 import { AgentPaymentsService, PaymentRefused } from '../src/wallet/agent-payments.service';
 import * as relayerModule from '../src/adapters/crypto/x402/relayer';
 import { usdcAddress } from '../src/adapters/crypto/x402/protocol';
@@ -153,7 +154,7 @@ describe('agent payments: the reservation and what precedes the signature', () =
     expect(lockFundingWallet).toHaveBeenCalledWith(prisma, 'w1');
     expect(prisma.walletAgentPayment.create.mock.calls[0][0].data).toMatchObject({
       agentId: 'a1',
-      operationHash: null,
+      operationHash: operationHash('w1', KEY),
       url: 'https://shop.example/article',
       merchant: 'https://shop.example',
       payTo: SHOP,
@@ -198,6 +199,36 @@ describe('agent payments: the reservation and what precedes the signature', () =
     expect((service as any).signPayload).not.toHaveBeenCalled();
   });
 
+  it('the same key on other terms is refused with operation_conflict and nothing is signed', async () => {
+    // The key's row, found by the key: its nonce is of the terms it was made on.
+    for (const status of ['paid', 'signing', 'refused', 'expired']) {
+      const { service, prisma } = build();
+      prisma.walletAgentPayment.findFirst.mockImplementation(async () => ({
+        id: 'p1',
+        agentId: 'a1',
+        status,
+        operationHash: operationHash('w1', KEY),
+        nonce: `0x${'ee'.repeat(32)}`,
+        validBefore: new Date(Date.now() + 60_000),
+      }));
+      (callSeller as jest.Mock).mockReset();
+      (callSeller as jest.Mock).mockResolvedValueOnce({ status: 402, headers: {}, body: '' });
+
+      const error = await refusal(pay(service));
+
+      expect(error.reason).toBe('operation_conflict');
+      expect(prisma.walletAgentPayment.findFirst.mock.calls[0][0].where.OR).toEqual([
+        { nonce: expect.any(String) },
+        { operationHash: operationHash('w1', KEY) },
+      ]);
+      expect((service as any).signPayload).not.toHaveBeenCalled();
+      expect(prisma.walletAgentPayment.create).not.toHaveBeenCalled();
+      expect(prisma.walletAgentPayment.update).not.toHaveBeenCalled();
+      expect(prisma.walletAgentPayment.updateMany).not.toHaveBeenCalled();
+      expect(callSeller).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('a payment that expired under the same key takes its room again in its own row', async () => {
     const { service, prisma } = build();
     prisma.walletAgentPayment.findFirst.mockImplementation(async ({ where }: any) => ({
@@ -215,7 +246,11 @@ describe('agent payments: the reservation and what precedes the signature', () =
     expect(prisma.walletAgentPayment.create).not.toHaveBeenCalled();
     const retake = prisma.walletAgentPayment.update.mock.calls[0][0];
     expect(retake.where).toEqual({ id: 'p1' });
-    expect(retake.data).toMatchObject({ status: 'signing', operationHash: null, error: null });
+    expect(retake.data).toMatchObject({
+      status: 'signing',
+      operationHash: operationHash('w1', KEY),
+      error: null,
+    });
     expect(retake.data.createdAt).toBeInstanceOf(Date);
     expect(retake.data.validBefore.getTime()).toBeGreaterThan(Date.now());
   });

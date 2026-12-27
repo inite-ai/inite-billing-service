@@ -240,6 +240,11 @@ const SPECIFIC = {
     title: 'Idempotency key reused',
     what: 'This idempotency key was already used for a different request: another transition of the commitment, or a charge or hold on other terms. Use a new key.',
   },
+  operation_conflict: {
+    status: 409,
+    title: 'Operation key belongs to another payment',
+    what: 'This operationKey was already used in this wallet for a payment on other terms (another amount, payee, asset or request). Nothing was signed. Check the outcome of that payment; a different purchase needs a new key.',
+  },
   invalid_tier: {
     status: 400,
     title: 'Invalid tier',
