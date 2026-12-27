@@ -297,8 +297,10 @@ export class WalletAgentsService {
 
   /**
    * USDC an agent has committed since a moment: payments signed and not
-   * known to have lapsed. A payment the seller refused still counts while its
-   * authorization can be used; after that it counts only if it was used.
+   * known to have lapsed. A payment the seller refused counts until the
+   * chain says its authorization expired unused (`expired`, set by the
+   * reconcile of AgentPaymentReservations). The end of its window alone
+   * does not free its room: the transfer may be on chain and not read yet.
    */
   async spentSince(
     agentId: string,
@@ -309,10 +311,7 @@ export class WalletAgentsService {
       where: {
         agentId,
         createdAt: { gte: since },
-        OR: [
-          { status: { in: ['signing', 'paid'] } },
-          { status: 'refused', validBefore: { gt: new Date() } },
-        ],
+        status: { in: ['signing', 'paid', 'refused'] },
       },
       select: { valueRaw: true },
     });

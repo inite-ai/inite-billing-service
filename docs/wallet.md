@@ -119,7 +119,7 @@ An agent pays from the wallet only after two approvals by the person:
 5. Billing repeats the request with `PAYMENT-SIGNATURE` (v2) or `X-PAYMENT`
    (v1) and returns the site's answer. The seller settles on chain.
 
-A payment the site refused stays counted until its authorization expires. After that, billing asks the chain whether it was used and marks it `paid` or `expired`.
+When the site does not answer with success, billing asks the chain at once whether the authorization was used. If it was, the payment is `paid` and the answer says `paid.delivered: false`: the money moved and the site's answer did not arrive, so the agent repeats the request under the same `operationKey` or takes it up with the site, and does not pay again under a new key. Otherwise the payment is `refused` and stays counted against the limits until the chain says it can no longer be used: the nonce is unused in a block whose own time is two minutes past the end of the authorization. Then it is `expired` and counted no longer; found used, it is `paid`. A chain that cannot be read decides nothing, and the payment keeps its room.
 
 **Repeating a payment.** Supply one `operationKey` per intended purchase. With a key (16 to 128 characters) the nonce is a digest of the agent, the wallet, the method, the URL, the body, the asset, the payee, the amount and the key (`src/wallet/payment-binding.ts`). The same request under the same key signs the same nonce, which USDC settles once; billing finds the first payment's row, counts it once, and answers `paid.replayed: true` when it was already paid. Anything that differs is another nonce, so a key cannot be carried over to a different purchase. An agent that may retry sends a key.
 
