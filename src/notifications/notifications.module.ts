@@ -7,9 +7,16 @@ import { NotificationsService } from './notifications.service';
 import { EmailService } from './email.service';
 import { UserContactService } from './user-contact.service';
 import { ContactCaptureInterceptor } from './contact-capture.interceptor';
+import { SendingSettingsService } from './sending-settings.service';
+import { SendingAdminController } from './sending-admin.controller';
+import { AccessModule } from '../access/access.module';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
   imports: [
+    // AccessStore: the sending switches live in the shared store. AuthModule: the admin route's guards.
+    AccessModule,
+    AuthModule,
     BullModule.registerQueue({
       name: 'notifications',
       defaultJobOptions: {
@@ -21,16 +28,23 @@ import { ContactCaptureInterceptor } from './contact-capture.interceptor';
       },
     }),
   ],
-  controllers: [NotificationsController, ResendWebhookController],
+  controllers: [NotificationsController, ResendWebhookController, SendingAdminController],
   providers: [
     NotificationsService,
     EmailService,
+    SendingSettingsService,
     UserContactService,
     {
       provide: APP_INTERCEPTOR,
       useClass: ContactCaptureInterceptor,
     },
   ],
-  exports: [NotificationsService, EmailService, UserContactService, BullModule],
+  exports: [
+    NotificationsService,
+    EmailService,
+    SendingSettingsService,
+    UserContactService,
+    BullModule,
+  ],
 })
 export class NotificationsModule {}

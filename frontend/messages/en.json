@@ -1193,6 +1193,23 @@
       "journeyLoadFailed": "Could not load this journey"
     },
     "outreach": {
+      "sending": {
+        "title": "Sending",
+        "emailLabel": "NOTIFICATIONS_EMAIL_ENABLED",
+        "outreachLabel": "OUTREACH_ENABLED",
+        "on": "On",
+        "off": "Off",
+        "emailHelpOn": "Email is handed to the mail provider.",
+        "emailHelpOff": "No email goes out. A queued email is marked skipped (email_disabled) and is not sent later.",
+        "outreachHelpOn": "The sweep queues outreach messages: abandoned checkout, payment recovery, win-back, trial ending.",
+        "outreachHelpOff": "No outreach message is queued. One already queued is skipped (kill_switch).",
+        "outreachWithoutEmail": "Outreach is on and email is off: messages are written and appear in the app, and no email is sent.",
+        "notShared": "There is no shared store (REDIS_URL): these settings live in one process and are off again after a restart.",
+        "onConfirm": "Turning this on starts sending to customers. Turn it on?",
+        "save": "Save",
+        "saved": "Settings saved",
+        "saveFailed": "Could not save the settings"
+      },
       "title": "AI Outreach",
       "converted": "Converted",
       "skipped": "Skipped",

@@ -121,7 +121,7 @@ An agent pays from the wallet only after two approvals by the person:
 
 When the site does not answer with success, billing asks the chain at once whether the authorization was used. If it was, the payment is `paid` and the answer says `paid.delivered: false`: the money moved and the site's answer did not arrive, so the agent repeats the request under the same `operationKey` or takes it up with the site, and does not pay again under a new key. Otherwise the payment is `refused` and stays counted against the limits until the chain says it can no longer be used: the nonce is unused in a block whose own time is two minutes past the end of the authorization. Then it is `expired` and counted no longer; found used, it is `paid`. A chain that cannot be read decides nothing, and the payment keeps its room.
 
-**Repeating a payment.** Supply one `operationKey` per intended purchase. With a key (16 to 128 characters) the nonce is a digest of the agent, the wallet, the method, the URL, the body, the asset, the payee, the amount and the key (`src/wallet/payment-binding.ts`). The same request under the same key signs the same nonce, which USDC settles once; billing finds the first payment's row, counts it once, and answers `paid.replayed: true` when it was already paid. Anything that differs is another nonce, so a key cannot be carried over to a different purchase. An agent that may retry sends a key.
+**Repeating a payment: one key, one payment.** Supply one `operationKey` per intended purchase. With a key (16 to 128 characters) the nonce is a digest of the agent, the wallet, the method, the URL, the body, the asset, the payee, the amount and the key (`src/wallet/payment-binding.ts`). The same request under the same key signs the same nonce, which USDC settles once; billing finds the first payment's row, counts it once, and answers `paid.replayed: true` when it was already paid. The wallet also remembers the key itself (a digest of the wallet and the key). A repeat under the same key on other terms (another amount, payee or asset, another method, URL or body, or another agent of the same wallet) is refused with `operation_conflict` and nothing is signed, whatever became of the first payment: a seller that names another price on the repeat is asking for another payment, and the key was given for one. Check the outcome of the first payment; a different purchase needs a new key. Keys used before this rule are known by their nonce only.
 
 **Payees.** With `payees` in the approval, the agent's Turnkey policy also requires `message['to']` to be one of them (at most 10), so the key cannot sign a transfer to another address whatever billing does.
 
@@ -178,11 +178,12 @@ Checkout, personal withdrawals and self-owned agent wallets are separate.
 Each agent still needs its own approval. A refusal reports
 `over_wallet_daily_limit` or `over_wallet_monthly_limit`.
 
-Use a fresh MCP operation key for each new purchase. Billing stores a
-wallet-scoped digest with new MCP reservations. Another agent attempting
-to sign the same key gets `operation_conflict`, even if the terms changed.
-Older rows only have nonce evidence. A replacement needs separate seller
-authorization to recover a result. Sharing the payer grants no such access.
+Use a fresh operation key for each new purchase, on `pay` and on
+`sign_tool_payment` alike. Billing stores a wallet-scoped digest of the key
+with every new reservation. Another agent attempting to sign the same key
+gets `operation_conflict`, even if the terms changed. Older rows only have
+nonce evidence. A replacement needs separate seller authorization to recover
+a result. Sharing the payer grants no such access.
 
 ### Person API for agents
 
@@ -199,7 +200,7 @@ An AI agent with no person behind it can hold money too.
 
 - **Identity.** It registers with INITE Auth on its own (RFC 7591, `private_key_jwt` with an inline P-256 `jwks`, grant `client_credentials`). Its tokens carry `sub = did:web:<auth host>:agents:dcr_<id>`, and the DID document at `<issuer>/agents/dcr_<id>/did.json` publishes its key. Auth never reaps such clients as unused.
 - **Wallet.** `POST /v1/agent-wallet` with a token for `<billing>/v1/agent-wallet` (aud) and no `act`. Billing reads the key from the DID document (from the issuer only) and opens a sub-organization whose only root user is that key as a Turnkey API key (`API_KEY_CURVE_P256`). `wallets.owner_key` holds it; `credential_id` is null.
-- **Paying.** `POST /v1/agent-wallet/payments { url, maxAmount, method?, headers?, body?, operationKey }` asks the seller, reads its x402 terms (exact, USDC on Base), checks `maxAmount` and the balance, and stores a `wallet_payments` row with the exact `SIGN_RAW_PAYLOAD_V2` body. The agent stamps it (X-Stamp, `SIGNATURE_SCHEME_TK_API_P256`); `…/confirm { stamp }` checks the stamp's key is the owner key, submits it unchanged, and repeats the seller's request with the signed payment. One prepared payment at a time; it expires with the authorization (≤10 min).
+- **Paying.** `POST /v1/agent-wallet/payments { url, maxAmount, method?, headers?, body?, operationKey }` asks the seller, reads its x402 terms (exact, USDC on Base), checks `maxAmount` and the balance, and stores a `wallet_payments` row with the exact `SIGN_RAW_PAYLOAD_V2` body. The agent stamps it (X-Stamp, `SIGNATURE_SCHEME_TK_API_P256`); `…/confirm { stamp }` checks the stamp's key is the owner key, submits it unchanged, and repeats the seller's request with the signed payment. One prepared payment at a time; it expires with the authorization (≤10 min). One `operationKey` is one payment here too: the same key on other terms answers 409 `operation_conflict` (RFC 9457) and prepares nothing.
 - **Withdrawals** use the same endpoints as a person's (`/v1/agent-wallet/withdrawals`), with the key stamp instead of the passkey's.
 - Billing holds no key to these wallets, unless the agent asks INITE to keep it: `POST /v1/agent-wallet { custody: "inite" }`, or by default for an agent whose DID document has no P-256 key (registered with a client secret). Then billing makes the owner key (`wallets.owner_private_key`, kept like the agents' Turnkey keys and the relayer key) and stamps the agent's payments and withdrawals itself; `POST /payments` and `/withdrawals` are one call. No limits apply beyond the balance.
 - MCP: `/mcp/wallet` takes a self-agent's token too (aud = the wallet resource, no `act`, no scope needed) and serves `wallet` (opens on first call), `pay`, `pay_confirm`, `withdraw`.
@@ -334,11 +335,12 @@ price.
   checked against the maximum, and the whole maximum counts against the day
   and month, whatever the seller settles. The answer to `pay` says
   `basis: "max"` and, when the seller reports it, `settled`: what it took.
-- **One key, one payment of each kind.** Under an `operationKey` the nonce
-  is the request's own digest, and the scheme is part of it. An exact payment
-  and one priced as a maximum spend nonces in different contracts, so the
-  same request paid both ways is two payments, each recorded and counted
-  against the limits.
+- **One key, one payment.** Under an `operationKey` the nonce is the
+  request's own digest, and the scheme is part of it: an exact payment and
+  one priced as a maximum spend nonces in different contracts. A key belongs
+  to the first payment made under it, so the same request priced the other
+  way under the same key is refused with `operation_conflict`; it needs a
+  key of its own.
 - **An agent in a person's wallet** signs with a key whose Turnkey policy
   the person approved. A policy from an approval made while the switch was
   off allows exact payments only; the agent is told `upto_not_approved` and

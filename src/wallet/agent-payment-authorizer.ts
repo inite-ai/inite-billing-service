@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import type { Wallet, WalletAgent } from '@prisma/client';
 import { formatUnits, type PublicClient } from 'viem';
@@ -6,7 +5,7 @@ import { Authorization, usdcAddress } from '../adapters/crypto/x402/protocol';
 import { boundNonce as termsNonce } from '../mcp/paid-calls';
 import { AgentLimits, usdc } from './agent-limits';
 import { AgentPaymentReservations } from './agent-payment-reservations';
-import { boundNonce } from './payment-binding';
+import { boundNonce, operationHash } from './payment-binding';
 import { PaymentRefused, assertPayee } from './payment-refusal';
 import { UptoPlan, planUpto, uptoPayloads } from './upto-pay';
 import { WalletAgentsService } from './wallet-agents.service';
@@ -149,12 +148,7 @@ export class AgentPaymentAuthorizer {
     }
     await this.reservations.reconcile(wallet);
     const { payment, replayed } = await this.reservations.reserve(agent, limits, {
-      operationHash:
-        call.method === 'MCP'
-          ? createHash('sha256')
-              .update(JSON.stringify([wallet.id, call.key]))
-              .digest('hex')
-          : null,
+      operationHash: operationHash(wallet.id, call.key),
       url,
       terms,
       authorization,

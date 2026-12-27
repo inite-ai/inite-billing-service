@@ -209,22 +209,36 @@ describe('agent payments: the approval, the record and the chain (integration)',
       expect(await rows()).toHaveLength(3);
     });
 
-    // docs/wallet.md, "Repeating a payment": the key is part of the nonce and
-    // so are the terms. A seller that asks another amount on the repeat is
-    // asking for another payment, and gets one, within maxAmount and the limits.
-    it('the same key and another price is another payment: a second nonce, counted', async () => {
+    // One key is one payment. A seller that asks another amount on the repeat
+    // is asking for another payment, and under the same key it gets none.
+    it('the same key and another price is refused: nothing signed, nothing more counted', async () => {
       seller = (nonce) => {
         chain.used.add(nonce);
         throw LOST;
       };
       await pay('purchase-0000000001');
       price = 1_100_000n;
-      const again = await pay('purchase-0000000001');
 
-      expect(again.paid).not.toHaveProperty('replayed');
-      expect(new Set(arrived).size).toBe(2);
-      expect(await rows()).toMatchObject([{ valueRaw: '1000000' }, { valueRaw: '1100000' }]);
-      expect(await spentToday()).toBe('2.1');
+      await expect(pay('purchase-0000000001')).rejects.toMatchObject({
+        reason: 'operation_conflict',
+      });
+      await expect(pay('purchase-0000000001', '/another')).rejects.toMatchObject({
+        reason: 'operation_conflict',
+      });
+
+      expect(signer).toHaveBeenCalledTimes(1);
+      expect(arrived).toHaveLength(1);
+      expect(await rows()).toMatchObject([{ valueRaw: '1000000', status: 'paid' }]);
+      expect(await spentToday()).toBe('1');
+
+      // The same request on the first terms is still the first payment.
+      price = 1_000_000n;
+      seller = () => REFUSED;
+      expect((await pay('purchase-0000000001')).paid).toMatchObject({ replayed: true });
+      // And the purchase at the new price is made under a key of its own.
+      price = 1_100_000n;
+      seller = () => OK;
+      expect((await pay('purchase-0000000002')).paid).toMatchObject({ amount: '1.1' });
     });
   });
 

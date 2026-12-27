@@ -71,8 +71,8 @@ Key groups (see `env.example` for the full annotated list):
 | Core | `DATABASE_URL`, `REDIS_URL`, `PORT` | defaults match docker-compose |
 | Auth | `AUTH_SERVICE_URL` + `JWT_ISSUER` (+ `JWT_AUDIENCE`), or `JWT_SECRET` in dev | RS256 via `{AUTH_SERVICE_URL}/.well-known/jwks.json`; `JWT_ISSUER` is the signed `iss` (`https://auth-api.inite.ai` for INITE's own Auth). Rules: [Triad token contract](https://github.com/inite-ai/inite-triad/blob/main/docs/compatibility.md) |
 | Anthropic | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | model defaults to `claude-sonnet-4-5` |
-| Email | `RESEND_API_KEY`, `EMAIL_FROM`, `NOTIFICATIONS_EMAIL_ENABLED` | email is **off** by default |
-| Outreach | `OUTREACH_ENABLED`, `OUTREACH_TRIGGERS`, `OUTREACH_MAX_PER_USER_7D` | off by default |
+| Email | `RESEND_API_KEY`, `EMAIL_FROM` | email is **off** until an operator turns on `NOTIFICATIONS_EMAIL_ENABLED` at `/admin/outreach` (a runtime setting, not an env var) |
+| Outreach | `OUTREACH_TRIGGERS`, `OUTREACH_MAX_PER_USER_7D` | off until an operator turns on `OUTREACH_ENABLED` at `/admin/outreach` (a runtime setting, not an env var) |
 | Embeddings | `OPENAI_API_KEY`, `EMBEDDINGS_ENABLED` | off by default; ILIKE fallback |
 | Risk | `RISK_BLOCKING_ENABLED`, `RISK_*` thresholds | monitor-only by default |
 

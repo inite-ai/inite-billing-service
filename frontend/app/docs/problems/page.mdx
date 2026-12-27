@@ -155,6 +155,7 @@ is the same number of seconds. `limit` is one of `requests_per_hour`, `requests_
 | `cancel_window_closed` | 409 | Cancel window closed | The time in which the commitment could be cancelled has passed. |
 | `cancel_limit` | 409 | Cancel limit reached | Too many stakes were cancelled in the last 30 days. |
 | `idempotency_key_reused` | 409 | Idempotency key reused | This idempotency key was already used for a different request: another transition of the commitment, or a charge or hold on other terms. Use a new key. |
+| `operation_conflict` | 409 | Operation key belongs to another payment | This `operationKey` was already used in this wallet for a payment on other terms (another amount, payee, asset or request). Nothing was signed. Check the outcome of that payment; a different purchase needs a new key. |
 | `invalid_tier` | 400 | Invalid tier | The product is not a stake offer, or has no such tier. |
 | `invalid_ends_at` | 400 | Invalid end time | The promise must end within the shortest and longest time the offer allows. |
 | `unknown_charity` | 400 | Unknown charity | The offer does not list this charity. |
