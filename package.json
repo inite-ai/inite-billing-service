@@ -54,7 +54,8 @@
     "mcp:build": "npm --prefix mcp run build",
     "demo:paid-call": "ts-node --transpile-only scripts/paid-call-demo.ts",
     "paid-call:live": "ts-node --transpile-only scripts/paid-call-live.ts",
-    "x402:check-upto": "ts-node --transpile-only scripts/x402-upto-onchain-check.ts"
+    "x402:check-upto": "ts-node --transpile-only scripts/x402-upto-onchain-check.ts",
+    "wallet:chain-report": "ts-node --transpile-only scripts/agent-payments-chain-report.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

@@ -6,6 +6,7 @@ import { WalletController } from './wallet.controller';
 import { WalletService } from './wallet.service';
 import { WalletAgentsService } from './wallet-agents.service';
 import { AgentPaymentsService } from './agent-payments.service';
+import { AgentPaymentsSweeper } from './agent-payments.sweeper';
 import { AgentTokenGuard } from './agent-token.guard';
 import { WalletMcpController } from './wallet-mcp.controller';
 import { WalletMerchantsService } from './wallet-merchants.service';
@@ -43,6 +44,7 @@ import { FundAddressLimitGuard } from './fund-address-limit.guard';
     WalletService,
     WalletAgentsService,
     AgentPaymentsService,
+    AgentPaymentsSweeper,
     WalletMerchantsService,
     AgentTokenGuard,
     FundAddressLimitGuard,

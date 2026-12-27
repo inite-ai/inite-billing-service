@@ -125,6 +125,18 @@ When the site does not answer with success, billing asks the chain at once wheth
 
 **Payees.** With `payees` in the approval, the agent's Turnkey policy also requires `message['to']` to be one of them (at most 10), so the key cannot sign a transfer to another address whatever billing does.
 
+### The record and the chain
+
+Billing's rows for agent payments (`wallet_agent_payments` for an agent in a person's wallet, `wallet_payments` for an agent's own wallet) are compared with Base every minute (`src/wallet/agent-payments.sweeper.ts`), a batch of 25 of each kind at a time. The check reads the chain and changes rows; it signs and sends nothing.
+
+- **A row with no end** (`signing`, `refused`) whose window is over becomes `paid` when its nonce is spent, or `expired` when it is unused in a block whose time is two minutes past the window. It no longer waits for the wallet's next payment, and an agent's own wallet, which had no such check, gets the same.
+- **A `paid` row with no transaction** is looked up once, after its window: the transfer that spent its nonce is written on the row. If the nonce is unused and can no longer be used, the row is left `paid` and an operator item `agent_payment_not_on_chain` is written: the seller answered with success and took nothing. If the USDC nonce is spent and no transfer of that amount to that payee is found for a payment made in the last two hours, the item is `agent_payment_spent_without_transfer`.
+- **An `expired` row** is looked up once: a spent nonce makes it `paid`, which is what the limits must count, with an operator item `agent_payment_expired_but_spent`.
+
+Operator items are read at `GET /v1/admin/operator-items`, one per payment. A chain that does not answer decides nothing; the row is looked at again a minute later. The check has no settings: it is on wherever the wallet is.
+
+**The whole picture at once.** `npm run wallet:chain-report` (`scripts/agent-payments-chain-report.ts`) prints, as JSON, every agent payment against Base: counts by ledger, recorded status and verdict, the USDC recorded as paid, the part of it the chain does not show, what the chain shows spent and the ledger does not call paid, and the rows that disagree (ids, nonces, addresses, amounts). It is read-only: its one database connection is set read-only before the first query, and on chain it calls view functions. It takes `DATABASE_URL`, optionally `BASE_RPC_URL` (otherwise the RPC in the crypto settings) and `--since <date>`.
+
 ### Stopping an agent
 
 - **Revoke** in the account erases the agent's key in billing, so it can sign
