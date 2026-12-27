@@ -95,8 +95,8 @@ Everything optional ships **dark**. Enable in this order (full detail and verifi
 
 | Flag | Default | Turns on |
 |---|---|---|
-| `NOTIFICATIONS_EMAIL_ENABLED` | `false` | outgoing email (needs Resend + verified domain) |
-| `OUTREACH_ENABLED` | `false` | AI dunning / win-back / abandoned-checkout |
+| `NOTIFICATIONS_EMAIL_ENABLED` | off | outgoing email (needs Resend + verified domain). A runtime setting: turn it on at `/admin/outreach`, not in the environment |
+| `OUTREACH_ENABLED` | off | AI dunning / win-back / abandoned-checkout. A runtime setting: turn it on at `/admin/outreach`, not in the environment |
 | `EMBEDDINGS_ENABLED` | `false` | semantic product search (needs `OPENAI_API_KEY`) |
 | `RISK_BLOCKING_ENABLED` | `false` | risk scoring **blocks** (monitor-only until then) |
 | `RECS_LLM_EXPLAIN` | `false` | LLM explanations on recommendations |

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { UnrecoverableError } from 'bullmq';
+import { SendingSettingsService } from './sending-settings.service';
 
 export interface SendEmailInput {
   to: string;
@@ -20,14 +21,15 @@ export interface SendEmailResult {
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
 
-  constructor(private readonly config: ConfigService) {}
-
-  get enabled(): boolean {
-    return this.config.get('NOTIFICATIONS_EMAIL_ENABLED') === 'true';
-  }
+  constructor(
+    private readonly config: ConfigService,
+    private readonly settings: SendingSettingsService,
+  ) {}
 
   async send(input: SendEmailInput): Promise<SendEmailResult> {
-    if (!this.enabled) {
+    // The runtime setting, not an environment variable. When it cannot be
+    // read at all this throws, and the job is tried again.
+    if (!(await this.settings.emailEnabled())) {
       this.logger.log(`Email disabled (NOTIFICATIONS_EMAIL_ENABLED) — skipping "${input.subject}"`);
       return { skipped: true };
     }

@@ -211,6 +211,7 @@ never reach an executed action or a success claim. Never part of `npm test`.
   cached 6h + throttled 5/min, chat throttled 10/min + a per-person hourly/daily budget of requests and
   tokens (limits on `/admin/access`) + 5-iteration tool loop,
   embeddings are content-hashed and cost fractions of a cent per catalog.
-- Kill switches: `OUTREACH_ENABLED`, `NOTIFICATIONS_EMAIL_ENABLED`,
+- Kill switches: `OUTREACH_ENABLED` and `NOTIFICATIONS_EMAIL_ENABLED` (runtime
+  settings, changed at `/admin/outreach` without a restart),
   `EMBEDDINGS_ENABLED`, `RECS_LLM_EXPLAIN`, `RISK_BLOCKING_ENABLED` — all
   default **off**; see [operations.md](operations.md) for the rollout order.

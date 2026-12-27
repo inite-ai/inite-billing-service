@@ -80,6 +80,7 @@ describe('outreach job id', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
       queue,
     );
     const key = `dunning:${SUB}:${PERIOD_END}:d3`;

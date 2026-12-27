@@ -224,14 +224,38 @@ Everything new ships **dark**. Recommended enable order:
 | Step | Flag(s) | Prerequisites | Verify |
 |---|---|---|---|
 | 1. Assistant | `ANTHROPIC_API_KEY` (+`ANTHROPIC_MODEL`) | — | chat streams in dashboard; `assistant_tool_calls` rows appear |
-| 2. Email | `NOTIFICATIONS_EMAIL_ENABLED=true`, `RESEND_API_KEY`, `EMAIL_FROM` | Resend account, domain verified (SPF+DKIM), `RESEND_WEBHOOK_SECRET` + webhook `POST /v1/notifications/webhooks/resend` | `POST /v1/admin/outreach/test-email` lands in an inbox; delivery status flips to `delivered` |
-| 3. Outreach | `OUTREACH_ENABLED=true`, `OUTREACH_TRIGGERS=abandoned_checkout` | step 2 | `/admin/outreach` shows sends; then add `dunning,winback,trial_ending` |
+| 2. Email | `RESEND_API_KEY`, `EMAIL_FROM`, then `NOTIFICATIONS_EMAIL_ENABLED` on at `/admin/outreach` | Resend account, domain verified (SPF+DKIM), `RESEND_WEBHOOK_SECRET` + webhook `POST /v1/notifications/webhooks/resend` | `POST /v1/admin/outreach/test-email` lands in an inbox; delivery status flips to `delivered` |
+| 3. Outreach | `OUTREACH_TRIGGERS=abandoned_checkout`, then `OUTREACH_ENABLED` on at `/admin/outreach` | step 2 | `/admin/outreach` shows sends; then add `dunning,winback,trial_ending` |
 | 4. Embeddings | `EMBEDDINGS_ENABLED=true`, `OPENAI_API_KEY` | pgvector live | `GET /v1/products/search?q=` returns scored results |
 | 5. Risk blocking | `RISK_BLOCKING_ENABLED=true` | weeks of monitor-only data; check false-positive rate in `/admin/risk/stats` | flagged checkouts blocked |
 | optional | `RECS_LLM_EXPLAIN=true` | — | offer cards show one-line explanations |
 
 Kill switches work instantly — flipping a flag off stops the surface without
-redeploys (env change + restart).
+redeploys (env change + restart). Email and outreach are runtime settings: no
+restart either, see below.
+
+## Sending switches (`NOTIFICATIONS_EMAIL_ENABLED`, `OUTREACH_ENABLED`)
+
+Whether email goes out and whether the outreach sweep runs are runtime settings, changed on
+`/admin/outreach` (or `PUT /v1/admin/notifications/settings`, operator only), not environment
+variables. Both are off until an operator turns them on.
+
+| Setting | Off (default) | On |
+|---|---|---|
+| `NOTIFICATIONS_EMAIL_ENABLED` | A queued email is marked `skipped` (`email_disabled`); nothing is handed to the mail provider. It is not sent later. | Email is handed to the provider (`RESEND_API_KEY` and `EMAIL_FROM` must be set). |
+| `OUTREACH_ENABLED` | The sweep queues nothing; a message already queued is skipped as `kill_switch`. | The sweep queues messages for the triggers in `OUTREACH_TRIGGERS`. |
+
+- The environment variables of the same names are no longer read. An installation that had them
+  set to `true` sends nothing after it upgrades until an operator turns the settings on: do that
+  right after the deploy. Email queued in between is marked `skipped` and is not sent afterwards.
+- Each process re-reads the settings when its copy is older than 15 s, so a change reaches every
+  instance within that time (at once on the instance that took the change).
+- The settings are kept in Redis. If they cannot be read, the last value read stays in force. A
+  process that has never read them does not assume off: the email or outreach job fails and is
+  retried, and the outreach sweep waits for its next run. Without `REDIS_URL` the settings live
+  in the one process and are off again after a restart.
+- A change is recorded as a `setting.changed` security event per switch (old and new value) and
+  logged: `sending settings set: NOTIFICATIONS_EMAIL_ENABLED=true OUTREACH_ENABLED=false`.
 
 ## Old error members (`PROBLEM_LEGACY_MEMBERS`)
 
