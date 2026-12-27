@@ -296,9 +296,12 @@ Run this loop with the human; explain each step in plain language.
   model `@@schema("billing")`; raw SQL prefixes tables with `billing.`;
   `$transaction` for multi-step writes.
 - **DTOs** validated with class-validator (global `ValidationPipe`).
-- **Feature flags default off** (`OUTREACH_ENABLED`, `RISK_BLOCKING_ENABLED`,
-  `EMBEDDINGS_ENABLED`, `NOTIFICATIONS_EMAIL_ENABLED`…): new subsystems ship
-  dark; document new env vars in `env.example`.
+- **Feature flags default off** (`RISK_BLOCKING_ENABLED`,
+  `EMBEDDINGS_ENABLED`…): new subsystems ship dark; document new env vars in
+  `env.example`. A switch an operator turns is a runtime setting kept in the
+  shared store and changed in the admin console, not an env var:
+  `OUTREACH_ENABLED` and `NOTIFICATIONS_EMAIL_ENABLED` are
+  (`src/notifications/sending-settings.service.ts`, `/admin/outreach`).
 - **AI surfaces**: LLM-triggered writes go through `src/assistant/actions/`
   (confirm before execute); no PII in prompts; new assistant behaviour gets a
   golden dialog in `test/eval/golden/dialogs.json`.

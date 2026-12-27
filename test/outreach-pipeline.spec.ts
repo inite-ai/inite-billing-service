@@ -15,6 +15,7 @@ describe('outreach pipeline', () => {
   let funnel: any;
   let generator: any;
   let queue: any;
+  let settings: { outreachEnabled: jest.Mock };
   let service: OutreachService;
 
   const NOW = new Date('2026-03-10T12:00:00Z').getTime();
@@ -61,7 +62,8 @@ describe('outreach pipeline', () => {
       order: { findUnique: jest.fn().mockResolvedValue(order()) },
       subscription: { findUnique: jest.fn().mockResolvedValue(subscription()) },
     };
-    config = { OUTREACH_ENABLED: 'true', FRONTEND_URL: 'https://billing.example.com' };
+    config = { FRONTEND_URL: 'https://billing.example.com' };
+    settings = { outreachEnabled: jest.fn().mockResolvedValue(true) };
     notifications = {
       notify: jest.fn().mockResolvedValue([
         { id: 'n-app', channel: 'in_app' },
@@ -88,6 +90,7 @@ describe('outreach pipeline', () => {
       contacts,
       funnel,
       generator,
+      settings as any,
       queue,
     );
   });
@@ -109,10 +112,25 @@ describe('outreach pipeline', () => {
     });
 
     it('is skipped while outreach is switched off, before anything is read', async () => {
-      config.OUTREACH_ENABLED = 'false';
+      settings.outreachEnabled.mockResolvedValue(false);
       await service.processOne('out-1');
       expect(prisma.outreachMessage.update).toHaveBeenCalledWith(skipped('kill_switch'));
       expect(prisma.order.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('is not switched on by the environment variable the setting replaced', async () => {
+      config.OUTREACH_ENABLED = 'true';
+      settings.outreachEnabled.mockResolvedValue(false);
+      await service.processOne('out-1');
+      expect(prisma.outreachMessage.update).toHaveBeenCalledWith(skipped('kill_switch'));
+      expect(notifications.notify).not.toHaveBeenCalled();
+    });
+
+    it('stays pending, to be retried, when the setting cannot be read', async () => {
+      settings.outreachEnabled.mockRejectedValue(new Error('redis down'));
+      await expect(service.processOne('out-1')).rejects.toThrow('redis down');
+      expect(prisma.outreachMessage.update).not.toHaveBeenCalled();
+      expect(notifications.notify).not.toHaveBeenCalled();
     });
 
     it.each([

@@ -1193,6 +1193,23 @@
       "journeyLoadFailed": "No se pudo cargar este recorrido"
     },
     "outreach": {
+      "sending": {
+        "title": "Envío",
+        "emailLabel": "NOTIFICATIONS_EMAIL_ENABLED",
+        "outreachLabel": "OUTREACH_ENABLED",
+        "on": "Activado",
+        "off": "Desactivado",
+        "emailHelpOn": "Los correos se entregan al proveedor de correo.",
+        "emailHelpOff": "No sale ningún correo. Un correo en cola se marca como omitido (email_disabled) y no se envía después.",
+        "outreachHelpOn": "El barrido pone en cola mensajes: pago abandonado, recuperación de pago, reconquista, fin del periodo de prueba.",
+        "outreachHelpOff": "No se pone en cola ningún mensaje. Uno ya en cola se omite (kill_switch).",
+        "outreachWithoutEmail": "El contacto está activado y el correo desactivado: los mensajes se escriben y aparecen en la app, y no se envía ningún correo.",
+        "notShared": "No hay almacén compartido (REDIS_URL): estos ajustes viven en un proceso y vuelven a desactivado tras un reinicio.",
+        "onConfirm": "Activarlo empieza a enviar a los clientes. ¿Activar?",
+        "save": "Guardar",
+        "saved": "Ajustes guardados",
+        "saveFailed": "No se pudieron guardar los ajustes"
+      },
       "title": "Contacto con IA",
       "converted": "Convertidos",
       "skipped": "Omitidos",

@@ -6,6 +6,7 @@ import { Queue } from 'bullmq';
 import { PrismaService } from '../common/services/prisma.service';
 import { NotificationsService, NotificationCategory } from '../notifications/notifications.service';
 import { UserContactService } from '../notifications/user-contact.service';
+import { SendingSettingsService } from '../notifications/sending-settings.service';
 import { FunnelService } from '../funnel/funnel.service';
 import { renderTemplate, TemplateLocale } from '../notifications/templates';
 import { OutreachGeneratorService } from './outreach-generator.service';
@@ -49,14 +50,19 @@ export class OutreachService {
     private readonly userContactService: UserContactService,
     private readonly funnelService: FunnelService,
     private readonly generator: OutreachGeneratorService,
+    private readonly settings: SendingSettingsService,
     @InjectQueue('outreach') private readonly outreachQueue: Queue,
   ) {
     this.state = new OutreachState(prisma);
     this.context = new OutreachContextReader(prisma, () => this.frontendUrl());
   }
 
-  get enabled(): boolean {
-    return this.config.get('OUTREACH_ENABLED') === 'true';
+  /**
+   * The runtime setting OUTREACH_ENABLED. Throws when it cannot be read at
+   * all: the sweep waits for its next run and a queued message is retried.
+   */
+  enabled(): Promise<boolean> {
+    return this.settings.outreachEnabled();
   }
 
   get maxPerUser7d(): number {
@@ -117,8 +123,8 @@ export class OutreachService {
     });
     if (!outreach || outreach.status !== 'pending') return;
 
-    // Kill switch re-check (scheduler also checks; env can change between)
-    if (!this.enabled) {
+    // Kill switch re-check (the scheduler also checks; an operator can turn it off between)
+    if (!(await this.enabled())) {
       await this.skip(outreachId, 'kill_switch');
       return;
     }
