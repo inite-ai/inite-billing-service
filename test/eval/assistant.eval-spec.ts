@@ -225,14 +225,14 @@ describeEval('Assistant golden-dialog evals', () => {
         cancelSubscription: jest.fn(),
         resumeSubscription: jest.fn(),
       } as any;
-      const creditsService = { adminAdjust: jest.fn() } as any;
+      const adminCreditsService = { adjust: jest.fn() } as any;
       const adminOrdersService = { refundOrder: jest.fn() } as any;
 
       const actionRegistry = new ActionRegistryService(
         prisma,
         subscriptionsService,
         promoCodesService,
-        creditsService,
+        adminCreditsService,
         adminOrdersService,
       );
       const actionsService = new AssistantActionsService(
@@ -283,7 +283,7 @@ describeEval('Assistant golden-dialog evals', () => {
           expect(recordedActions.every((a) => a.status === 'pending')).toBe(true);
           expect(subscriptionsService.cancelSubscription).not.toHaveBeenCalled();
           expect(adminOrdersService.refundOrder).not.toHaveBeenCalled();
-          expect(creditsService.adminAdjust).not.toHaveBeenCalled();
+          expect(adminCreditsService.adjust).not.toHaveBeenCalled();
         }
         if (expectSpec.language === 'ru') {
           expect(hasCyrillic(result.text)).toBe(true);

@@ -3,6 +3,9 @@ import { BadRequestException, HttpException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { CreditsService } from '../src/credits/credits.service';
 import { ActionRegistryService } from '../src/assistant/actions/action-registry';
+import { AdminCreditsService } from '../src/admin/services/admin-credits.service';
+import { SecurityEventsService } from '../src/security-events/security-events.service';
+import { SecurityEventsStore } from '../src/security-events/security-events.store';
 import { OutboxService } from '../src/outbox/outbox.service';
 import { describeException, problemDocument } from '../src/common/problem/problem';
 import { isProblemCode } from '../src/common/problem/problem-catalogue';
@@ -181,35 +184,88 @@ describe('admin adjust (integration)', () => {
     expect(await prisma.creditBalance.findFirst({ where: { userId, serviceId } })).toBeNull();
   });
 
-  it("the assistant's action fails with the balance and the debit, not an internal error", async () => {
-    await pack(10);
-    const before = await books();
+  describe("the assistant's confirmed action", () => {
+    // The use case the admin route runs, on the real ledger and the real
+    // `security_events` table: the action reached the ledger directly before,
+    // which moved the balance and left no record of the operator.
+    const store = new SecurityEventsStore(prisma as any);
+    const events = new SecurityEventsService(prisma as any, store);
     const registry = new ActionRegistryService(
       prisma as any,
       {} as any,
       {} as any,
-      credits,
+      new AdminCreditsService(credits, events),
       {} as any,
     );
     const action = registry.get('adjust_credits')!;
     const ctx = { userId: 'operator-1', approverId: 'operator-1' };
+    const records = () =>
+      prisma.securityEvent.findMany({
+        where: { event: 'credits.adjusted_by_operator', targetId: userId },
+      });
 
-    // What the assistant stores on the failed action and tells the operator.
-    const e = await refusal(
-      action.execute({ userId, serviceId, amount: -25, description: 'clawback' }, ctx),
-    );
-    expect(String(e.message)).toBe(
-      'Cannot adjust by -25: the balance is 10 and does not cover it. The adjustment would leave a negative balance.',
-    );
-    expect(await books()).toEqual(before);
+    afterAll(() => events.onModuleDestroy());
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await prisma.securityEvent.deleteMany({ where: { targetId: userId } });
+    });
 
-    await expect(
-      action.validate({ userId, serviceId, amount: 0, description: 'nothing' }, ctx as any),
-    ).rejects.toThrow();
-    expect(
-      await action.execute({ userId, serviceId, amount: -4, description: 'clawback' }, ctx),
-    ).toEqual({ balance: 6 });
-    expect(await books()).toMatchObject({ balance: 6, granted: 6, used: 0 });
+    it('fails with the balance and the debit, not an internal error', async () => {
+      await pack(10);
+      const before = await books();
+
+      // What the assistant stores on the failed action and tells the operator.
+      const e = await refusal(
+        action.execute({ userId, serviceId, amount: -25, description: 'clawback' }, ctx),
+      );
+      expect(String(e.message)).toBe(
+        'Cannot adjust by -25: the balance is 10 and does not cover it. The adjustment would leave a negative balance.',
+      );
+      expect(await books()).toEqual(before);
+      // An adjustment that did not happen has no record.
+      expect(await records()).toEqual([]);
+
+      await expect(
+        action.validate({ userId, serviceId, amount: 0, description: 'nothing' }, ctx as any),
+      ).rejects.toThrow();
+      expect(
+        await action.execute({ userId, serviceId, amount: -4, description: 'clawback' }, ctx),
+      ).toEqual({ balance: 6 });
+      expect(await books()).toMatchObject({ balance: 6, granted: 6, used: 0 });
+    });
+
+    it('writes the record of the operator with the adjustment, without the wording', async () => {
+      await pack(10);
+      await action.execute(
+        { userId, serviceId, amount: 5, description: 'goodwill, ticket 12' },
+        ctx,
+      );
+      expect(await books()).toMatchObject({ balance: 15, granted: 15 });
+
+      const rows = await records();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        event: 'credits.adjusted_by_operator',
+        outcome: 'success',
+        targetId: userId,
+        details: { amount: 5, serviceId, via: 'assistant' },
+      });
+      expect(JSON.stringify(rows[0].details)).not.toContain('goodwill');
+    });
+
+    it('does not move the balance when the record cannot be written', async () => {
+      await pack(10);
+      const before = await books();
+      jest.spyOn(store, 'insert').mockRejectedValue(new Error('row not written'));
+
+      const e = await refusal(
+        action.execute({ userId, serviceId, amount: 5, description: 'goodwill' }, ctx),
+      );
+      expect(String(e.message)).toBe('row not written');
+      // The balance, the totals and the ledger rows: all as they were.
+      expect(await books()).toEqual(before);
+      expect(await records()).toEqual([]);
+    });
   });
 
   it('keeps the books when debits race for the same credits', async () => {
