@@ -77,6 +77,7 @@ describe('agent payments: the reservation and what precedes the signature', () =
         findFirst: jest.fn(async () => over.earlier ?? null),
         update: jest.fn(async ({ where, data }: any) => ({ ...over.earlier, ...where, ...data })),
         updateMany: jest.fn(async () => ({ count: 1 })),
+        findUniqueOrThrow: jest.fn(async () => over.earlier ?? null),
         create: jest.fn(async ({ data }: any) => ({ id: 'p-new', txHash: null, ...data })),
       },
       walletAgent: { update: jest.fn(async () => agent) },
@@ -89,7 +90,14 @@ describe('agent payments: the reservation and what precedes the signature', () =
       spentSince: jest.fn().mockResolvedValueOnce(spent[0]).mockResolvedValueOnce(spent[1]),
     };
     const service = new AgentPaymentsService(prisma, agents);
-    const chain = { readContract: jest.fn(async (_call: any): Promise<any> => false) };
+    // The chain's clock is well past every window these tests let lapse.
+    const chain = {
+      getBlock: jest.fn(async () => ({
+        number: 77n,
+        timestamp: BigInt(Math.floor((Date.now() + 600_000) / 1000)),
+      })),
+      readContract: jest.fn(async (_call: any): Promise<any> => false),
+    };
     (service as any).usdcBalance = jest.fn(async () => 10_000_000n);
     (service as any).client = jest.fn(async () => chain);
     (service as any).signPayload = jest.fn(async () => SIGNATURE);
@@ -153,7 +161,7 @@ describe('agent payments: the reservation and what precedes the signature', () =
     });
     expect(prisma.walletAgentPayment.update).toHaveBeenCalledWith({
       where: { id: 'p-new' },
-      data: { status: 'paid', httpStatus: 200, txHash: null },
+      data: { status: 'paid', httpStatus: 200 },
     });
     expect(result.paid).toEqual({
       amount: '1',
@@ -252,6 +260,7 @@ describe('agent payments: the reservation and what precedes the signature', () =
         status: { in: ['refused', 'signing'] },
         validBefore: { lte: expect.any(Date) },
       },
+      orderBy: { validBefore: 'asc' },
       take: 10,
     });
     const settled = prisma.walletAgentPayment.updateMany.mock.calls.map((c: any[]) => c[0]);

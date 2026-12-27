@@ -119,6 +119,8 @@ export async function uptoNonceUsed(
   client: PublicClient,
   owner: `0x${string}`,
   nonce: `0x${string}`,
+  /** Read in this block, so the answer and the block's time belong together. */
+  blockNumber?: bigint,
 ): Promise<boolean> {
   const n = BigInt(nonce);
   const word = await client.readContract({
@@ -126,6 +128,7 @@ export async function uptoNonceUsed(
     abi: PERMIT2_ABI,
     functionName: 'nonceBitmap',
     args: [owner, n >> 8n],
+    ...(blockNumber === undefined ? {} : { blockNumber }),
   });
   return ((word >> (n & 0xffn)) & 1n) === 1n;
 }

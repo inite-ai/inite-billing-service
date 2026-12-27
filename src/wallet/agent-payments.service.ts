@@ -80,6 +80,7 @@ export class AgentPaymentsService {
   private readonly turnkey = new TurnkeyWallets();
 
   private readonly authorizer: AgentPaymentAuthorizer;
+  private readonly reservations: AgentPaymentReservations;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -87,17 +88,13 @@ export class AgentPaymentsService {
   ) {
     // The parts ask this service for the chain and the signature each time,
     // so what a test (or a subclass) puts in their place is what they get.
-    this.authorizer = new AgentPaymentAuthorizer(
-      agents,
-      new AgentPaymentReservations(prisma, agents, () => this.client()),
-      this.logger,
-      {
-        usdcBalance: (address) => this.usdcBalance(address),
-        client: () => this.client(),
-        sign: (wallet, agent, authorization) => this.sign(wallet, agent, authorization),
-        signPayload: (wallet, agent, payload) => this.signPayload(wallet, agent, payload),
-      },
-    );
+    this.reservations = new AgentPaymentReservations(prisma, agents, () => this.client());
+    this.authorizer = new AgentPaymentAuthorizer(agents, this.reservations, this.logger, {
+      usdcBalance: (address) => this.usdcBalance(address),
+      client: () => this.client(),
+      sign: (wallet, agent, authorization) => this.sign(wallet, agent, authorization),
+      signPayload: (wallet, agent, payload) => this.signPayload(wallet, agent, payload),
+    });
   }
 
   /** Balance, limits and what is left of them. */
@@ -219,13 +216,13 @@ export class AgentPaymentsService {
     const ok = second.status >= 200 && second.status < 300;
     const transaction = settledTransaction(second);
     // A payment already made stays made, whatever the seller says to its repeat.
-    if (!replayed) {
-      await this.mark(payment.id, {
-        status: ok ? 'paid' : 'refused',
-        httpStatus: second.status,
-        txHash: transaction,
-      });
-    }
+    const { settled: made } = replayed
+      ? { settled: true }
+      : await this.reservations.conclude(wallet, payment, {
+          ok,
+          httpStatus: second.status,
+          txHash: transaction,
+        });
     await this.prisma.walletAgent.update({
       where: { id: agent.id },
       data: { lastUsedAt: new Date() },
@@ -244,6 +241,15 @@ export class AgentPaymentsService {
           replayed: true,
         },
         note: 'This request was already paid for under this operationKey. The same authorization was sent again; it can be settled only once, and nothing more was counted against the limits.',
+        response: answer(second),
+      };
+    }
+    // The site did not answer with success, and the chain shows the payment
+    // made: the agent is told so, or it would pay again under a new key.
+    if (!ok && made) {
+      return {
+        paid: { amount, currency: 'USDC', payTo: terms.payTo, transaction, delivered: false },
+        note: 'The site did not answer with success, but this payment is settled on chain. Do not pay for it again under a new operationKey: repeat this request with the same operationKey, or take it up with the site.',
         response: answer(second),
       };
     }
@@ -396,10 +402,6 @@ export class AgentPaymentsService {
       privateKey: agent.apiPrivateKey,
     });
     return joinSignature(result.signRawPayloadResult);
-  }
-
-  private mark(id: string, data: Record<string, unknown>) {
-    return this.prisma.walletAgentPayment.update({ where: { id }, data }).catch(() => undefined);
   }
 
   /** Whether the chain has used an authorization, and the chain's own time. */
