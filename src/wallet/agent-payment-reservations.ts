@@ -5,6 +5,7 @@ import { USDC_ABI } from '../adapters/crypto/x402/relayer';
 import { Authorization, usdcAddress } from '../adapters/crypto/x402/protocol';
 import { lockFundingWallet, sharedLimitExceeded } from './agent-budget';
 import { AgentLimits, usdc } from './agent-limits';
+import { OPERATION_CONFLICT } from './payment-binding';
 import { PaymentRefused } from './payment-refusal';
 import { uptoNonceUsed } from './upto-pay';
 import { WalletAgentsService, dayAgo, startOfMonth } from './wallet-agents.service';
@@ -63,10 +64,7 @@ export class AgentPaymentReservations {
           earlier.nonce !== input.authorization.nonce ||
           (earlier.operationHash && earlier.operationHash !== operationHash))
       ) {
-        throw new PaymentRefused(
-          'operation_conflict',
-          'This payment cannot be signed for this operation. Check the original outcome.',
-        );
+        throw new PaymentRefused('operation_conflict', OPERATION_CONFLICT);
       }
       const now = new Date();
       // Still counted against the limits: paid, being signed, or refused but usable.

@@ -1,4 +1,5 @@
 import {
+  HttpStatus,
   BadRequestException,
   ConflictException,
   Logger,
@@ -16,7 +17,7 @@ import {
   typedDataPayload,
   usdcAddress,
 } from '../adapters/crypto/x402/protocol';
-import { boundNonce, validKey } from './payment-binding';
+import { OPERATION_CONFLICT, boundNonce, operationHash, validKey } from './payment-binding';
 import { assertPayee } from './payment-refusal';
 import { SelfAgentError, checkKeyStamp } from './self-agent';
 import { BLOCKED_HEADERS, answer } from './seller-call';
@@ -149,9 +150,15 @@ export class SelfAgentPayments {
     // Under an operation key the nonce is the request's own, so a repeat
     // finds the first payment. One already paid is returned as it is; USDC
     // would settle that nonce only once anyway.
+    const keyHash = operationHash(wallet.id, input.operationKey);
     const earlier = await this.prisma.walletPayment.findFirst({
-      where: { walletId: wallet.id, nonce: authorization.nonce },
+      where: {
+        OR: [{ walletId: wallet.id, nonce: authorization.nonce }, { operationHash: keyHash }],
+      },
     });
+    // The key's payment is on other terms: the seller named another amount
+    // or payee, or the request is another one. One key is one payment.
+    if (earlier && earlier.nonce !== authorization.nonce) throw keyConflict();
     if (earlier && ['paid', 'signing'].includes(earlier.status)) {
       return { payment: { ...describePayment(earlier), replayed: true } };
     }
@@ -201,6 +208,7 @@ export class SelfAgentPayments {
       payTo: terms.payTo,
       valueRaw: terms.amount.toString(),
       nonce: authorization.nonce,
+      operationHash: keyHash,
       validAfter: new Date(Number(authorization.validAfter) * 1000),
       validBefore: new Date(Number(authorization.validBefore) * 1000),
       request,
@@ -211,7 +219,11 @@ export class SelfAgentPayments {
           where: { id: earlier.id },
           data: { ...data, status: 'prepared', httpStatus: null, txHash: null, error: null },
         })
-      : await this.prisma.walletPayment.create({ data });
+      : await this.prisma.walletPayment.create({ data }).catch((error: any) => {
+          // Two requests under one key at once: the index let one of them in.
+          if (error?.code === 'P2002') throw keyConflict();
+          throw error;
+        });
     return {
       payment: {
         ...describePayment(payment),
@@ -357,6 +369,15 @@ export class SelfAgentPayments {
   private mark(id: string, data: Record<string, unknown>) {
     return this.prisma.walletPayment.update({ where: { id }, data }).catch(() => undefined);
   }
+}
+
+/** 409 `operation_conflict`: the key already belongs to a payment on other terms. */
+function keyConflict(): ConflictException {
+  return new ConflictException({
+    statusCode: HttpStatus.CONFLICT,
+    code: 'operation_conflict',
+    message: OPERATION_CONFLICT,
+  });
 }
 
 /** A payment as the agent sees it. */

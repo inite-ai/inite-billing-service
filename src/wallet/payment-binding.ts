@@ -56,3 +56,18 @@ export function boundNonce(input: BoundPayment): `0x${string}` {
   ];
   return `0x${sha256(JSON.stringify(fields))}`;
 }
+
+/**
+ * What a wallet remembers an operation key by: one key is one payment in a
+ * wallet, whoever signs and whatever the terms. The nonce alone could not say
+ * so. It is a digest of the terms as well, so a seller that named another
+ * amount or payee on the repeat got a second nonce, and a second payment,
+ * under the key that was meant to prevent one.
+ */
+export function operationHash(walletId: string, key: string): string {
+  return sha256(JSON.stringify([walletId, key]));
+}
+
+/** What the caller is told when its key already belongs to a payment on other terms. */
+export const OPERATION_CONFLICT =
+  'This operationKey already belongs to a payment on other terms. Nothing was signed. Check the outcome of that payment; a different purchase needs a new key.';
