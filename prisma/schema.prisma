@@ -1476,6 +1476,8 @@ model WalletPayment {
   httpStatus  Int?     @map("http_status")
   txHash      String?  @map("tx_hash") @db.VarChar(66)
   error       String?  @db.Text
+  /// When the scheduled check compared this row, once it had an end, with the chain.
+  chainCheckedAt DateTime? @map("chain_checked_at") @db.Timestamptz(6)
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1546,6 +1548,8 @@ model WalletAgentPayment {
   txHash      String?     @map("tx_hash") @db.VarChar(66)
   description String?     @db.Text
   error       String?     @db.Text
+  /// When the scheduled check compared this row, once it had an end, with the chain.
+  chainCheckedAt DateTime? @map("chain_checked_at") @db.Timestamptz(6)
   /// For an INITE checkout payment: the site's service and the order it paid.
   serviceId   String?     @map("service_id") @db.Uuid
   orderId     String?     @map("order_id") @db.Uuid

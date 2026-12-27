@@ -404,6 +404,16 @@ export class AgentPaymentsService {
     return joinSignature(result.signRawPayloadResult);
   }
 
+  /** Settle this wallet's lapsed payments from the chain, as a payment does before it is recorded. */
+  settleLapsed(wallet: Wallet) {
+    return this.reservations.reconcile(wallet);
+  }
+
+  /** Whether a payment's nonce (USDC or Permit2) is spent, and the block time that says so; null when unread. */
+  nonceState(wallet: Pick<Wallet, 'address'>, nonce: string) {
+    return this.reservations.spent(wallet as Wallet, nonce);
+  }
+
   /** Whether the chain has used an authorization, and the chain's own time. */
   async authorization(
     from: `0x${string}`,
