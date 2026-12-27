@@ -29,10 +29,12 @@ export class OutreachTriggersScheduler {
   // Offset +5 min so it runs after the funnel detection cron (0 */15)
   @Cron('0 5,20,35,50 * * * *')
   async run(): Promise<void> {
-    if (!this.outreachService.enabled) return;
     const triggers = this.enabledTriggers();
 
     try {
+      // Inside the try: a setting that cannot be read ends this sweep with
+      // one line, and the next one asks again.
+      if (!(await this.outreachService.enabled())) return;
       if (triggers.has('abandoned_checkout')) await this.abandonedCheckouts();
       if (triggers.has('dunning')) await this.dunning();
       if (triggers.has('winback')) await this.winback();

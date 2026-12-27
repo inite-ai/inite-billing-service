@@ -1193,6 +1193,23 @@
       "journeyLoadFailed": "Não foi possível carregar esta jornada"
     },
     "outreach": {
+      "sending": {
+        "title": "Envio",
+        "emailLabel": "NOTIFICATIONS_EMAIL_ENABLED",
+        "outreachLabel": "OUTREACH_ENABLED",
+        "on": "Ligado",
+        "off": "Desligado",
+        "emailHelpOn": "Os e-mails são entregues ao provedor de e-mail.",
+        "emailHelpOff": "Nenhum e-mail é enviado. Um e-mail na fila é marcado como ignorado (email_disabled) e não é enviado depois.",
+        "outreachHelpOn": "A varredura enfileira mensagens: checkout abandonado, recuperação de pagamento, reconquista, fim do período de teste.",
+        "outreachHelpOff": "Nenhuma mensagem é enfileirada. Uma já enfileirada é ignorada (kill_switch).",
+        "outreachWithoutEmail": "O outreach está ligado e o e-mail desligado: as mensagens são escritas e aparecem no app, e nenhum e-mail é enviado.",
+        "notShared": "Não há armazenamento compartilhado (REDIS_URL): estas configurações vivem em um processo e voltam a desligado após um reinício.",
+        "onConfirm": "Ligar isto inicia o envio aos clientes. Ligar?",
+        "save": "Salvar",
+        "saved": "Configurações salvas",
+        "saveFailed": "Não foi possível salvar as configurações"
+      },
       "title": "Outreach com IA",
       "converted": "Convertidos",
       "skipped": "Ignorados",

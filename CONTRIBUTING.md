@@ -111,8 +111,10 @@ use obvious placeholders.
   the title, and release-please parses it for versioning.
 - DB: snake_case columns with `@map`, uuid PKs, `Timestamptz(6)`,
   `@@schema("billing")`; raw SQL prefixes tables with `billing.`.
-- Feature flags default **off** (`OUTREACH_ENABLED`, `RISK_BLOCKING_ENABLED`,
-  `EMBEDDINGS_ENABLED`, ...) — new subsystems ship dark.
+- Feature flags default **off** (`RISK_BLOCKING_ENABLED`,
+  `EMBEDDINGS_ENABLED`, ...) — new subsystems ship dark. `OUTREACH_ENABLED` and
+  `NOTIFICATIONS_EMAIL_ENABLED` are runtime settings an operator changes at
+  `/admin/outreach`, not environment variables.
 - i18n: every user-facing string lands in all four
   `frontend/messages/{en,ru,pt,es}.json`.
 
