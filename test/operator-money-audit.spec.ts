@@ -2,6 +2,7 @@ import { CreditsService } from '../src/credits/credits.service';
 import { AdminAffiliatesService } from '../src/admin/services/admin-affiliates.service';
 import { AdminCreditsService } from '../src/admin/services/admin-credits.service';
 import { AdminOrdersService } from '../src/admin/services/admin-orders.service';
+import { ActionRegistryService } from '../src/assistant/actions/action-registry';
 import { SECURITY_EVENTS } from '../src/security-events/catalogue';
 
 /**
@@ -199,6 +200,75 @@ describe('an operator’s money action is recorded in the transaction that makes
         },
         tx,
       );
+    });
+
+    // The assistant's `adjust_credits`, once confirmed, called the ledger
+    // itself: the balance moved and no record said which operator moved it.
+    it('confirmed through the assistant, goes the same way and says so', async () => {
+      const adminAdjust = jest.fn(async (_data: any) => ({ balance: 12 }));
+      const events = recorder();
+      const registry = new ActionRegistryService(
+        {} as any,
+        {} as any,
+        {} as any,
+        new AdminCreditsService({ adminAdjust } as unknown as CreditsService, events as any),
+        {} as any,
+      );
+      const action = registry.get('adjust_credits')!;
+      await expect(
+        action.execute(
+          { userId: 'did:key:zUser', serviceId: 'svc-1', amount: 5, description: 'goodwill' },
+          { userId: 'did:key:zOperator', approverId: 'did:key:zOperator' },
+        ),
+      ).resolves.toEqual({ balance: 12 });
+
+      expect(adminAdjust).toHaveBeenCalledTimes(1);
+      const data = adminAdjust.mock.calls[0][0];
+      expect(data).toMatchObject({
+        userId: 'did:key:zUser',
+        serviceId: 'svc-1',
+        amount: 5,
+        description: 'goodwill (via assistant, approved by did:key:zOperator)',
+      });
+      // The ledger is not handed a field it does not know.
+      expect(data).not.toHaveProperty('via');
+      const tx = { isTransaction: true };
+      await data.withinAdjustment(tx);
+      expect(events.recordChange).toHaveBeenCalledTimes(1);
+      expect(events.recordChange).toHaveBeenCalledWith(
+        {
+          event: 'credits.adjusted_by_operator',
+          targetId: 'did:key:zUser',
+          details: { amount: 5, serviceId: 'svc-1', via: 'assistant' },
+        },
+        tx,
+      );
+    });
+
+    it('confirmed through the assistant, fails when the event cannot be written', async () => {
+      // A ledger stand-in that runs the hook as the real one does, in its transaction.
+      const adminAdjust = jest.fn(async (data: any) => {
+        await data.withinAdjustment({ isTransaction: true });
+        return { balance: 12 };
+      });
+      const registry = new ActionRegistryService(
+        {} as any,
+        {} as any,
+        {} as any,
+        new AdminCreditsService(
+          { adminAdjust } as unknown as CreditsService,
+          recorder(true) as any,
+        ),
+        {} as any,
+      );
+      await expect(
+        registry
+          .get('adjust_credits')!
+          .execute(
+            { userId: 'did:key:zUser', amount: 5, description: 'goodwill' },
+            { userId: 'did:key:zOperator' },
+          ),
+      ).rejects.toThrow('row not written');
     });
   });
 });

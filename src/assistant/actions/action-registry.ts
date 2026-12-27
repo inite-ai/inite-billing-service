@@ -4,7 +4,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { PrismaService } from '../../common/services/prisma.service';
 import { SubscriptionsService } from '../../subscriptions/subscriptions.service';
 import { PromoCodesService } from '../../promo-codes/promo-codes.service';
-import { CreditsService } from '../../credits/credits.service';
+import { AdminCreditsService } from '../../admin/services/admin-credits.service';
 import { AdminOrdersService } from '../../admin/services/admin-orders.service';
 
 export interface ActionContext {
@@ -43,7 +43,7 @@ export class ActionRegistryService {
     private readonly prisma: PrismaService,
     private readonly subscriptionsService: SubscriptionsService,
     private readonly promoCodesService: PromoCodesService,
-    private readonly creditsService: CreditsService,
+    private readonly adminCredits: AdminCreditsService,
     private readonly adminOrdersService: AdminOrdersService,
   ) {
     this.register(this.cancelMySubscription());
@@ -210,11 +210,15 @@ export class ActionRegistryService {
           p.amount > 0 ? 'to' : 'from'
         } user ${p.userId}: ${p.description}`,
       execute: async (p, ctx) => {
-        const balance = await this.creditsService.adminAdjust({
+        // The operator's use case, not the ledger: it writes the record of
+        // who adjusted (`credits.adjusted_by_operator`) in the adjustment's
+        // transaction. The ledger alone moved the balance and left no record.
+        const balance = await this.adminCredits.adjust({
           userId: p.userId,
           serviceId: p.serviceId,
           amount: p.amount,
           description: `${p.description} (via assistant, approved by ${ctx.approverId ?? ctx.userId})`,
+          via: 'assistant',
         });
         return { balance: balance.balance };
       },
