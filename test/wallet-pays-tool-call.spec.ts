@@ -190,6 +190,12 @@ describe('an INITE wallet pays for a tool call on the gateway', () => {
           payments.find((p) => p.id === where.id),
           data,
         ),
+      updateMany: async ({ where, data }: any) => {
+        const row = payments.find((p) => p.id === where.id && where.status.in.includes(p.status));
+        if (row) Object.assign(row, data);
+        return { count: row ? 1 : 0 };
+      },
+      findUniqueOrThrow: async ({ where }: any) => payments.find((p) => p.id === where.id),
     };
     const prisma: any = {
       walletAgentPayment: table,

@@ -69,6 +69,11 @@ Registered actions: `cancel_my_subscription`, `resume_my_subscription`
 (user); `adjust_credits` (capped), `create_promo_code`,
 `propose_order_refund` (admin).
 
+A confirmed admin action runs the use case its admin route runs, so it leaves
+the same record: `adjust_credits` writes `credits.adjusted_by_operator`
+(with `via: "assistant"` in its details) and `propose_order_refund` writes
+`order.refunded_by_operator`, each in the transaction that moves the money.
+
 Safety properties:
 
 - The model has **no confirm tool** — execution is only reachable through the

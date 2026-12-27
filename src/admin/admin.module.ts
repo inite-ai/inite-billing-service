@@ -60,6 +60,7 @@ import { RagModule } from '../rag/rag.module';
     AdminStatsService,
     AdminExportService,
   ],
-  exports: [AdminOrdersService],
+  // What the assistant's confirmed actions run: the same use cases as the admin routes.
+  exports: [AdminOrdersService, AdminCreditsService],
 })
 export class AdminModule {}
