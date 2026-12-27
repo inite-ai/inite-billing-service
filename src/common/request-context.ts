@@ -8,12 +8,13 @@ import type { NextFunction, Request, Response } from 'express';
  * logger, the error filter and the security event emitter read the same
  * request id without it being passed through every call.
  *
- * Set by `requestContextMiddleware`, the first middleware in main.ts.
+ * Set by `requestContextMiddleware`, in main.ts right after the middleware
+ * that resolves the client address.
  * Undefined outside a request (a worker, a cron job, a unit test).
  */
 export interface RequestData {
   requestId: string;
-  /** The address Express resolved through the trusted proxy (`req.ip`). */
+  /** The client address as `clientIpMiddleware` resolved it (`req.ip`, client-ip.ts). */
   ip?: string;
   userAgent?: string;
   /**
@@ -94,8 +95,9 @@ export function requestIdFor(header: unknown, peerAddress: string | undefined | 
 
 /**
  * Opens the request context and puts `X-Request-Id` on the response, whatever
- * the response turns out to be. Registered before everything else, so a
- * request refused by the body parser or answered 404 carries it too.
+ * the response turns out to be. Registered before everything but
+ * `clientIpMiddleware`, so a request refused by the body parser or answered
+ * 404 carries it too.
  */
 export function requestContextMiddleware(req: Request, res: Response, next: NextFunction): void {
   const requestId = requestIdFor(req.headers['x-request-id'], req.socket?.remoteAddress);

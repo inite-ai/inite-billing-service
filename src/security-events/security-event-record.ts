@@ -79,8 +79,8 @@ const defined = (fields: Record<string, unknown>): Record<string, unknown> =>
 /**
  * An event as it is stored and logged. The actor, the route's pattern, the
  * address, the user agent and the request id are those of the request in
- * flight (request-context.ts): the address is the one Express resolved
- * through the trusted proxy, never a header read here.
+ * flight (request-context.ts): the address is the one resolved from the
+ * trusted hops (common/client-ip.ts), never a header read here.
  */
 export function toSecurityEventRecord(event: SecurityEvent): SecurityEventRecord {
   const meta = metaOf(event.event);
