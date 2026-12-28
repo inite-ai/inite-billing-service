@@ -4,7 +4,8 @@ import helmet from 'helmet';
 import * as cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { ProblemValidationPipe } from './common/problem/validation';
-import { requestContextMiddleware } from './common/request-context';
+import { clientIpMiddleware } from './common/client-ip';
+import { isInternalPeer, requestContextMiddleware } from './common/request-context';
 import { httpMetricsMiddleware } from './metrics/http-metrics.middleware';
 import { RequestLogger } from './common/request-logger';
 import { installGracefulShutdown } from './common/shutdown/graceful-shutdown';
@@ -23,9 +24,16 @@ async function bootstrap() {
   // Log lines carry the id of the request in flight.
   app.useLogger(new RequestLogger());
 
-  // Real client IPs behind a reverse proxy (risk velocity checks rely on req.ip)
-  app.getHttpAdapter().getInstance().set('trust proxy', 1);
-  // First: every response carries X-Request-Id, and the logger, the error
+  // X-Forwarded-Proto and X-Forwarded-Host are read only on a connection from
+  // the reverse proxy or the internal network (req.protocol, x402's resource).
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .set('trust proxy', (address: string) => isInternalPeer(address));
+  // The client address, before anything reads req.ip: the throttler, the risk
+  // velocity checks, the security events (common/client-ip.ts).
+  app.use(clientIpMiddleware());
+  // Next: every response carries X-Request-Id, and the logger, the error
   // filter and the security events of a request share it (request-context.ts).
   app.use(requestContextMiddleware);
   // Every request is timed under its route's pattern (src/metrics).
