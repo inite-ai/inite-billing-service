@@ -9,6 +9,11 @@ export interface StorefrontService {
   products: Product[]
 }
 
+// The public shelf can retire a brand without changing orders or entitlements.
+export function listedServices(services: StorefrontService[]): StorefrontService[] {
+  return services.filter(({ code }) => code !== 'bloom')
+}
+
 export type Interval = 'month' | 'year'
 
 const EURO_REGIONS = new Set([
