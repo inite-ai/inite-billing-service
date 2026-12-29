@@ -1,0 +1,28 @@
+{
+  "name": "inite-billing",
+  "title": "INITE Billing",
+  "description": "Billing and wallet tools for signed-in accounts.",
+  "websiteUrl": "https://billing.inite.ai",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://billing.inite.ai/mcp",
+      "authentication": {
+        "required": true,
+        "schemes": [
+          "oauth2"
+        ]
+      }
+    },
+    {
+      "type": "streamable-http",
+      "url": "https://billing.inite.ai/mcp/wallet",
+      "authentication": {
+        "required": true,
+        "schemes": [
+          "oauth2"
+        ]
+      }
+    }
+  ]
+}
