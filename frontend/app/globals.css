@@ -491,7 +491,7 @@ body {
 .lp .btn.acc:hover { filter: brightness(1.08); box-shadow: 0 0 0 4px rgba(204, 255, 0, 0.14); }
 
 /* hero */
-.lp .hero { padding: 88px 0 40px; display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 56px; align-items: center; }
+.lp .hero { padding-block: 88px 40px; display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 56px; align-items: center; }
 .lp .h-eye { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; }
 .lp .h1 { font-size: clamp(46px, 6.4vw, 88px); font-weight: 600; margin: 0 0 26px; }
 .lp .h1 .l2 { color: var(--dim); }
@@ -652,8 +652,30 @@ body {
 @keyframes lp-scroll { to { transform: translateX(-50%); } }
 @keyframes lp-grow { from { width: 0 !important; } }
 
+/* Keep the three reference links in view even on narrow screens. */
+.lp > nav :focus-visible, .lp .hero :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 1000px) {
+  .lp > nav { position: relative; }
+  .lp > nav .navrow {
+    display: grid; height: auto; grid-template-columns: 1fr minmax(min-content, 1.55fr) 1fr;
+    padding-block: 10px; gap: 8px;
+  }
+  .lp > nav .brand { grid-column: span 2; gap: 7px; }
+  .lp > nav .navr { display: contents; }
+  .lp > nav .navr > button { grid-column: 3; grid-row: 1; justify-self: end; min-height: 44px; }
+  .lp > nav .btn { justify-content: center; min-height: 44px; padding: 8px 4px; text-align: center; overflow-wrap: anywhere; }
+  .lp > nav .navr > .acc { grid-column: span 2; }
+  .lp .hero > *, .lp .bento > * { min-width: 0; }
+}
+@media (max-width: 40rem) {
+  .lp .wrap { padding-inline: clamp(1rem, 5vw, 1.75rem); }
+  .lp .h1 { font-size: clamp(2.125rem, 10vw, 3rem); text-wrap: balance; overflow-wrap: anywhere; margin-bottom: 18px; }
+  .lp .sub { font-size: 1.0625rem; margin-bottom: 22px; }
+  .lp .eyebrow { letter-spacing: .12em; }
+  .lp .h-cta .btn { justify-content: center; flex: 1 1 10rem; }
+}
 @media (max-width: 900px) {
-  .lp .hero { grid-template-columns: 1fr; gap: 36px; padding-top: 56px; }
+  .lp .hero { grid-template-columns: minmax(0, 1fr); gap: 36px; padding-top: 34px; }
   .lp .stats, .lp .spec { grid-template-columns: 1fr; }
   .lp .stat { border-right: 0; border-bottom: 1px solid var(--line-2); }
   .lp .spec .s { border-right: 0; border-bottom: 1px solid var(--line-2); }
