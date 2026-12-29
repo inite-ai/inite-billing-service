@@ -15,6 +15,7 @@ import { PlanCard } from '@/components/catalog/PlanCard';
 import { OneOffCard } from '@/components/catalog/OneOffCard';
 import type { Price, Product } from '@/lib/types';
 import {
+  listedServices,
   currenciesOf,
   guessCurrency,
   isAddon,
@@ -86,7 +87,7 @@ function CatalogContent() {
     setServices(null);
     try {
       const res = await api.get('/v1/products/storefront');
-      setServices(res.data.services ?? []);
+      setServices(listedServices(res.data.services ?? []));
     } catch {
       setFailed(true);
     }

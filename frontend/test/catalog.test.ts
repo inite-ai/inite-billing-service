@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  listedServices,
   currenciesOf,
   formatMoney,
   guessCurrency,
@@ -102,4 +103,10 @@ describe('feature names', () => {
     expect(humanizeKey('ai-damage-detection')).toBe('Ai damage detection')
     expect(humanizeKey('multiCompany')).toBe('Multi company')
   })
+})
+
+it('keeps the retired brand out of the public catalog without mutating the source', () => {
+  const services = ['bloom', 'education', 'training'].map(code => ({ id: code, name: code, code, products: [] }))
+  expect(listedServices(services).map(s => s.code)).toEqual(['education', 'training'])
+  expect(services).toHaveLength(3)
 })
