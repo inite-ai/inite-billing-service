@@ -5,7 +5,7 @@ import Image from 'next/image'
 import { useParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import QRCode from 'qrcode'
-import { Bot, CreditCard, Loader2, Wallet as WalletIcon, Zap } from 'lucide-react'
+import { Bot, CreditCard, ExternalLink, Loader2, Wallet as WalletIcon, Zap } from 'lucide-react'
 import TokenUSDC from '@web3icons/react/icons/tokens/TokenUSDC'
 import { API_URL } from '@/lib/config'
 import { PayFromWallet } from '@/components/checkout/PayFromWallet'
@@ -42,6 +42,45 @@ const DEPOSIT: Record<string, string> = {
 }
 
 const PIX_AMOUNTS = ['50', '100', '250']
+
+// Only a fixed market goes to the external site. The top-up address and
+// amount belong to the separate transfer the person makes on return.
+function GetBaseUsdc() {
+  const t = useTranslations('fund')
+  const [source, setSource] = useState('')
+  const route =
+    source === 'eth'
+      ? { href: 'https://www.bitpont.com/swap/base/eth/usdc/#swap-workspace', label: t('swapQuote') }
+      : source === 'arbitrum'
+        ? { href: 'https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/#bridgeTicket', label: t('bridgeQuote') }
+        : null
+
+  return (
+    <div className="space-y-2 border-t border-[color:var(--line-2)] pt-4">
+      <label className="block">
+        <span className="eyebrow mb-2 block">{t('needUsdc')}</span>
+        <select className="field [color-scheme:dark]" value={source} onChange={(e) => setSource(e.target.value)}>
+          <option value="">{t('chooseSource')}</option>
+          <option value="eth">{t('baseEth')}</option>
+          <option value="arbitrum">{t('arbitrumUsdc')}</option>
+        </select>
+      </label>
+      {route && (
+        <div className="space-y-2" aria-live="polite">
+          <p className="text-xs leading-relaxed text-[color:var(--dim)]">{t('quoteHint')}</p>
+          <a
+            href={route.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-sm text-[color:var(--accent)] hover:underline"
+          >
+            {route.label} <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+          </a>
+        </div>
+      )}
+    </div>
+  )
+}
 
 /**
  * Funding an INITE wallet by its address: the link an AI agent hands a
@@ -324,6 +363,7 @@ export default function FundPage() {
                     </label>
                     <PayFromWallet to={wallet.address} amount={() => usdcAmount} onSent={load} />
                   </div>
+                  <GetBaseUsdc key={wallet.address} />
                 </div>
               ) : (
                 <div className="space-y-4">
