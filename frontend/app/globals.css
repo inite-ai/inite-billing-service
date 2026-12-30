@@ -636,7 +636,8 @@ body {
 /* footer */
 .lp footer { border-top: 1px solid var(--line); padding: 34px 0 60px; }
 .lp .frow { display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }
-.lp .flinks { display: flex; gap: 22px; font-size: 14px; color: var(--dim); font-family: var(--mono); }
+.lp .flinks { display: flex; flex-wrap: wrap; min-width: 0; gap: 0 22px; font-size: 14px; color: var(--dim); font-family: var(--mono); }
+.lp .flinks a { display: inline-flex; align-items: center; min-height: 44px; }
 .lp .flinks a:hover { color: var(--ink); }
 
 /* load-in reveal */
